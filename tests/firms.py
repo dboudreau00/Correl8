@@ -82,7 +82,9 @@ class Firm:
             return db.all_rows(conn, sql, params)
 
     def close(self) -> None:
+        """The database goes at once: the test server holds them in memory, and a run makes a hundred of them."""
         self.pool.close()
+        conftest._admin("DROP DATABASE {} WITH (FORCE)", self.database)
 
 
 def _post(url: str, path: str, body: bytes, headers: dict, limit: int, seconds: float = 30) -> capture.Answer:
