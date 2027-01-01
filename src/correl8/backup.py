@@ -56,6 +56,10 @@ def size_words(n: int) -> str:
     return ""
 
 
+def many(n: int, thing: str) -> str:
+    return f"{n} {thing}" if n == 1 else f"{n} {thing}s"
+
+
 # -- making one -----------------------------------------------------------------------------------------------
 
 @contextmanager
@@ -150,7 +154,7 @@ def _make(guard: Conn, folder: Path, url: str, keep: int, reread: bool, say: Say
         last = next(f["size"] for f in before[-1].manifest["files"] if f["name"] == DATABASE) if before else \
             value(conn, "SELECT pg_database_size(current_database())") // 4
         _room(place, sum(b["size"] for b in new) + last * 2)
-        say(f"Copying the database and {len(new)} stored files that are in no backup yet ({size_words(sum(b['size'] for b in new))}).")
+        say(f"Copying the database and {many(len(new), 'stored file')} not in a backup yet ({size_words(sum(b['size'] for b in new))}).")
         secret, key = backup_set.new_secret()
         intact = ledger.verify(conn, check_anchors=False).intact
         name = _name(max((p.name for p in (place / "runs").iterdir()), default=""))
@@ -228,8 +232,8 @@ def _keys_open(conn: Conn, blobs: list[dict]) -> None:
 def _room(place: Path, needed: int) -> None:
     free = shutil.disk_usage(place).free
     if free < needed + RESERVE:
-        raise conflict(f"The backup folder has {size_words(free)} free, and this backup may need {size_words(needed)}. Free some space, choose another "
-                       "folder or keep fewer backups (./install.sh --configure).")
+        raise conflict(f"The backup folder has {size_words(free)} free. This backup may need {size_words(needed)}, and {size_words(RESERVE)} are always left "
+                       "free. Make some space, choose another folder or keep fewer backups (./install.sh --configure).")
 
 
 class _Copy:
@@ -336,10 +340,10 @@ def _mark(guard: Conn, lost: list[str]) -> None:
 
 def _failed(url: str, exc: Exception) -> None:
     """On record and told, if the database is there to tell. If it is not, the worker notices that a backup is late."""
-    if not isinstance(exc, Refused):
-        log.error("the backup failed", exc_info=exc)
-    elif exc.code == "empty":
+    if isinstance(exc, Refused) and exc.code == "empty":
         return
+    if not isinstance(exc, Refused | OSError | store.Away | psycopg.OperationalError):       # those say it all in `_why`
+        log.error("the backup failed", exc_info=exc)
     try:
         with psycopg.connect(url, row_factory=dict_row) as conn:
             ledger.record(conn, ledger.SYSTEM, "BACKUP_FAILED", reason=_why(exc))
@@ -446,7 +450,7 @@ def serve() -> None:
     if not s.backup_every_hours:
         print("Automatic backups are off. ./install.sh --configure turns them on.", flush=True)
     else:
-        print(f"A backup every {s.backup_every_hours} hours, {s.backup_keep} kept.", flush=True)
+        print(f"A backup {_every()}, {s.backup_keep} kept.", flush=True)
     noted = False
     while True:
         alive()
@@ -487,16 +491,25 @@ def _note_settings() -> bool:
 def due() -> bool:
     every = dt.timedelta(hours=settings().backup_every_hours)
     with transaction() as conn:
+        bare = not _any_here(conn)
         good, tried = _last(conn, "BACKUP_MADE"), _last(conn, "BACKUP_MADE", "BACKUP_FAILED", "BACKUP_VERIFIED")
     if tried and (tried["action"] == "BACKUP_FAILED" or tried["detail"].get("intact") is False):
         return tried["ago"] >= min(AGAIN, every)
-    return good is None or good["ago"] >= every
+    return bare or good is None or good["ago"] >= every
+
+
+def _any_here(conn: Conn) -> bool:
+    """Whether the folder has a backup of this installation. After a restore, or with another folder set, the first is due at once."""
+    try:
+        return any(not p.name.endswith(PART) for p in (_own(conn, folder_of(None)) / "runs").glob("*"))
+    except Refused:
+        return False
 
 
 # -- saying how it stands -------------------------------------------------------------------------------------
 
 def made_words(made: dict) -> str:
-    return (f"Backup {made['run']} is made and checked: {made['files']} stored files and the database, {size_words(made['bytes'])}, of which "
+    return (f"Backup {made['run']} is made and checked: {many(made['files'], 'stored file')} and the database, {size_words(made['bytes'])}, of which "
             f"{size_words(made['new_bytes'])} new, in {made['seconds']} s. It holds the ledger up to row {made['row']}.")
 
 
@@ -511,6 +524,11 @@ def key_words(found: Run) -> str:
         return "NEEDS ANOTHER KEY, "
     except crypto.Tampered:
         return "CHANGED AFTER IT WAS MADE, "
+
+
+def _every() -> str:
+    hours = settings().backup_every_hours
+    return "every hour" if hours == 1 else f"every {hours} hours"
 
 
 def _when(row: dict) -> str:
@@ -539,20 +557,20 @@ def health_last(conn: Conn) -> tuple[bool, str]:
     if not s.backup_every_hours:
         return False, "Automatic backups are off. A failed disk would lose every case. Turn them on with ./install.sh --configure."
     good, bad = _last(conn, "BACKUP_MADE"), _last(conn, "BACKUP_FAILED")
-    plan = f" Every {s.backup_every_hours} hours, {s.backup_keep} kept."
+    plan = f" One is made {_every()}, and {s.backup_keep} are kept."
     if bad and (good is None or bad["seq"] > good["seq"]):
         return False, f"The backup on {_when(bad)} failed. {bad['detail'].get('reason', '')} " + (
             f"The last good one is from {_when(good)}." if good else "There is no good one yet.")
     if good is None:
         return False, "No backup has been made yet. The backup service makes the first within a few minutes of starting."
     d = good["detail"]
-    said = f"Made on {_when(good)}: {d['files']} stored files and the database, {size_words(d['bytes'])}, up to ledger row {d['row']}."
+    said = f"Made on {_when(good)}: {many(d['files'], 'stored file')} and the database, {size_words(d['bytes'])}, up to ledger row {d['row']}."
     if late(conn):
         return False, f"{said} That is more than two intervals ago. Check that the backup service is running."
     if d.get("incomplete"):
         return False, f"{said} Some stored files were gone, damaged or not locked. Run `correl8 backup run` for the list."
     if d.get("missing"):
-        said += f" {d['missing']} files that were already marked as damaged are not in it."
+        said += f" Not in it, because they were already marked as damaged: {d['missing']}."
     return True, said + plan
 
 
@@ -563,6 +581,6 @@ def health_check(conn: Conn) -> tuple[bool, str]:
             " Automatic backups are off." if not settings().backup_every_hours else " The first check follows the first backup.")
     d = last["detail"]
     if not d.get("intact"):
-        return False, f"Backup {d.get('run')} did not pass its check on {_when(last)}: {d.get('problems')} problems. Run `correl8 backup verify` for the list."
+        return False, f"Backup {d.get('run')} did not pass its check on {_when(last)}: {many(d.get('problems', 0), 'problem')}. Run `correl8 backup verify` for the list."
     return last["ago"] <= dt.timedelta(days=2 * CHECK_DAYS), f"Backup {d.get('run')} was read from end to end on {_when(last)}. " + (
         f"All {d.get('files')} files opened and matched." if d.get("opened") else f"All {d.get('files')} files are as they were written.")

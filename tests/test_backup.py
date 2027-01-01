@@ -525,7 +525,7 @@ def test_a_file_that_is_gone_is_named_marked_and_kept_from_earlier_backups(made,
     assert got["missing"] == 1 and not got["incomplete"]
     with made.tx() as conn:
         ok, words = backup.health_last(conn)
-    assert ok and "1 files that were already marked" in words
+    assert ok and "already marked as damaged: 1." in words
     other = installs()
     done = back(folder, other)
     assert done["missing"] == [str(lost["id"])] and store.matches(blobs(other)[made.case["plain"]["id"]])
@@ -554,7 +554,7 @@ def test_an_unprepared_folder_is_not_written_to(made, folder):
 
 def test_a_full_disk_is_said_before_it_is_full(made, monkeypatch):
     monkeypatch.setattr(backup.shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10, 9, backup.RESERVE + 5))
-    with pytest.raises(Refused, match="Free some space"):
+    with pytest.raises(Refused, match="are always left free"):
         backup.run()
 
 
@@ -600,7 +600,7 @@ def test_a_restore_only_goes_into_an_empty_installation(made, installs, folder):
     other = installs()
     store.ensure_buckets()
     store.client().put_object(store.bucket("possibles"), "2026/01/stray", io.BytesIO(b"x"), 1)
-    with pytest.raises(Refused, match="not an empty installation"):
+    with pytest.raises(Refused, match="Storage is not empty"):
         back(folder, other)
     assert whole(other)["profile"]["rows"] == 0
     with pytest.raises(Refused, match="no backup"):
@@ -746,6 +746,17 @@ def test_when_a_backup_is_due(made, folder):
     assert backup.due()
 
 
+def test_a_new_folder_gets_its_first_backup_at_once(made, tmp_path, monkeypatch):
+    other = tmp_path / "another"
+    other.mkdir()
+    (other / backup.MARKER).touch()
+    monkeypatch.setenv("CORREL8_BACKUP_DIR", str(other))
+    config.settings.cache_clear()
+    assert backup.due()
+    backup.run()
+    assert not backup.due()
+
+
 def test_a_turn_makes_one_and_checks_it(installs, folder, capsys):
     i = installs()
     furnish(i)
@@ -826,7 +837,7 @@ def test_the_commands(made, installs, folder, capsys):
     assert cli.main(["restore", str(folder)]) == 1 and "already holds data" in capsys.readouterr().err
     installs()
     assert cli.main(["restore", str(folder)]) == 0
-    assert "The ledger is intact" in capsys.readouterr().out
+    assert "Ledger: intact" in capsys.readouterr().out
     assert cli.main(["ledger", "verify"]) == 0 and "Restored on" in capsys.readouterr().out
 
 

@@ -16,7 +16,7 @@ from psycopg.rows import dict_row
 
 from correl8 import backup_set, crypto, ledger, store
 from correl8 import migrate as schema
-from correl8.backup import SLACK, size_words
+from correl8.backup import SLACK, many, size_words
 from correl8.backup_set import DATABASE, Checked, Run
 from correl8.config import owner_database_url, settings
 from correl8.db import Conn, one, value
@@ -41,11 +41,11 @@ def restore(folder: str | Path, *, keep_storage: bool = False, owner_url: str | 
     if not checked.opened and not checked.problems:
         raise conflict("A restore needs the key. Set CORREL8_KEK to the copy you stored when Correl8 was installed.")
     backup_set.refuse_if_wrong(checked, "This backup cannot be restored as it is, and nothing was changed. An older one in the same folder may be whole: name its folder.")
-    say(f"It is whole: {checked.files} files, {size_words(checked.bytes)}.")
+    say(f"It is whole: {many(checked.files, 'file')}, {size_words(checked.bytes)}.")
     there = _storage(run, checked, keep_storage)
     _schema(owner_url, app_url, dict(said["migrations"]))
     store.ensure_buckets()
-    say(f"Putting {len(run.objects)} stored files back.")
+    say(f"Putting {many(len(run.objects), 'stored file')} back.")
     files = _files(run, checked, there)
     _anchors(checked)
     say("Loading the database.")
@@ -94,7 +94,7 @@ def _storage(run: Run, checked: Checked, keep: bool) -> dict[tuple[str, str], li
             if (where, key) not in ours and not key.startswith(store.RESTORES):
                 strange.add(key)
     if strange and not keep:
-        raise conflict(f"Storage already holds {len(strange)} files that are not in this backup, so this is not an empty installation. Nothing was changed.",
+        raise conflict(f"Storage is not empty: it holds {many(len(strange), 'file')} that this backup does not have. Nothing was changed.",
                        ["On a new machine, or in a new folder, run ./install.sh --restore FOLDER.",
                         "If only the database was lost and this is its own storage, add --keep-storage."])
     return there

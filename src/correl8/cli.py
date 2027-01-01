@@ -184,11 +184,11 @@ def backup_verify(args) -> int:
         print(f"Backup {checked.run.name} did NOT pass its check.", file=sys.stderr)
         print("\n".join(f"  {p}" for p in checked.problems), file=sys.stderr)
         return 1
-    print(f"Backup {checked.run.name} is whole: {checked.files} files, {backup.size_words(checked.bytes)}. " + (
+    print(f"Backup {checked.run.name} is whole: {backup.many(checked.files, 'file')}, {backup.size_words(checked.bytes)}. " + (
         "Every stored file opened with the key and is the one that was taken in." if checked.opened else
         "Every file is as it was written. Without the key it was not tried whether they open."))
     if missing := checked.catalogue.get("missing"):
-        print(f"{len(missing)} stored files were already gone or damaged when it was made, and are not in it.")
+        print(f"Not in it, because they were already gone or damaged when it was made: {backup.many(len(missing), 'stored file')}.")
     return 0
 
 
@@ -232,18 +232,20 @@ def backup_service(args) -> int:
 
 
 def restore(args) -> int:
+    from correl8.backup import many
     from correl8.restore import restore as put_back
     done = put_back(args.folder, keep_storage=args.keep_storage)
-    print(f"\nRestored from backup {done['run']}.\n  {done['files']} stored files are back, each read back from storage and the same as when it was taken in.")
-    print(f"  The ledger is {'intact' if done['intact'] else 'NOT intact, as it was when the backup was made'}: {done['rows']} rows, compared with {done['anchors']} anchors.")
-    for n, words in ((done["expired"], "files are back without a lock, because the date they were locked until has passed."),
-                     (done["left_behind"], "ledger anchors are newer than the backup. They are on record as left behind."),
-                     (done["strays"], "files in storage belong to nothing any more: they came in after the backup was made.")):
+    print(f"\nRestored from backup {done['run']}.\n  Stored files: {done['files']} back, each read back from storage and the same as when it was taken in.")
+    print(f"  Ledger: {'intact' if done['intact'] else 'NOT intact, as when the backup was made'}, {done['rows']} rows, compared with {many(done['anchors'], 'anchor')}.")
+    for n, words in ((done["expired"], "back without a lock, because the date they were locked until has passed"),
+                     (done["strays"], "in storage and on no record any more, because they came in after the backup was made"),
+                     (len(done["missing"]), "already gone or damaged when the backup was made, and not back")):
         if n:
-            print(f"  {n} {words}")
-    if done["missing"]:
-        print(f"  {len(done['missing'])} files were already gone or damaged when the backup was made, and are not back:")
-        print("\n".join(f"    {i}" for i in done["missing"]))
+            print(f"  Files {words}: {n}.")
+    if done["left_behind"]:
+        print(f"  Ledger anchors newer than the backup, on record as left behind: {done['left_behind']}.")
+    for file_id in done["missing"]:
+        print(f"    not back: {file_id}")
     print("  Everybody signs in again. What was entered after the backup was made is not here.")
     return 0
 
