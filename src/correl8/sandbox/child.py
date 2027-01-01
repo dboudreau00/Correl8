@@ -43,7 +43,7 @@ def main() -> int:
         if not confined:
             raise Unreadable("The reader could not cut itself off from the network, so the file was not opened. Allow unprivileged "
                              "user namespaces on this computer, or run the parser container with CORREL8_SANDBOX=spool.")
-        result = read(task, params)
+        result = read(task, params | {"seconds": seconds})
     except MemoryError:
         result = {"error": "That file needs more memory than its reader is allowed."}
     except Exception as exc:  # noqa: BLE001 - whatever a hostile file provokes ends here

@@ -26,6 +26,10 @@ _BLANK = "".join(c for c in map(chr, range(0x3001)) if c.isspace() or c < " ")
 _BEGINS = tuple("=+-@\uff1d\uff0b\uff0d\uff20")
 
 
+#: Where a semicolon or a tab parts the cells, as in much of Europe, a cell of ours is cut there, and a formula could stand after the cut.
+_INSIDE = re.compile(f"([;\t\r\n][{re.escape(_BLANK)}]*)(?=[{re.escape(''.join(_BEGINS))}])")
+
+
 def _formula(text: str) -> bool:
     return text.startswith(("\t", "\r", "\n")) or text.lstrip(_BLANK).startswith(_BEGINS)
 
@@ -43,6 +47,7 @@ def cell(v) -> str:
     if isinstance(v, list | tuple | set | frozenset):
         v = "; ".join(str(x) for x in v)
     text = str(v).replace("\x00", "")
+    text = _INSIDE.sub(r"\1'", text)
     return "'" + text if _formula(text) else text
 
 

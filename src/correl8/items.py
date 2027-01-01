@@ -99,6 +99,7 @@ def _evidence(conn: Conn, item: dict) -> dict:
 
 
 #: On a link whose page was not fetched. The record of the address is all there is.
+_CUT = "It is longer than is read here, so its end was not searched. The original holds all of it."
 NOT_CAPTURED = "Only the address and the time were recorded. The page itself was not captured."
 
 
@@ -356,7 +357,7 @@ def add_link(conn: Conn, user: User, profile_id, *, url: str, title: str | None 
                     address=None if force else url)
     from correl8 import capture
     # Said on the item and in every register: a sealed address is not a sealed page.
-    _keep_reading(conn, row, _digest(f"{url}\n{note}".strip(), prose=False), None if capture.enabled() else {"note": NOT_CAPTURED, "page_captured": False})
+    _keep_reading(conn, row, _digest(f"{url}\n{note}".strip(), prose=False), {"page_captured": False} | ({} if capture.enabled() else {"note": NOT_CAPTURED}))
     _join_page(conn, user, row["id"])
     if capture.enabled():
         jobs.enqueue(conn, "capture_link", {"item_id": str(row["id"])}, user=user, profile_id=row["profile_id"])
@@ -403,13 +404,17 @@ class Digest:
     simhash: int | None
     key: bytes | None
     found: list
+    notes: tuple = ()           # what was not read or not kept, in words
 
 
 def _digest(text: str, *, prose: bool = True) -> Digest:
+    notes = [_CUT] if len(text) > MAX_TEXT else []
     text = text[:MAX_TEXT]
     # An index entry has a size limit, and nothing that long is an identifier.
-    found = [f for f in identifiers.extract(text) if len(f.norm.encode()) <= 1000]
-    return Digest(text, simhash(text) if prose else None, text_key(text) if prose else None, found)
+    found, more = identifiers.extract_all(text)
+    if more:
+        notes.append(f"It holds more identifiers than are listed here, of this kind: {', '.join(more)}.")
+    return Digest(text, simhash(text) if prose else None, text_key(text) if prose else None, [f for f in found if len(f.norm.encode()) <= 1000], tuple(notes))
 
 
 def _copied_from(conn: Conn, item: dict, found: Digest) -> object | None:
@@ -602,10 +607,17 @@ def _save(conn: Conn, payload: dict, item: dict, result: dict, shown: bytes | No
         more = {"chat": {"kind": result["kind"], "notes": result["notes"]}}
     elif item["kind"] == "IMAGE":
         text = result["ocr"]
-        more = {"image": {k: result[k] for k in ("width", "height", "format", "exif", "ocr_state")}, "dhash": result["dhash"]}
+        more = {"image": {k: result[k] for k in ("width", "height", "format", "exif", "ocr_state")} | {k: result[k] for k in ("frames", "ground", "exif_fields") if k in result},
+                "dhash": result["dhash"]}
+        said = [f"It has {result['frames']:,} frames or pages. Only the first is shown here. The original holds them all."] if result.get("frames", 1) > 1 else []
+        if result.get("exif_fields", 0) > len(result["exif"]):
+            said.append(f"It has {result['exif_fields']:,} fields of metadata. The first {len(result['exif']):,} are shown.")
+        more |= {"note": " ".join(said)} if said else {}
     else:
         text = result["text"]
         note = _OTHER_KIND.get(result.get("looks_like")) or ("" if text.strip() else "No text could be read from it. The file itself is kept.")
+        if result.get("cut") is True:
+            note = f"{note} {_CUT}".strip()
         more = {"format": result["kind"], "looks_like": result.get("looks_like")} | ({"note": note} if note else {})
     found = _digest(text)
     item = _pending(conn, item["id"])

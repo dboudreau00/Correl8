@@ -39,6 +39,7 @@ from correl8 import (
 from correl8.accounts import TLP, User
 from correl8.db import Conn, all_rows, one, value
 from correl8.errors import Refused, conflict, invalid, not_found
+from correl8.sandbox.common import UNSEEN
 from correl8.vocab import DIMENSIONS, LABELS, MOTIVATIONS
 
 log = logging.getLogger("correl8.reports")
@@ -52,6 +53,7 @@ _FILES = {"STIX": ("json", "application/stix+json;version=2.1"), "EVIDENCE_PACK"
 
 # -- text that is safe to read --------------------------------------------------------------------------------
 
+_UNSEEN = re.compile(f"[{UNSEEN}]")
 _SCHEME = re.compile(r"(?i)\b(https?|ftps?)(?=://)")
 _OTHER_SCHEME = re.compile(r"(?i)\b(?!hxxps?:|fxps?:)(javascript|data|mailto|tg|file|magnet|tox|xmpp|[a-z][a-z0-9+.-]{1,20}(?=://)):(?=\S)")
 _DOTS = "[.\u3002\uff0e\uff61]"
@@ -61,8 +63,8 @@ _IPV4 = re.compile(r"(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.
 
 def visible(text: str) -> str:
     """Control, direction and invisible characters, written out. A name must not read as something it is not."""
-    return "".join(ch if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp") else f"[U+{ord(ch):04X}]"
-                   for ch in text)
+    return "".join(ch if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp") and not _UNSEEN.match(ch)
+                   else f"[U+{ord(ch):04X}]" for ch in text)
 
 
 def defang(text: str) -> str:

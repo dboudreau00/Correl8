@@ -271,11 +271,13 @@ def _exhibit_rows(conn: Conn, pid, top: str, where: str, params: tuple, more: st
     """Accepted items of a profile as a register lists them."""
     return all_rows(conn, f"""SELECT i.id, i.title, i.kind, i.state, i.source_url, i.acquisition, i.provenance_class, i.authority, i.captured_at,
                                     i.occurred_at, i.sealed_at, i.relevance, i.relevance_reason, i.origin, i.classification, u.name AS sealed_by,
-                                    i.exhibit_ref, i.occurred_offset, (i.derived->>'page_captured') = 'false' AS address_only,
+                                    i.exhibit_ref, i.occurred_offset, coalesce(i.kind = 'LINK' AND cap.seq IS NULL, false) AS address_only, cap.status AS page_status,
                                     s.locked_until, b.sha256, b.blake3, b.size, b.media_type, b.filename,
                                     coalesce(s.deleted_at, b.deleted_at) IS NOT NULL AS deleted {more}
                                FROM item i JOIN blob b ON b.id = i.blob_id LEFT JOIN blob s ON s.id = i.sealed_blob_id
                                LEFT JOIN blob d ON d.id = i.display_blob_id LEFT JOIN app_user u ON u.id = i.sealed_by
+                               LEFT JOIN LATERAL (SELECT l.seq, (l.detail->>'status')::int AS status FROM ledger l
+                                                   WHERE l.object_id = i.id AND l.action = 'LINK_CAPTURED' ORDER BY l.seq DESC LIMIT 1) cap ON i.kind = 'LINK'
                               WHERE i.profile_id = %s AND i.state = ANY(%s) AND i.classification <= %s::tlp AND {where}
                               ORDER BY i.captured_at, i.id""", (pid, list(_ACCEPTED), top, *params))
 

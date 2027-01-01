@@ -64,7 +64,12 @@ _VALID = {k: re.compile(p) for k, p in {
     "BTC_ADDR": rf"bc1[ac-hj-np-z02-9]{{25,87}}|[13][{_B58}]{{25,34}}", "ETH_ADDR": r"0x[0-9a-fA-F]{40}",
     "XMR_ADDR": rf"[48][{_B58}]{{94}}(?:[{_B58}]{{11}})?", "TRON_ADDR": rf"T[{_B58}]{{33}}",
     "ONION": r"(?:[a-z2-7]{56}|[a-z2-7]{16})\.onion", "DOMAIN": r"[^\s./]+(?:\.[^\s./]+)+", "HASH_MD5": r"[0-9a-f]{32}",
-    "HASH_SHA1": r"[0-9a-f]{40}", "HASH_SHA256": r"[0-9a-f]{64}"}.items()}
+    "HASH_SHA1": r"[0-9a-f]{40}", "HASH_SHA256": r"[0-9a-f]{64}", "SKYPE_ID": r"(?:live:)?[\w.,:@+-]{5,}", "WIRE_HANDLE": r"@?[\w.-]{2,}"}.items()}
+#: What people write where they have none. As a name it would be the same one on every contact block.
+_NO_NAME = frozenset("""none null nil no nope nothing unknown empty deleted private hidden removed closed disabled unavailable n/a na - -- --- skype wire telegram jabber icq same ask soon
+    request нет отсутствует удален скрыт""".split())
+_BY_NAME = ("SKYPE_ID", "WIRE_HANDLE", "TELEGRAM_USER")
+_DATED = re.compile(r"(?:19|20)\d\d[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./](?:19|20)\d\d")
 
 
 def _valid(type_: str, norm: str) -> bool:
@@ -136,6 +141,9 @@ def make(type_: str, value: str) -> Found | None:
     if type_ in _OWN:
         norm = _OWN[type_](value.strip())
         return Found(type_, value.strip(), norm, t.is_strong) if norm else None
+    if type_ in _BY_NAME and value.strip().lstrip("@").removeprefix("live:").casefold().rstrip(".:,;") in _NO_NAME \
+            or type_ == "PHONE" and _DATED.fullmatch(value.strip()):
+        return None
     if type_ in _SUMS and not _SUMS[type_](value.strip()):
         return None
     try:
@@ -166,7 +174,8 @@ _LABELS = {"jabber": "JABBER", "xmpp": "JABBER", "jid": "JABBER", "icq": "ICQ", 
            "txid": "TXID", "tx hash": "TXID", "transaction": "TXID", "transaction hash": "TXID", "sha256": "HASH_SHA256",
            "sha-256": "HASH_SHA256", "sha1": "HASH_SHA1", "sha-1": "HASH_SHA1", "md5": "HASH_MD5"}
 #: Possessive, so that a label with a page of spaces after it is read once and not once for every way to share them out.
-_LABELLED = re.compile(rf"(?im)^[^\w\n]{{0,20}}({'|'.join(sorted(_LABELS, key=len, reverse=True))})\s*+(?:id\s*+)?[:=\-–]\s*+(\S+)")
+#: Never across the end of a line: an empty field is empty, and the next line is its own.
+_LABELLED = re.compile(rf"(?im)^[^\w\n]{{0,20}}({'|'.join(sorted(_LABELS, key=len, reverse=True))})[^\S\n]*+(?:id[^\S\n]*+)?[:=\-–][^\S\n]*+(\S+)")
 #: In this order: a longer or more specific shape claims its text before a shorter one can.
 _SHAPES = [(t, re.compile(p)) for t, p in (
     ("PGP_FPR", r"\b(?:[0-9A-Fa-f]{4}[ \u00a0]{1,2}){9}[0-9A-Fa-f]{4}\b"),
@@ -232,14 +241,24 @@ def _digits(text: str, m) -> Found | None:
 
 def extract(text: str, limit: int = 2000) -> list[Found]:
     """Every identifier in a text, first seen first. A labelled value ("Jabber: ...") is taken at its word."""
+    return extract_all(text, limit)[0]
+
+
+def extract_all(text: str, limit: int = 2000) -> tuple[list[Found], list[str]]:
+    """(the identifiers, the kinds of which there were more than are kept). The limit is for each kind: a page of links must not hide a wallet."""
     text = text[:2_000_000]
-    costly = 0
+    costly, more, count = 0, {}, {}
     found: dict[tuple[str, str], Found] = {}
     taken = bytearray(len(text))          # 1 where a character already belongs to an identifier
 
     def add(item: Found | None, span) -> None:
         if item:
-            found.setdefault((item.type, item.norm), item)
+            if (item.type, item.norm) not in found:
+                if count.get(item.type, 0) >= limit:
+                    more[item.type] = True
+                    return
+                count[item.type] = count.get(item.type, 0) + 1
+                found[item.type, item.norm] = item
             taken[span[0]:span[1]] = b"\1" * (span[1] - span[0])
 
     for m in _LABELLED.finditer(text):
@@ -255,7 +274,7 @@ def extract(text: str, limit: int = 2000) -> list[Found]:
                 add(make(kind, m[1]), m.span(1))
     for kind, pattern in _SHAPES:
         for m in pattern.finditer(text):
-            if len(found) >= limit:
+            if kind in more:
                 break
             if m.end() - m.start() > LONGEST or 1 in taken[m.start():m.end()]:
                 continue
@@ -270,14 +289,17 @@ def extract(text: str, limit: int = 2000) -> list[Found]:
                 item = _digits(text, m)
             elif kind == "XMR_ADDR" or kind == "ETH_ADDR" and value[2:] not in (value[2:].lower(), value[2:].upper()):
                 costly += 1
-                item = make(kind, value) if costly <= _COSTLY else None
+                if costly > _COSTLY:
+                    more[kind] = True
+                    break
+                item = make(kind, value)
             elif kind == "BTC_ADDR" and not (value[:3].lower() == "bc1" or any(c.isdigit() for c in value[1:])):
                 item = None
             else:
                 item = make(kind, value)
             if item or kind in _DIGESTS:
                 add(item, m.span())
-    return list(found.values())
+    return list(found.values()), [TYPES[k].display_name for k in more]
 
 
 def guess(line: str) -> list[Found]:

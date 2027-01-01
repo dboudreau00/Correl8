@@ -7,14 +7,17 @@ import json
 import re
 from collections import Counter
 
-from correl8.sandbox.common import Unreadable, clean_name, decode, iso, own_words, parse_time
+from correl8.sandbox.common import Unreadable, clean_name, decode, iso, own_words, parse_time, zoned
 
 LIMIT, ROOM = 200_000, 180_000_000          # messages, and bytes in all of them together
+LONGEST, FILE = 50_000, 400_000_000         # letters of one message, and bytes of the file
+UTC = "Times carry no zone and were read as UTC."
 
 
 def read(path: str, params: dict) -> dict:
     with open(path, "rb") as f:
-        text = decode(f.read(400_000_000))
+        text = decode(f.read(FILE))
+        more = bool(f.read(1))
     start = text.lstrip()[:1]
     notes: list[str] = []
     lost: Counter = Counter()           # entries without a word, and messages whose picture or file is not in the text
@@ -30,6 +33,12 @@ def read(path: str, params: dict) -> dict:
     if not messages:
         raise Unreadable("No messages were found. Correl8 reads Telegram JSON exports, chat logs, CSV, and saved "
                          "XenForo or MyBB threads.")
+    if more:
+        notes.append("The file is larger than 400 MB. What comes after that was not read.")
+    if lost["local"] and UTC not in notes:
+        notes.append(UTC)
+    if n := sum(m.pop("cut") for m in messages):
+        notes.append(f"{n:,} message{' is' if n == 1 else 's are'} longer than {LONGEST:,} letters. Only the first {LONGEST:,} of each are kept here.")
     if n := lost["empty"]:
         notes.append("1 entry without words was left out, such as a picture, a file or somebody joining." if n == 1 else
                      f"{n:,} entries without words were left out, such as pictures, files and people joining.")
@@ -53,8 +62,9 @@ def read(path: str, params: dict) -> dict:
 
 def _message(speaker, body, at=None, key=None, ref=None, reply=None, clean=None, forwarded=None) -> dict:
     speaker = clean_name(str(speaker or "").strip(), 200) or "(unknown)"
-    body = str(body).replace("\x00", "")[:50_000]
-    return {"speaker": speaker, "key": clean_name(str(key), 200) if key else speaker.lower(), "at": iso(at),
+    body = str(body).replace("\x00", "")
+    body, cut = body[:LONGEST], len(body) > LONGEST
+    return {"cut": cut, "speaker": speaker, "key": clean_name(str(key), 200) if key else speaker.lower(), "at": iso(at),
             "body": body, "clean": own_words(body) if clean is None else clean, "ref": ref, "reply": reply,
             "forwarded_from": forwarded and clean_name(forwarded, 200)}
 
@@ -66,7 +76,8 @@ def _json(text: str, notes: list[str], lost: Counter):
     if isinstance(data, dict) and isinstance(data.get("chats"), dict):
         chats = data["chats"].get("list", [])
         notes.append(f"The export holds {len(chats)} chats. They were read as one, in order.")
-        return "telegram", [m for c in chats for m in _telegram(c, lost)]
+        # Numbers begin again in each chat, so an answer is looked for in its own.
+        return "telegram", [m for n, c in enumerate(chats) for m in _telegram(c, lost, f"{n}:" if len(chats) > 1 else None)]
     if isinstance(data, dict) and isinstance(data.get("messages"), list):
         first = next((m for m in data["messages"] if isinstance(m, dict)), {})
         if "from_id" in first or "date_unixtime" in first or first.get("type") in ("message", "service"):
@@ -77,14 +88,16 @@ def _json(text: str, notes: list[str], lost: Counter):
     raise Unreadable("That JSON is not a chat Correl8 knows.")
 
 
-def _telegram(chat: dict, lost: Counter) -> list[dict]:
+def _telegram(chat: dict, lost: Counter, place: str | None = None) -> list[dict]:
     out = []
+    within = lambda id_: id_ if place is None or id_ is None else f"{place}{id_}"  # noqa: E731
     for m in chat.get("messages", []):
         if not isinstance(m, dict) or m.get("type") != "message":
             lost["empty"] += 1
             continue
         parts = m.get("text", "")
         parts = [parts] if isinstance(parts, str) else parts
+        parts = [p if isinstance(p, str | dict) else str(p) for p in parts] if isinstance(parts, list) else [str(parts)]
         plain = "".join(p if isinstance(p, str) else str(p.get("text", "")) for p in parts)
         if not plain.strip():
             lost["empty"] += 1
@@ -97,8 +110,9 @@ def _telegram(chat: dict, lost: Counter) -> list[dict]:
                 "bold", "italic", "underline", "strikethrough", "spoiler", "plain", "mention_name", "custom_emoji") else " ")
             for p in parts)
         at = parse_time(m.get("date_unixtime") or m.get("date") or "")
-        out.append(_message(m.get("from") or "(deleted account)", plain, at, m.get("from_id"), m.get("id"),
-                            m.get("reply_to_message_id"), own_words(typed), source))
+        lost["local"] += at is not None and not zoned(m.get("date_unixtime") or m.get("date"))      # the clock of whoever exported it
+        out.append(_message(m.get("from") or "(deleted account)", plain, at, m.get("from_id"), within(m.get("id")),
+                            within(m.get("reply_to_message_id")), own_words(typed), source))
     return out
 
 
@@ -121,6 +135,7 @@ def _rows(rows: list[dict], lost: Counter) -> list[dict]:
     get = lambda r, f: r.get(pick[f]) if pick[f] else None  # noqa: E731
     said = [r for r in rows if str(get(r, "body") or "").strip()]
     lost["empty"] += len(rows) - len(said)
+    lost["local"] += any(parse_time(get(r, "at") or "") and not zoned(get(r, "at")) for r in said)
     return [_message(get(r, "speaker"), get(r, "body"), parse_time(get(r, "at") or ""), get(r, "key"), get(r, "ref"),
                      get(r, "reply")) for r in said]
 
@@ -176,7 +191,7 @@ def _log(text: str, notes: list[str], lost: Counter):
     if out and all(o[2] is None for o in out) and not dates:
         notes.append("The log has no times, so activity hours cannot be worked out.")
     elif out:
-        notes.append("Times carry no zone and were read as UTC.")
+        notes.append(UTC)
     said = [o for o in out if "".join(o[1]).strip()]
     lost["empty"] += len(out) - len(said)
     return "log", [_message(who, "\n".join(body), at) for who, body, at in said]
@@ -204,6 +219,7 @@ def _html(text: str, notes: list[str], lost: Counter):
             lost["empty"] += 1
             continue
         user = post.select_one(".message-name [data-user-id]")
+        lost["local"] += when is not None and not zoned(when["datetime"])
         full = body.get_text("\n", strip=True)
         for quoted in body.select("blockquote, .bbCodeBlock, pre, code"):
             quoted.decompose()
@@ -226,6 +242,7 @@ def _html(text: str, notes: list[str], lost: Counter):
                             uid and f"uid:{uid[1] or uid[2]}", clean=own_words(body.get_text("\n", strip=True))))
     if out:
         notes.append("MyBB dates were read month first, its default.")
+        lost["local"] += 1
         return "mybb", out
     from correl8.sandbox.text import strip_html
     return _log(strip_html(text), notes, lost)                                           # Pidgin's HTML logs

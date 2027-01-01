@@ -99,7 +99,7 @@ def sha256_of(path):
 
 
 def present():
-    return {p.relative_to(ROOT).as_posix() for p in ROOT.rglob("*") if p.is_file() and "__pycache__" not in p.parts}
+    return {p.relative_to(ROOT).as_posix() for p in ROOT.rglob("*") if p.is_file() or p.is_symlink()}
 
 
 def check_listed(listed, what, bad):

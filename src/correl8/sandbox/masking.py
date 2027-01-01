@@ -38,6 +38,10 @@ _PLAIN = frozenset(_fold(w) for w in """url uri link site website web host hostn
     город телефон телеграм браузер программа система usuario usuária correo nombre apellido sitio fecha pais usuário utilizador nome
     utilisateur identifiant courriel nom prenom pays ville benutzer benutzername nutzer konto anmeldename land stadt datum użytkownik
     użytkownika nazwa kullanıcı adı eposta utente 用户名 用户 账号 帳號 邮箱 邮件 网址 网站 姓名 昵称 ユーザー名 メール 사용자 이메일""".split())
+#: Of those, the ones whose value is one word. What follows it on the line has no label, and may be the password.
+_ONE_WORD = frozenset(_fold(w) for w in """url uri link website host hostname domain server username usr user login account acc nick nickname handle email mail mails jabber xmpp jid icq
+    skype telegram tg discord matrix tox wickr threema wallet btc eth xmr id uid userid ip site логин почта мыло ник пользователь юзер сайт ссылка домен хост usuario usuária usuário
+    utilizador utilisateur benutzer benutzername nutzer użytkownik 用户名 用户 账号 帳號 邮箱 网址 网站""".split())
 #: Sentences are written under these.
 _WORDS = frozenset(_fold(w) for w in """message msg text body comment comments note notes about bio signature description post content
     сообщение текст комментарий""".split())
@@ -57,6 +61,11 @@ def label(text: str) -> str | None:
     if any(stem in joined for stem in _STEMS) or any(p.rstrip("0123456789") in _SHORT or p.lstrip("0123456789") in _SHORT for p in parts):
         return "secret"
     return "plain" if parts[-1] in _PLAIN else "words" if parts[-1] in _WORDS else None
+
+
+def _one_word(text: str) -> bool:
+    parts = [p for p in re.split(r"[\W_]+", _fold(text[-60:])) if p]
+    return bool(parts) and parts[-1] in _ONE_WORD
 
 
 _SIGN = re.compile(r"=>|[:=](?!//)")
@@ -278,7 +287,8 @@ def _line(line: str, pattern, keep: bool) -> str:
         elif kind == "words":
             out.append(_prose(value, pattern, keep))
         elif kind == "plain" and not re.search(r"[:;|,\t=]", value) and not pattern.search(value) and "@" not in value:
-            out.append(value)
+            words = re.match(r"(\s*\S+)(\s+\S.*)$", value, re.S) if _one_word(line[start:sign]) else None
+            out.append(words[1] + _hide(words[2], pattern, keep) if words else value)
         else:
             out.append(free(value, False))
         at = end

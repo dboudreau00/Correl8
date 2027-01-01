@@ -222,7 +222,8 @@ def test_csv_cells_cannot_be_formulas(tx):
     bad = ["=1+1", "+1", "-1", "@SUM(A1)", "\tx", "\rx", "  =1", "\uff1d1", "\n=1"]
     r = exports.csv_response("people.csv", ["Handle", "n"], [[b, -1] for b in bad] + [["plain", None], ["Привет", True]])
     rows = list(csv.reader(io.StringIO(r.body.decode("utf-8-sig"), newline="")))
-    assert [x[0] for x in rows[1:10]] == ["'" + b for b in bad] and rows[1][1] == "-1" and rows[10:] == [["plain", ""], ["Привет", "yes"]]
+    # Where a semicolon parts the cells, a line end inside one of ours starts a new cell, so what follows it is marked as well.
+    assert [x[0] for x in rows[1:10]] == ["'" + b for b in bad[:-1]] + ["'\n'=1"] and rows[1][1] == "-1" and rows[10:] == [["plain", ""], ["Привет", "yes"]]
     with tx() as conn:
         assert reports.is_ours(conn, hashlib.sha256(r.body).digest())
 

@@ -3,14 +3,25 @@ from __future__ import annotations
 import datetime as dt
 import re
 
+#: Control characters, those that turn the direction of a line, and those that take no place on a page. Tab and line feed are not among them.
+#: The one list for names, titles and reports: what is missing from it makes two different names print the same.
+UNSEEN = ("\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0"
+          "\ufff0-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff")
+_NO_NAME = re.compile(f"[\t\n{UNSEEN}]")
+
 
 class Unreadable(Exception):
     """Something a person can be told about the file."""
 
 
+def wide(head: bytes) -> str | None:
+    """The encoding a mark at the start names, when it takes more than one byte for each letter. UTF-32 first: its mark begins like UTF-16's."""
+    return "utf-32" if head[:4] in (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff") else "utf-16" if head[:2] in (b"\xff\xfe", b"\xfe\xff") else None
+
+
 def decode(data: bytes) -> str:
-    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        return data.decode("utf-16", "replace")
+    if code := wide(data[:4]):
+        return data.decode(code, "replace")
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -24,7 +35,7 @@ def decode(data: bytes) -> str:
 
 def clean_name(name: str, limit: int = 200) -> str:
     """A name or path as inert text: no control or direction-changing characters."""
-    return re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]", "\ufffd", name)[:limit]
+    return _NO_NAME.sub("\ufffd", name)[:limit]
 
 
 def iso(value: dt.datetime | None) -> str | None:
@@ -37,6 +48,12 @@ def iso(value: dt.datetime | None) -> str | None:
 _FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%y %H:%M",
             "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%y %H:%M", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M",
             "%b %d %Y %H:%M:%S", "%b %d %Y %H:%M", "%d %b %Y %H:%M:%S", "%d %b %Y %H:%M", "%d.%m.%Y", "%d/%m/%Y")
+
+
+def zoned(text) -> bool:
+    """Whether a timestamp says which zone it is in. A count of seconds does."""
+    text = str(text).strip().strip("[]()")
+    return re.fullmatch(r"\d{10}(\.\d+)?|\d{13}", text) is not None or re.search(r"(?:\d[Zz]|[+-]\d\d:?\d\d)$", text) is not None and ":" in text
 
 
 def parse_time(text, month_first: bool = False) -> dt.datetime | None:
