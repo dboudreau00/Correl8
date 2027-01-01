@@ -205,15 +205,19 @@ def before_sign_in(conn: Conn, email: str, address: str = "", device: str = "") 
 
 
 def remember_device(conn: Conn, user_id, device: str = "") -> str | None:
-    """After a sign-in: the cookie to give this browser, or None when the one it has is already this account's."""
-    if device and value(conn, "UPDATE known_device SET last_used_at = now() WHERE token_hash = %s AND user_id = %s RETURNING 1",
-                        (security.token_hash(device), user_id)) is not None:
-        return None
-    # One browser, several accounts: one cookie. Only one of the shape that is given out here is handed back.
-    device = device if re.fullmatch(r"[A-Za-z0-9_-]{20,100}", device) else security.new_token()
-    conn.execute("INSERT INTO known_device (token_hash, user_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (security.token_hash(device), user_id))
+    """After a sign-in: the cookie to give this browser, or None when it needs none. What the browser sent is never sent back:
+    a cookie of the shape given out here is remembered for this account as well (one browser, several accounts: one cookie),
+    and anything else is replaced by a new one."""
+    if re.fullmatch(r"[A-Za-z0-9_-]{20,100}", device):
+        held, made = security.token_hash(device), None
+        if value(conn, "UPDATE known_device SET last_used_at = now() WHERE token_hash = %s AND user_id = %s RETURNING 1", (held, user_id)) is not None:
+            return None
+    else:
+        made = security.new_token()
+        held = security.token_hash(made)
+    conn.execute("INSERT INTO known_device (token_hash, user_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (held, user_id))
     conn.execute("DELETE FROM known_device WHERE user_id = %s AND last_used_at < now() - %s", (user_id, DEVICE))
-    return device
+    return made
 
 
 def sign_in(conn: Conn, email: str, password: str, code: str, address: str = "",

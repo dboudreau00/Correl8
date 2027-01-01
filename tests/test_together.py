@@ -101,7 +101,11 @@ def test_only_a_cookie_of_our_own_shape_is_handed_back(tx):
     from correl8 import accounts
     with tx() as conn:
         u = make.user(conn)
+        other = make.user(conn)
         ours = accounts.remember_device(conn, u.id, "")
         assert accounts.remember_device(conn, u.id, ours) is None, "a browser that is known keeps its cookie"
+        assert accounts.remember_device(conn, other.id, ours) is None, "a second account in that browser is remembered under the same one"
+        assert value(conn, "SELECT count(*) FROM known_device WHERE user_id = ANY(%s)", ([u.id, other.id],)) == 2
         odd = "a" * 19 + "; Domain=example.test"
-        assert accounts.remember_device(conn, u.id, odd) != odd
+        fresh = accounts.remember_device(conn, u.id, odd)
+        assert fresh and fresh != odd and "Domain" not in fresh
