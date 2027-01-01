@@ -32,7 +32,7 @@ Issues 1 to 11 have what was found.
   and who was at the command line.
 - **Handed over:** `correl8 ledger export`, or Export on Activity, writes a signed ZIP that is checked offline with the `verify.py` inside it.
   Evidence packs are signed the same way. The signing key's fingerprint is in Settings and on the cover of every report.
-- **Protected sooner:** the ledger is anchored within a minute of a row that matters and at least every 15 minutes, and says how many rows are not yet protected.
+- **Protected sooner:** the ledger is anchored within two minutes of a row that matters and at least every 15 minutes, and says how many rows are not yet protected.
 - Activity: every action in the filter, ready-made views, filters kept in the address, one sentence a row. Alerts for sign-in locks, changes to
   administrators, many exports, deletions or refusals by one person, and a failed check.
 

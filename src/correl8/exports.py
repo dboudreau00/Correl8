@@ -17,7 +17,7 @@ from urllib.parse import quote
 from fastapi.responses import Response
 
 from correl8 import crypto, store
-from correl8.db import Conn, all_rows, transaction
+from correl8.db import Conn, all_rows, one, transaction
 from correl8.errors import conflict
 from correl8.jsonutil import dumps
 
@@ -121,7 +121,7 @@ def evidence_pack(conn: Conn, version: dict, content: dict, readme: str) -> tupl
     it that are ours and not evidence. `hold_back` has been called. The caller removes the ZIP."""
     from correl8 import items, when
     from correl8.reports import show
-    exhibits, case = content["exhibits"], content["profile"]
+    exhibits, case = with_references(conn, content["exhibits"]), case_file(conn, content)
     if not exhibits:
         raise conflict("This version cites no evidence, so there is nothing to pack.")
     blobs = {str(r["item_id"]): r for r in all_rows(conn, """
@@ -171,7 +171,7 @@ def evidence_pack(conn: Conn, version: dict, content: dict, readme: str) -> tupl
             from correl8 import signing
             manifest = json.dumps(json.loads(dumps({
                 "made_by": "Correl8", "profile": content["profile"]["id"], "version": version["number"], "version_id": version["id"],
-                "case": {k: case.get(k) or "" for k in ("case_reference", "legal_basis", "officer_in_case")},
+                "case": {k: case.get(k) or "" for k in CASE} | ({"entered_after_the_version": True} if case.get("case_entered_later") else {}),
                 "version_sha256": version["content_sha256"], "policy": content["policy"], "classification": content["classification"],
                 "exhibits": entries, **{k: version["seal"][k] for k in ("ledger_head",) if version.get("seal")},
                 "signed_by": signing.current(conn).fingerprint, "files": dict(sorted(sums.items()))})), indent=2, ensure_ascii=True).encode()
@@ -183,6 +183,26 @@ def evidence_pack(conn: Conn, version: dict, content: dict, readme: str) -> tupl
             return store.receive(f, PACK_LIMIT), ours
     finally:
         os.unlink(path)
+
+
+CASE = ("case_reference", "legal_basis", "officer_in_case")
+
+
+def case_file(conn: Conn, content: dict) -> dict:
+    """The profile as the version froze it, with the case file's references as they are now where it was frozen without any. They
+    say which case a pack belongs to and nothing about the actor, so a pack made later carries them, marked as entered later."""
+    p = content["profile"]
+    if any(p.get(k) for k in CASE):
+        return p
+    now = one(conn, "SELECT case_reference, legal_basis, officer_in_case FROM profile WHERE id = %s", (p["id"],))
+    return p | now | {"case_entered_later": True} if now and any(now.values()) else p
+
+
+def with_references(conn: Conn, exhibits: list[dict]) -> list[dict]:
+    """The exhibits, each with the reference it has now where it was frozen without one: a reference can be given to sealed evidence too."""
+    now = {str(r["id"]): r["exhibit_ref"] for r in all_rows(conn, "SELECT id, exhibit_ref FROM item WHERE id = ANY(%s::uuid[]) AND exhibit_ref <> ''",
+                                                            ([e["id"] for e in exhibits],))}
+    return [e | {"exhibit_ref": now[str(e["id"])]} if not e.get("exhibit_ref") and str(e["id"]) in now else e for e in exhibits]
 
 
 def _plainly(said) -> str:

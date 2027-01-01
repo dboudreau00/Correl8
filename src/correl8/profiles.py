@@ -850,10 +850,12 @@ def _closed(conn: Conn, user: User, pairs) -> set[str]:
     for type_, id_ in pairs:
         if type_ in _MAY_OPEN and id_:
             by.setdefault(type_, set()).add(str(id_))
+    from correl8 import items as items_mod
     out: set = set()
-    for type_, ids in by.items():
-        real = [i for i in ids if _uuid(i)]
-        out |= ids - {str(r["id"]) for r in all_rows(conn, _MAY_OPEN[type_], claims.readable_params(user, ids=real, shut=_shut(user)))}
+    with items_mod._trash_seen(conn):      # what is in the trash is still in the record, for whoever could open it before
+        for type_, ids in by.items():
+            real = [i for i in ids if _uuid(i)]
+            out |= ids - {str(r["id"]) for r in all_rows(conn, _MAY_OPEN[type_], claims.readable_params(user, ids=real, shut=_shut(user)))}
     return out
 
 
@@ -1214,8 +1216,10 @@ def merge(conn: Conn, user: User, winner_id, loser_id, reason: str) -> None:
         AND NOT EXISTS (SELECT 1 FROM alias b WHERE b.profile_id = %(w)s AND b.norm = a.norm) RETURNING id""", p)
     moved["account"] = _returned(conn, """UPDATE account a SET profile_id = %(w)s WHERE profile_id = %(l)s
         AND NOT EXISTS (SELECT 1 FROM account b WHERE b.profile_id = %(w)s AND b.type = a.type AND b.norm = a.norm) RETURNING id""", p)
-    for table in _WHOLE:
-        moved[table] = _returned(conn, f"UPDATE {table} SET profile_id = %(w)s WHERE profile_id = %(l)s RETURNING id", p)
+    from correl8 import items as items_mod
+    with items_mod._trash_seen(conn):      # what is in the trash goes too: it can still be restored, and then to where the rest is
+        for table in _WHOLE:
+            moved[table] = _returned(conn, f"UPDATE {table} SET profile_id = %(w)s WHERE profile_id = %(l)s RETURNING id", p)
     moved["section_assessment"] = _returned(conn, """UPDATE section_assessment a SET profile_id = %(w)s WHERE profile_id = %(l)s
         AND NOT EXISTS (SELECT 1 FROM section_assessment b WHERE b.profile_id = %(w)s AND b.section = a.section) RETURNING section""",
                                             p, "section")
@@ -1302,12 +1306,13 @@ def undo_merge(conn: Conn, user: User, merge_id) -> None:
                      p | {"ids": moved.get(key, [])})
 
     conn.execute("DELETE FROM alias WHERE profile_id = %(w)s AND id = ANY(%(ids)s::uuid[])", p | {"ids": moved["added_alias"]})
-    for table in ("alias", "account", *_WHOLE):
-        back(table, table)
-    # A dump's matches go where the dump goes, those found since the merge included.
-    items = moved["item"] + [str(i) for i in _returned(
-        conn, "UPDATE item SET profile_id = %(l)s WHERE profile_id = %(w)s AND parent_id = ANY(%(ids)s::uuid[]) RETURNING id",
-        p | {"ids": moved["item"]})]
+    with items_mod._trash_seen(conn):      # the trash came along with the merge, and goes back with it
+        for table in ("alias", "account", *_WHOLE):
+            back(table, table)
+        # A dump's matches go where the dump goes, those found since the merge included.
+        items = moved["item"] + [str(i) for i in _returned(
+            conn, "UPDATE item SET profile_id = %(l)s WHERE profile_id = %(w)s AND parent_id = ANY(%(ids)s::uuid[]) RETURNING id",
+            p | {"ids": moved["item"]})]
     for sql, key in (("UPDATE motivation SET rank = 'PRIMARY'", "demoted_motivation"),
                      ("UPDATE motivation SET removed_at = NULL", "dropped_motivation"),
                      ("UPDATE hypothesis SET status = 'LEADING'", "demoted_hypothesis")):

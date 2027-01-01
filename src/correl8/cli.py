@@ -283,9 +283,14 @@ def ledger_export(args) -> int:
     from correl8.api.core import moment
     from correl8.db import transaction
     actor = _operator()
+    piped = args.out == "-"
     out = Path(args.out)
-    if out.exists() and not out.is_dir():
+    if not piped and out.exists() and not out.is_dir():
         print(f"{out} already exists, so nothing was written. Name another file or a folder.", file=sys.stderr)
+        return 1
+    if not piped and not os.access(out if out.is_dir() else out.parent, os.W_OK):      # before the export is made and recorded
+        print(f"Nothing can be written to {out if out.is_dir() else out.parent} here, so nothing was exported. In a container, send it "
+              "to your own folder instead:\n  docker compose exec -T app correl8 ledger export --out - > ledger.zip", file=sys.stderr)
         return 1
     said = {k: v for k, v in (("from", args.start), ("to", args.end), ("first", args.first), ("last", args.last)) if v}
     with transaction() as conn:
@@ -293,15 +298,21 @@ def ledger_export(args) -> int:
                                 end=moment(args.end, end=True) if args.end else None, end_whole_day=bool(args.end) and len(args.end) == 10,
                                 first=args.first, last=args.last)
         made = handover.export(conn, actor, clause, p, said)
-    target = out / made["filename"] if out.is_dir() else out
+    target = "the output" if piped else out / made["filename"] if out.is_dir() else out
     try:
-        shutil.copyfile(made["path"], target)
+        if piped:
+            with open(made["path"], "rb") as f:
+                shutil.copyfileobj(f, sys.stdout.buffer)
+            sys.stdout.buffer.flush()
+        else:
+            shutil.copyfile(made["path"], target)
     finally:
         handover.discard(made["path"])
     ledger.protect_quietly()
     print(f"Wrote {target}: {made['rows']} rows, {made['first_seq']} to {made['last_seq']}"
           f"{'' if made['complete'] else ', a chosen part'}.\n  SHA-256      {made['sha256']}\n  Signing key  {made['fingerprint']}\n"
-          "Give both values to the recipient by another channel. They check the file with the verify.py inside it.")
+          "Give both values to the recipient by another channel. They check the file with the verify.py inside it.",
+          file=sys.stderr if piped else sys.stdout)
     return 0
 
 
@@ -440,7 +451,7 @@ def _arguments() -> argparse.ArgumentParser:
     add(group, "verify", ledger_verify, "recompute the ledger and compare it with its anchors")
     add(group, "anchor", ledger_anchor, "copy the head of the ledger to locked storage")
     p = add(group, "export", ledger_export, "write the ledger, or part of it, as a signed ZIP that is checked without Correl8")
-    p.add_argument("--out", default=".", help="a file name, or a folder to write it into")
+    p.add_argument("--out", default=".", help="a file name, a folder to write it into, or - for the standard output")
     p.add_argument("--from", dest="start", help="a day (2027-01-01) or a time, UTC")
     p.add_argument("--to", dest="end", help="a day or a time, UTC; a day includes all of it")
     p.add_argument("--first", type=int, help="the first row number")
@@ -467,7 +478,11 @@ def _arguments() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _arguments().parse_args(argv)
+    import logging
+
     import psycopg
+    if args.run not in (serve, worker):                # a person at a command line reads what the command says, not the service log
+        logging.getLogger("correl8.alerts").setLevel(logging.ERROR)
     try:
         if args.run not in (setup, parser_service):       # those two work without any settings
             load_env_file()

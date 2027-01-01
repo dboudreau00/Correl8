@@ -341,7 +341,7 @@ def _store(conn: Conn, user: User, v: dict, content: dict, type_: str, reason: s
         received = store.receive(io.BytesIO(ours["bundle.json"]))
     elif type_ == "EVIDENCE_PACK":
         exports.hold_back(conn, content["exhibits"])
-        readme = _env().get_template("pack_readme.txt").render(v=version, c=content, p=content["profile"], now=now)
+        readme = _env().get_template("pack_readme.txt").render(v=version, c=content, p=exports.case_file(conn, content), now=now)
         received, ours = exports.evidence_pack(conn, version, content, readme)
     else:
         version["latest"] = v["latest"]

@@ -148,6 +148,8 @@ def test_the_disclosure_schedule_lists_everything_held_used_or_not(tx):
     got = b.get(f"/profiles/{p['id']}/disclosure.csv")
     assert got.status_code == 200 and "vex-marrow-disclosure-schedule.csv" in got.headers["content-disposition"]
     rows = {r["Title"]: r for r in table(got.content)}
+    assert rows.pop("1 more is in the trash and not listed: deleted, still held, and purged by "
+                    f"{dt.datetime.now(dt.UTC) + dt.timedelta(days=30):%Y-%m-%d} unless restored")["SHA-256"] == "", "it says so, and names nothing"
     assert set(rows) == {r["title"] for r in all_items(tx, p)} - {"In the trash now"} and len(rows) == 6
     assert rows["A copycat's post"]["State"] == "Ruled out" and rows["A copycat's post"]["Reason"] == "Another person with the same name."
     assert rows["Unjudged thing"]["State"] == "Possible" and rows["Deleted long ago"]["State"] == "Deleted" and "Deleted 2" in rows["Deleted long ago"]["File"]
@@ -155,7 +157,8 @@ def test_the_disclosure_schedule_lists_everything_held_used_or_not(tx):
     assert {r["State"] for r in used} == {"Sealed", "Linked"} and all(re.fullmatch("[0-9a-f]{64}", r["SHA-256"]) for r in rows.values())
     assert "Above some readers" not in browser(clearance="AMBER").get(f"/profiles/{p['id']}/disclosure.csv").text and str(secret["id"])
     words = pdf_text(b.get(f"/profiles/{p['id']}/disclosure.pdf").content)
-    assert "Disclosure schedule" in words and "OP/2026/0417" in words and "A copycat's post" in words and "In the trash now" not in words
+    assert "Disclosure schedule" in words and "OP/2026/0417" in words and "A copycat's post" in words and "In the trash now" not in words \
+        and "1 more is in the trash" in words
     with tx() as conn:
         assert value(conn, "SELECT count(*) FROM ledger WHERE object_id = %s AND action = 'DISCLOSURE_SCHEDULE_EXPORTED'", (p["id"],)) == 3
     error(browser(clearance="CLEAR").get(f"/profiles/{p['id']}/disclosure.csv"), 404)

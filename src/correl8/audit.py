@@ -14,6 +14,7 @@ import logging
 import re
 import uuid
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 from correl8 import access, accounts, alerts, ledger, security, views
 from correl8.accounts import User
@@ -34,16 +35,18 @@ ANONYMOUS = ledger.Actor(None, "not signed in")
 VIEWS: dict[str, tuple[str, ...]] = {
     "signins": ("SIGNED_IN", "SIGNED_OUT", "SIGN_IN_FAILED", "CONFIRM_FAILED", "CONFIRMED_AGAIN", "SESSION_ENDED", "PASSWORD_CHANGED",
                 "RECOVERY_CODES_ISSUED", "ACCOUNT_UNLOCKED"),
-    "exports": ("ITEM_DOWNLOADED", "REPORT_DOWNLOADED", "REPORT_MADE", "PROFILE_EXPORTED", "PROFILES_EXPORTED", "LEDGER_EXPORTED"),
+    "exports": ("ITEM_DOWNLOADED", "REPORT_DOWNLOADED", "REPORT_MADE", "PROFILE_EXPORTED", "PROFILES_EXPORTED", "LEDGER_EXPORTED",
+                "CUSTODY_EXPORTED", "DISCLOSURE_SCHEDULE_EXPORTED"),
     "deletions": ("ITEM_TRASHED", "ITEM_RESTORED", "ITEM_PURGED", "ITEM_RULED_OUT", "DUMP_ORIGINAL_DELETED", "EVENT_REMOVED",
                   "CLAIM_WITHDRAWN", "NOTE_REMOVED", "ALIAS_REMOVED", "ACCOUNT_REMOVED", "RELATIONSHIP_REMOVED"),
     "accounts": ("ACCOUNT_CREATED", "ACCOUNT_CHANGED", "ACCOUNT_RESET", "ACCOUNT_UNLOCKED", "MASTER_GRANTED", "MASTER_REMOVED",
                  "ACCESS_CHANGED", "OWNER_TAKEN", "POLICY_LOADED", "DECLARATION_MADE", "KEYS_ROTATED", "SIGNING_KEY_MADE"),
-    "refusals": ("ACCESS_REFUSED", "SIGN_IN_FAILED", "CONFIRM_FAILED", "LINK_CAPTURE_REFUSED"),
+    "refusals": ("ITEM_DELETE_REFUSED", "ACCESS_REFUSED", "SIGN_IN_FAILED", "CONFIRM_FAILED", "LINK_CAPTURE_REFUSED"),
     "integrity": ("LEDGER_VERIFIED", "LEDGER_ANCHORED", "LEDGER_EXPORTED", "LEDGER_READ", "ITEM_VERIFIED", "ITEM_INTEGRITY_FAILED",
                   "REPORT_VERIFIED", "REPORT_DAMAGED"),
 }
-_TAKEN_OUT = ("ITEM_DOWNLOADED", "REPORT_DOWNLOADED", "PROFILE_EXPORTED", "PROFILES_EXPORTED", "LEDGER_EXPORTED")
+_TAKEN_OUT = ("ITEM_DOWNLOADED", "REPORT_DOWNLOADED", "PROFILE_EXPORTED", "PROFILES_EXPORTED", "LEDGER_EXPORTED", "CUSTODY_EXPORTED",
+              "DISCLOSURE_SCHEDULE_EXPORTED")
 _DESTROYED = ("ITEM_TRASHED", "ITEM_PURGED", "ITEM_RULED_OUT")
 
 
@@ -219,7 +222,7 @@ def _email(conn: Conn, ids) -> dict:
 #: What a row's object is called, by its kind. Each takes `ids` and gives id and label.
 _LABELS = {
     "profile": "SELECT id, display_name AS label FROM profile WHERE id = ANY(%(ids)s)",
-    "item": "SELECT id, title AS label FROM item WHERE id = ANY(%(ids)s)",
+    "item": "SELECT id, title AS label FROM item WHERE id = ANY(%(ids)s)",        # read with the trash in sight: see _labels
     "claim": "SELECT id, label FROM claim WHERE id = ANY(%(ids)s)",
     "event": "SELECT id, title AS label FROM event WHERE id = ANY(%(ids)s)",
     "report": "SELECT r.id, b.filename AS label FROM report r JOIN blob b ON b.id = r.blob_id WHERE r.id = ANY(%(ids)s)",
@@ -235,7 +238,9 @@ def _labels(conn: Conn, pairs) -> dict:
     for type_, id_ in pairs:
         if type_ in _LABELS and id_:
             by.setdefault(type_, set()).add(id_)
-    return {(type_, r["id"]): r["label"] for type_, ids in by.items() for r in all_rows(conn, _LABELS[type_], {"ids": list(ids)})}
+    from correl8 import items
+    with items._trash_seen(conn):          # the log names what was deleted, also while it waits in the trash
+        return {(type_, r["id"]): r["label"] for type_, ids in by.items() for r in all_rows(conn, _LABELS[type_], {"ids": list(ids)})}
 
 
 def _subject(r: dict) -> tuple:
@@ -540,6 +545,8 @@ def health_addresses(conn: Conn) -> tuple[bool, str]:
         return True, "Nobody has signed in yet."
     if len(seen) == 1:
         only = next(iter(seen))
+        if not hops and urlsplit(settings().base_url).hostname in ("localhost", "127.0.0.1", "::1"):
+            return True, "Correl8 is reached from this computer only, so every sign-in comes from this machine."
         try:
             private = ipaddress.ip_address(only.split("/")[0]).is_private
         except ValueError:

@@ -152,6 +152,10 @@ def schedule(conn: Conn, user: User, profile_id, fmt: str) -> tuple[bytes, str, 
                                 FROM item i JOIN app_user u ON u.id = i.created_by JOIN blob b ON b.id = i.blob_id LEFT JOIN blob s ON s.id = i.sealed_blob_id
                                WHERE i.profile_id = %s AND i.classification <= %s::tlp ORDER BY i.created_at, i.id""", (p["id"], user.clearance))
 
+    with items._trash_seen(conn):
+        waiting = one(conn, """SELECT count(*) AS n, max(purge_after) AS last FROM item WHERE profile_id = %s AND classification <= %s::tlp
+                                 AND trashed_at IS NOT NULL AND purged_at IS NULL""", (p["id"], user.clearance))
+
     def state(i: dict) -> str:
         return "Deleted" if i["purged_at"] else LABELS["item_state"].get(i["state"], i["state"])
 
@@ -167,16 +171,19 @@ def schedule(conn: Conn, user: User, profile_id, fmt: str) -> tuple[bytes, str, 
               i["sealed_at"], i["locked_until"], i["cited"], file(i), i["size"], bytes(i["sha256"]).hex(), bytes(i["blake3"]).hex()]
              for n, i in enumerate(rows, 1)]
     name = f"{_slug(p['display_name'])}-disclosure-schedule.{fmt}"
+    in_trash = (f"{waiting['n']} more {'is' if waiting['n'] == 1 else 'are'} in the trash and not listed: deleted, still held, and purged by "
+                f"{waiting['last']:%Y-%m-%d} unless restored" if waiting["n"] else "")
     if fmt == "csv":
-        body, media = exports.csv_bytes(_SCHEDULE, table), "text/csv; charset=utf-8"
+        last = [["", "", in_trash] + [""] * (len(_SCHEDULE) - 3)] if in_trash else []
+        body, media = exports.csv_bytes(_SCHEDULE, table + last), "text/csv; charset=utf-8"
     else:
         body = reports._pdf(reports._env().get_template("schedule.html").render(
             p=p, rows=[dict(zip(("n", "ref", "title", "kind", "state", "sure", "reason", "label", "source", "obtained", "authority", "taken", "by",
                                  "when", "sealed", "locked", "cited", "file", "size", "sha256", "blake3"), row, strict=True)) for row in table],
-            by=user.name, now=dt.datetime.now(dt.UTC)))
+            by=user.name, now=dt.datetime.now(dt.UTC), in_trash=in_trash))
         media = "application/pdf"
     exports.remember(conn, {name: body})
-    ledger.record(conn, user, "DISCLOSURE_SCHEDULE_EXPORTED", "profile", p["id"], p["id"], format=fmt, items=len(rows))
+    ledger.record(conn, user, "DISCLOSURE_SCHEDULE_EXPORTED", "profile", p["id"], p["id"], format=fmt, items=len(rows), in_trash=waiting["n"])
     return body, name, media
 
 

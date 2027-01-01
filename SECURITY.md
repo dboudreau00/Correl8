@@ -21,7 +21,7 @@ vulnerability". If that button is missing, open an issue that says only that you
 - Version 0.1 has not been audited by anybody outside the project and is not certified for evidential use.
 - The service holds the storage server's root credential unless you give it a narrower one. The object lock holds against it. Unsealed files do not
   have that protection.
-- The ledger is compared with copies of its head in locked storage. A copy is made within a minute of a row that matters (accounts, access,
+- The ledger is compared with copies of its head in locked storage. A copy is made within two minutes of a row that matters (accounts, access,
   rules, keys, exports, sealing, deletion), and otherwise when 500 rows or 15 minutes have gone by, while the worker runs. Rows written since the
   last copy can be cut or rewritten by whoever holds the database owner's password, and the check does not notice. The check, Activity, Settings
   and `correl8 ledger verify` say how many rows that is. `correl8 ledger anchor`, or Anchor now on Activity, closes the gap at once.

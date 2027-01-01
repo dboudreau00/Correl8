@@ -206,7 +206,7 @@ computer, with no Correl8 needed. Administrators are alerted to what matters: a 
 ## Built to be doubted
 
 - **Sealed means sealed.** Evidence and reports sit under a storage lock that nobody can shorten, the storage administrator included.
-- **Everything leaves a trace.** The ledger is hash-chained and checked against copies in locked storage, made within a minute of a row that matters. It says how many rows are not yet protected.
+- **Everything leaves a trace.** The ledger is hash-chained and checked against copies in locked storage, made within two minutes of a row that matters. It says how many rows are not yet protected.
 - **Signed hand-over.** Packs and exports carry the signature of your installation, whose fingerprint is on the cover of every report.
 - **The rules are in the database,** not only in the code: an author cannot review their own work, a possible cannot support a grade, and Correl8's own output never counts as evidence.
 - **What you may not open does not exist.** No name, count or error gives a closed profile away.
@@ -272,7 +272,7 @@ Then open http://localhost:8080, sign in and choose your own password. Record th
 `./install.sh --help` lists the options for installing without being asked.
 
 > **Keep a copy of `CORREL8_KEK` from `.env` somewhere safe, apart from the backups.** Without that key no stored file and no backup can ever be opened. The installer prints the key's
-> check value: write it on the copy. Settings, Health shows the value the database expects.
+> check value at that question: write it on the copy. Settings, Health shows the value the database expects.
 
 The first administrator is the **master administrator**: the one who reads the whole audit log and whom no other administrator can demote.
 
@@ -303,7 +303,7 @@ Run them with `docker compose exec app correl8 ...` in the install folder.
 | `correl8 master --email ...` | Makes somebody a master administrator, or with `--remove` takes that away. Run it in the migrate container: `docker compose run --rm migrate correl8 master ...` |
 | `correl8 backup run`, `list`, `verify` | Makes a backup now, lists them, reads the newest from end to end. Run them in the `backup` container |
 | `correl8 evidence verify --all` | Hashes every stored file again and records the result |
-| `correl8 ledger export --out FILE` | Writes the ledger, or part of it, as a signed ZIP that is checked without Correl8 |
+| `correl8 ledger export --out -` | Writes the ledger, or part of it, as a signed ZIP that is checked without Correl8. From the install folder: `docker compose exec -T app correl8 ledger export --out - > ledger.zip` |
 | `correl8 serve`, `worker`, `parser` | The three services |
 | `correl8 ledger verify` | Recomputes the ledger and compares it with its anchors. Exit 1 if anything was changed |
 | `correl8 ledger anchor` | Copies the head of the ledger to locked storage |
@@ -321,6 +321,7 @@ Run them with `docker compose exec app correl8 ...` in the install folder.
 - **Link capture is off** unless `CORREL8_CAPTURE_PROXY` points at a separate exit (an `http://` proxy) and Playwright with Chromium is installed. Without it a link is kept as a reference.
 - **Behind a reverse proxy, set `CORREL8_TRUSTED_PROXIES=1`** (the installer does when you choose that). Without it every request is recorded with the proxy's address, and Settings, Health says so.
 - **Rows written since the last locked copy of the ledger** could be cut or rewritten by whoever holds the database owner's password. That window is minutes, and its size is shown.
+- **A damaged file in the backup folder stops a restore** of every backup that holds it, and says which file. Keep a second copy of the folder on another disk.
 - **MinIO must stay on its private network.** The release used here has known holes, which [SECURITY.md](SECURITY.md) names.
 - **It names suspects and holds other people's data.** Have a lawful basis and a policy before the first real case. Nothing here is legal advice.
 

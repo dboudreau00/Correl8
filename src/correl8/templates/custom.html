@@ -24,6 +24,9 @@
     <dt>From</dt><dd>Version {{ v.number }}, frozen {{ v.created_at | time }} by {{ v.author.name }}{{ part.newer(v) }}</dd>
     <dt>Review of the version</dt><dd>{{ part.review_line(v, approved, working) }}</dd>
     <dt>Policy</dt><dd>{{ v.policy_version }}</dd>
+    {% if p.get("case_reference") %}<dt>Case reference</dt><dd>{{ p.case_reference }}</dd>{% endif %}
+    {% if p.get("officer_in_case") %}<dt>Officer in the case</dt><dd>{{ p.officer_in_case }}</dd>{% endif %}
+    {% if p.get("legal_basis") %}<dt>Legal basis</dt><dd class="pre">{{ p.legal_basis }}</dd>{% endif %}
     {% if custom.restricted %}<dt>Restricted sections</dt><dd>{% for s in custom.restricted %}{{ word("report_part", s) }}{{ "" if loop.last else ", " }}{% endfor %}. Included, because: {{ include_reason }}</dd>{% endif %}
     {% if custom.named %}<dt>Names of people who are not subjects</dt><dd>Shown in some of the chats, because: {{ include_reason }}</dd>{% endif %}
     <dt>Version hash</dt><dd class="mono">{{ v.content_sha256 }}</dd>

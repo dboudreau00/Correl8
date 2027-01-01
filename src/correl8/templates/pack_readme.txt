@@ -5,6 +5,7 @@ Profile:  {{ p.display_name }}
 {% if p.get("case_reference") %}Case:     {{ p.case_reference }}
 {% endif %}{% if p.get("officer_in_case") %}Officer:  {{ p.officer_in_case }}
 {% endif %}{% if p.get("legal_basis") %}Basis:    {{ p.legal_basis }}
+{% endif %}{% if p.get("case_entered_later") %}          (the case file's references were entered after this version was frozen)
 {% endif %}Version:  {{ v.number }}, frozen {{ v.created_at | time }}
 Policy:   {{ v.policy_version }}
 Made:     {{ now | time }}, by Correl8

@@ -522,6 +522,13 @@ choose_backups() {
   [ -z "$here" ] || [ "$here" != "$there" ] || warn "The backup folder is on the same disk as Correl8. Move it to another disk when you can (./install.sh --configure)."
 }
 
+# The short check value of the key in .env, which names the key without showing it. Nothing if it cannot be worked out.
+key_check() {
+  docker run --rm --network none --log-driver none --user "$(id -u):$(id -g)" -v "$ENV_FILE":/tmp/installed.env:ro "$IMAGE" \
+    python -c "from pathlib import Path; from correl8.cli import _check_of; print(_check_of(Path('/tmp/installed.env')))" 2>/dev/null |
+    tr -cd '0-9a-f' | cut -c1-16
+}
+
 confirm_key() {
   if [ -n "$(env_get CORREL8_KEY_CONFIRMED)" ]; then return 0; fi
   case $IN_KEY_SAVED in 1|yes|true) env_set CORREL8_KEY_CONFIRMED "$(date -u +%Y-%m-%d)"; return 0 ;; esac
@@ -530,6 +537,9 @@ confirm_key() {
   say "   Without it no stored file and no backup can ever be opened, and nobody can recover it for you."
   say "   Keep a copy somewhere safe and apart from the backups: a password manager, or a sealed envelope."
   say "   To see it:  grep '^CORREL8_KEK=' '$ENV_FILE'"
+  local check
+  check=$(key_check)
+  [ -z "$check" ] || say "   Its check value is $check. Write that on the copy: Settings, Health shows the same value, never the key."
   if [ "$INTERACTIVE" = 1 ]; then
     local try
     for try in 1 2 3; do
@@ -549,6 +559,7 @@ Store a copy of CORREL8_KEK, then run ./install.sh again (without a terminal: ad
 backup_plan() {
   local every keep
   every=$(env_get CORREL8_BACKUP_EVERY_HOURS); keep=$(env_get CORREL8_BACKUP_KEEP)
+  if [ "$(env_get CORREL8_CONFIGURED)" = demo ]; then printf 'OFF (the demonstration makes none)'; return 0; fi
   if ! valid_number "$every" || [ "$((10#$every))" -eq 0 ]; then printf 'OFF (./install.sh --configure turns them on)'; return 0; fi
   if [ "$((10#$every))" -eq 1 ]; then every=hour; else every="$every hours"; fi
   printf 'every %s, %s copies kept' "$every" "${keep:-14}"
@@ -657,8 +668,8 @@ already_installed() {
   say "  Settings    ./install.sh --configure"
   say "  State       ./install.sh --status"
   say "  Stop it     cd '$DIR' && docker compose stop      (start again: ./install.sh)"
-  say "Lost the only administrator's password? Make another, then switch the old account off under Users:"
-  say "  cd '$DIR' && docker compose exec app correl8 create-user --email you@example.test --name \"You\" --role ADMIN --clearance RED"
+  say "Lost an administrator's password, authenticator and recovery codes? Give that account new ones, which are shown once:"
+  say "  cd '$DIR' && docker compose exec app correl8 reset-user --email THEIR-ADDRESS"
   [ "$(env_get CORREL8_CONFIGURED)" != demo ] || say "This is the DEMONSTRATION installation. Before real work: ./install.sh --uninstall, then ./install.sh"
 }
 
@@ -752,7 +763,7 @@ do_configure() {
   load_settings
   [ "$ACCESS" = network ] || BASE_URL=http://localhost:$PORT
   head1 "Current settings"
-  say "  Address         $(env_get CORREL8_BASE_URL) (listens on $(env_get CORREL8_BIND):$(env_get CORREL8_PORT))"
+  say "  Address         $(open_url) (listens on $BIND:$PORT)"
   say "  Backup folder   $(backup_folder)"
   say "  Backups         $(backup_plan)"
   say "  Key confirmed   $(env_get CORREL8_KEY_CONFIRMED)"
@@ -775,7 +786,11 @@ do_update() {
   load_settings
   say "Updating keeps all data. The database can only move forwards, so a backup is the way back."
   if ! backups_on; then
-    warn "Automatic backups are OFF, so none was made. ./install.sh --configure turns them on."
+    warn "Automatic backups are OFF, so none is made before this update. ./install.sh --configure turns them on."
+    if [ "$INTERACTIVE" = 1 ] && [ "$YES" != 1 ] && [ "$(env_get CORREL8_CONFIGURED)" != demo ]; then
+      ask "Update without a backup? Type yes to go on, or anything else to stop and turn backups on first" "no"
+      [ "$(printf '%s' "$REPLY_VALUE" | tr '[:upper:]' '[:lower:]')" = yes ] || die "Nothing was changed. Turn backups on with ./install.sh --configure, then update." 3
+    fi
   elif [ "$NO_BACKUPS" = 1 ]; then
     warn "No backup is made first, as you asked."
   elif [ -n "$(compose ps -q --status running backup 2>/dev/null)" ]; then

@@ -849,6 +849,10 @@ RESTED_ON = f"""(EXISTS (SELECT 1 FROM claim_item x JOIN claim c ON c.id = x.cla
     OR EXISTS (SELECT 1 FROM event_item x JOIN event e ON e.id = x.event_id WHERE x.item_id = i.id AND e.removed_at IS NULL)
     OR EXISTS (SELECT 1 FROM hypothesis_item x JOIN hypothesis h ON h.id = x.hypothesis_id WHERE x.item_id = i.id AND h.removed_at IS NULL)
     OR EXISTS (SELECT 1 FROM indicator_excerpt x JOIN indicator d ON d.id = x.indicator_id WHERE x.item_id = i.id AND d.removed_at IS NULL)
+    OR EXISTS (SELECT 1 FROM payment_item x JOIN payment y ON y.id = x.payment_id WHERE x.item_id = i.id AND y.removed_at IS NULL)
+    OR EXISTS (SELECT 1 FROM account a WHERE a.item_id = i.id)
+    OR EXISTS (SELECT 1 FROM import_batch b WHERE b.item_id = i.id AND b.state = 'REVIEW')
+    OR EXISTS (SELECT 1 FROM profile p WHERE p.avatar_item_id = i.id)
     OR EXISTS (SELECT 1 FROM report_holds h JOIN report r ON r.id = h.report_id WHERE h.object_id = i.id AND r.type <> 'WORKING')
     OR EXISTS (SELECT 1 FROM version_holds h JOIN profile_version v ON v.id = h.version_id WHERE h.object_id = i.id AND {_LIVE_VERSION}))"""
 #: The original of an unsealed dump, or of what was linked as one, that is still there: what the clock may take.
@@ -1444,6 +1448,7 @@ _HELD_BY = {"report": "{} cites it.",
             "event": "The event “{}” uses it. Take it off the event first.",
             "hypothesis": "It was weighed for the explanation “{}”. Take that answer back first.",
             "account": "The identifier “{}” was read from it. Remove the identifier first, or keep the item.",
+            "payment": "A payment of {} rests on it. Take it off the payment first.",
             "import": "The group map read from it is still under review. Apply or discard it first.",
             "avatar": "It is the profile's picture. Choose another picture first."}
 
@@ -1467,6 +1472,8 @@ def held(conn: Conn, user: User, item: dict) -> list[dict]:
         UNION SELECT 'hypothesis', h.statement, NOT h.names_person OR 'IDENTITY' = ANY(%(sections)s)
           FROM t JOIN hypothesis_item x ON x.item_id = t.id JOIN hypothesis h ON h.id = x.hypothesis_id WHERE h.removed_at IS NULL
         UNION SELECT 'account', a.value, true FROM t JOIN account a ON a.item_id = t.id
+        UNION SELECT 'payment', coalesce(x.amount::text || ' ' || x.asset, 'an amount not known'), x.classification <= %(clearance)s::tlp
+          FROM t JOIN payment_item pi ON pi.item_id = t.id JOIN payment x ON x.id = pi.payment_id WHERE x.removed_at IS NULL
         UNION {_UNDER_REVIEW}
         UNION SELECT 'avatar', '', true FROM profile p WHERE p.avatar_item_id = %(item)s
         ORDER BY what, name""", reports._params(user) | claims.readable_params(user, item=item["id"]))
@@ -1536,7 +1543,19 @@ def trash(conn: Conn, user: User, item_ids: list, reason: str) -> dict:
     for item, _ in going:
         ledger.record(conn, user, "ITEM_TRASHED", "item", item["id"], item["profile_id"], reason=reason.strip(),
                       purge_after=item["purge_after"].isoformat())
+    _note_refused(conn, user, refused, "delete")
     return {"trashed": len(going), "refused": refused, "purge_after": after if going else None}
+
+
+def _note_refused(conn: Conn, user: User, refused: list[dict], asked: str) -> None:
+    """A deletion that was refused is on record too, with the item and not with the reasons, which may name what others may not open.
+    Last, when every item has been opened: the ledger comes after them."""
+    with _trash_seen(conn):
+        there = {str(r["id"]): r["profile_id"] for r in all_rows(conn, "SELECT id, profile_id FROM item WHERE id = ANY(%s::uuid[])",
+                                                                  ([str(r["id"]) for r in refused],))}
+    for r in refused:
+        if str(r["id"]) in there:
+            ledger.record(conn, user, "ITEM_DELETE_REFUSED", "item", r["id"], there[str(r["id"])], asked=asked)
 
 
 def _in_trash(item: dict) -> None:
@@ -1583,6 +1602,7 @@ def purge(conn: Conn, user: User, item_ids: list, reason: str) -> dict:
         for item, blobs in gone:
             _purge(conn, user, item, blobs, reason=reason.strip(), cause="purged from the trash before its time",
                    trashed_reason=item["trash_reason"], trashed=item["trashed_at"].isoformat())
+    _note_refused(conn, user, refused, "purge now")
     if gone:                      # once this is committed: what storage deletes cannot be rolled back
         jobs.enqueue(conn, "remove_files", {}, user=user)
     return {"purged": len(gone), "refused": refused}

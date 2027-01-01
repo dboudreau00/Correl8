@@ -467,6 +467,12 @@ def test_health_says_when_every_sign_in_comes_from_the_servers_own_gateway(scrat
         for n in range(4):
             ledger.record(conn, ledger.Actor(uuid.uuid4(), f"P{n}"), "SIGNED_IN", "user", None, address="172.27.0.1")
         monkeypatch.setattr(audit, "_gateway", lambda: "172.27.0.1")
+        assert audit.health_addresses(conn) == (True, "Correl8 is reached from this computer only, so every sign-in comes from this machine.")
+        import dataclasses
+
+        from correl8 import config
+        elsewhere = dataclasses.replace(config.settings(), base_url="https://correl8.example.test")
+        monkeypatch.setattr(config, "settings", lambda: elsewhere)
         ok, words = audit.health_addresses(conn)
         assert not ok and "cannot see where people sign in from" in words and "172.27.0.1" in words and "CORREL8_TRUSTED_PROXIES" in words
         ledger.record(conn, ledger.Actor(uuid.uuid4(), "Q"), "SIGNED_IN", "user", None, address="198.51.100.4")

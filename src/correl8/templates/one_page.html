@@ -8,6 +8,7 @@
 <p class="kind">{{ title }}</p>
 <h1>{{ p.display_name }}</h1>
 <p>{{ word("profile_kind", p.kind) }}, {{ word("status", p.status) | lower }}. Version {{ v.number }} under policy {{ v.policy_version }}, made {{ now | day }}{{ part.newer(v) or "." }} {{ part.review_line(v, approved, working) }}</p>
+{% if p.get("case_reference") or p.get("officer_in_case") %}<p class="small">{% if p.get("case_reference") %}Case reference {{ p.case_reference }}. {% endif %}{% if p.get("officer_in_case") %}Officer in the case: {{ p.officer_in_case }}.{% endif %}</p>{% endif %}
 {% if approved and approved.kind == "SELF" %}<p class="warn">Not independently reviewed</p>{% endif %}
 {% if include_reason %}<p class="small">Restricted sections are included, because: {{ include_reason }}</p>{% endif %}
 {% if p.summary %}<p>{{ p.summary | truncate(700) }}</p>{% endif %}

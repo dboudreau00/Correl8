@@ -134,7 +134,7 @@ ACTIONS: dict[str, str] = {
     "ITEM_CHANGED": "Item changed", "ITEM_MOVED": "Item moved to another profile", "ITEM_LINKED": "Item accepted", "ITEM_RULED_OUT": "Item ruled out",
     "ITEM_RETURNED_TO_POSSIBLE": "Item put back as possible", "ITEM_SEALED": "Item sealed", "SEAL_LENGTHENED": "Lock lengthened",
     "ITEM_RETENTION_SET": "Kept longer", "ITEM_PURGED": "Item purged, its file destroyed", "DUMP_ORIGINAL_DELETED": "Dump original deleted",
-    "ITEM_TRASHED": "Item deleted, in the trash", "ITEM_RESTORED": "Item restored from the trash", "ITEM_FILE_RESTORED": "File put back from a copy",
+    "ITEM_DELETE_REFUSED": "Deletion refused", "ITEM_TRASHED": "Item deleted, in the trash", "ITEM_RESTORED": "Item restored from the trash", "ITEM_FILE_RESTORED": "File put back from a copy",
     "EVIDENCE_VERIFY_ASKED": "Check of every file asked for", "EVIDENCE_VERIFIED_ALL": "Every stored file checked",
     "CUSTODY_EXPORTED": "Custody record exported", "DISCLOSURE_SCHEDULE_EXPORTED": "Disclosure schedule exported",
     "DUMP_SEARCHED_AGAIN": "Dump searched again", "ITEM_SOURCE_SET": "Source grouping changed", "ITEM_VERIFIED": "File checked",
