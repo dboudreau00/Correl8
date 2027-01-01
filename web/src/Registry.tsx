@@ -15,12 +15,14 @@ import {
   Heading,
   Icon,
   Identifier,
+  keep,
   Options,
   Paged,
   PersonSelect,
   Popup,
   ProfileLink,
   ProfileSelect,
+  refang,
   SearchBox,
   StateChip,
   Table,
@@ -36,39 +38,99 @@ import {
   useSession,
   type Values,
 } from './core'
-// Pasted identifiers, each with its type. What the server cannot tell from the text, the analyst says.
-function useIdentifiers(initial: string, given: { type: string; value: string }[] = []) {
+import './ease.css'
+// A sentence is no identifier, and neither is a heading or a rule of dashes. A telephone number may have spaces in it.
+const said = (line: string) =>
+  (/\s/.test(line) && !/^[+()\d\s.-]{7,}$/.test(line)) || /:$/.test(line) || !/[\p{L}\p{N}]{2}/u.test(line)
+const linesOf = (text: string) => [
+  ...new Set(
+    text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean),
+  ),
+]
+// What somebody typed themselves is not evidence of anything. A post, or a list from somewhere, is.
+const pasted = (text: string) => linesOf(text).length > 1 || /\s/.test(text.trim())
+// Pasted identifiers, each with its type, and the text they came from. What the server cannot tell from the text, the
+// analyst says: single words are asked about, sentences are left out.
+function useIdentifiers(
+  initial: string,
+  noun: string,
+  name: string,
+  given: { type: string; value: string }[] = [],
+) {
   const { meta } = useSession(),
     [text, set] = useState(initial),
     [read, keep] = useState<{ text: string; hits: T.IdentifierHit[] }>(),
     // What kind it is was known where it came from.
     [types, choose] = useState<Values>(() => Object.fromEntries(given.map((x) => [x.value, x.type]))),
+    [theirs, exclude] = useState<string[]>([]), // read from the text, and somebody else's
+    [kept, decide] = useState<boolean>(),
     act = useAction(),
+    [held, hold] = useState<string[]>([]), // what kept it from being created the last time
+    // Their name alone on a line is the name this profile has already.
+    plain = (line: string) => said(line) || line.replace(/^@/, '').toLowerCase() === name.trim().toLowerCase(),
     hits = read?.hits ?? [],
-    lines = (read?.text ?? '')
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line && !hits.some((h) => line.includes(h.value)))
-  async function look() {
-    if (read?.text === text) return read.hits
-    const found = text.trim() ? await request<T.IdentifierHit[]>('/search/identifiers', { text }) : [],
+    // Text that was brought here with its identifiers known is on record where it came from.
+    keeping = pasted(text) && (kept ?? !(given.length && text === initial)),
+    unread = (source: string, known: T.IdentifierHit[]) =>
+      linesOf(source).filter((line) => !known.some((h) => line.includes(h.value))),
+    lines = unread(read?.text ?? '', hits),
+    asked = lines.filter((line) => !plain(line)),
+    prose = lines.filter(plain)
+  async function look(now = text) {
+    if (read?.text === now) return read.hits
+    const found = now.trim() ? await request<T.IdentifierHit[]>('/search/identifiers', { text: now }) : [],
       hits = found.filter((h) => meta.identifier_types.some((t) => t.key === h.type))
-    keep({ text, hits })
+    keep({ text: now, hits })
     return hits
   }
   async function result() {
     const known = await look(),
-      rest = text
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line && !known.some((h) => line.includes(h.value)))
-    if (rest.some((line) => !types[line]))
-      throw failure('Say what kind of identifier each line is, or leave it out.')
-    return [
-      ...known.map(({ type, value }) => ({ type, value })),
-      ...rest.filter((line) => types[line] !== 'none').map((value) => ({ type: types[value], value })),
-    ]
+      rest = unread(text, known),
+      open = rest.filter((line) => !plain(line) && !types[line])
+    if (open.length) {
+      hold(open)
+      throw {
+        ...failure(
+          open.length === 1
+            ? 'Say what kind of identifier this is, or leave it out.'
+            : 'Say what kind of identifier these are, or leave them out.',
+        ),
+        reasons: open.slice(0, 5),
+      }
+    }
+    return {
+      identifiers: [
+        ...known.filter((h) => !theirs.includes(h.type + h.norm)).map(({ type, value }) => ({ type, value })),
+        ...rest
+          .filter((line) => types[line] && types[line] !== 'none')
+          .map((value) => ({ type: types[value], value })),
+      ],
+      ...(keeping && { text }),
+    }
   }
+  const sort = (line: string) => (
+    <div className="between" key={line}>
+      <code>{line}</code>
+      <select
+        className="auto"
+        aria-label={'Type of ' + line}
+        aria-invalid={(held.includes(line) && !types[line]) || undefined}
+        value={types[line] ?? (plain(line) ? 'none' : '')}
+        onChange={(e) => choose({ ...types, [line]: e.target.value })}
+      >
+        {!plain(line) && <option value="">What is this?</option>}
+        <option value="none">Leave it out</option>
+        {meta.identifier_types.map((t) => (
+          <option key={t.key} value={t.key}>
+            {t.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
   const field = (
     <>
       <label>
@@ -76,37 +138,85 @@ function useIdentifiers(initial: string, given: { type: string; value: string }[
         <textarea
           className="mono"
           value={text}
-          placeholder={'One per line: handle, email, phone,\nwallet, domain, PGP key'}
+          placeholder={'Paste a post or a list: handles, emails,\nphones, wallets, domains, keys'}
           onChange={(e) => set(e.target.value)}
+          onPaste={(e) => {
+            const box = e.currentTarget
+            setTimeout(() => void act.run(() => look(box.value), false))
+          }}
           onBlur={() => void act.run(look, false)}
         />
       </label>
+      {pasted(text) && (
+        <div className="stack keeping">
+          <div className="row">
+            <label>
+              <input type="checkbox" checked={keeping} onChange={(e) => decide(e.target.checked)} />
+              Keep this text as evidence
+            </label>
+            {keeping && (
+              <label>
+                <input type="checkbox" name="written_by_subject" />
+                Written by this {noun}
+              </label>
+            )}
+          </div>
+          {keeping && (
+            <label>
+              Where it was found
+              <input type="url" name="source_url" className="mono" placeholder="https://" />
+            </label>
+          )}
+        </div>
+      )}
       {act.note}
-      {hits.map((h) => (
-        <div className="between" key={h.type + h.norm}>
-          <Identifier a={h} />
-          <small>{!!h.profiles.length && 'On ' + h.profiles.map((p) => p.display_name).join(', ')}</small>
+      {!!hits.length && (
+        <ul className="read" aria-label="Identifiers in it">
+          {hits.map((h) => {
+            const key = h.type + h.norm
+            return (
+              <li key={key}>
+                <input
+                  type="checkbox"
+                  aria-label={'Take ' + h.value}
+                  checked={!theirs.includes(key)}
+                  onChange={(e) =>
+                    exclude(e.target.checked ? theirs.filter((x) => x !== key) : [...theirs, key])
+                  }
+                />
+                <Identifier a={h} />
+                {!!h.profiles.length && (
+                  <small>{'On ' + h.profiles.map((p) => p.display_name).join(', ')}</small>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {!!asked.length && (
+        <div className="stack sorting">
+          <div className="between">
+            <strong>{asked.length === 1 ? '1 line to sort out' : asked.length + ' lines to sort out'}</strong>
+            {asked.some((line) => !types[line]) && (
+              <button
+                type="button"
+                onClick={() =>
+                  choose({ ...Object.fromEntries(asked.map((line) => [line, 'none'])), ...filled(types) })
+                }
+              >
+                Leave all out
+              </button>
+            )}
+          </div>
+          {asked.map(sort)}
         </div>
-      ))}
-      {[...new Set(lines)].map((line) => (
-        <div className="between" key={line}>
-          <code>{line}</code>
-          <select
-            className="auto"
-            aria-label={'Type of ' + line}
-            value={types[line] ?? ''}
-            onChange={(e) => choose({ ...types, [line]: e.target.value })}
-          >
-            <option value="">What is this?</option>
-            {meta.identifier_types.map((t) => (
-              <option key={t.key} value={t.key}>
-                {t.label}
-              </option>
-            ))}
-            <option value="none">Leave it out</option>
-          </select>
-        </div>
-      ))}
+      )}
+      {!!prose.length && (
+        <details className="sorting">
+          <summary>{prose.length === 1 ? '1 line left out' : prose.length + ' lines left out'}</summary>
+          <div className="stack">{prose.map(sort)}</div>
+        </details>
+      )}
     </>
   )
   return { field, result }
@@ -130,28 +240,36 @@ export function CreateProfile({
     [name, set] = useState(first),
     debounced = useDebounce(name),
     [force, allow] = useState(false),
+    noun = kind === 'GROUP' ? 'group' : 'actor',
     ids = useIdentifiers(
       identifiers?.map((x) => x.value).join('\n') ?? (created ? '' : (params.identifier ?? '')),
+      noun,
+      name,
       identifiers,
-    ),
-    noun = kind === 'GROUP' ? 'group' : 'actor'
+    )
   return (
     <Dialog title={'New ' + noun} close={close ?? (() => change({ new: '', identifier: '' }))}>
       <Form
         label={force ? 'Create anyway' : 'Create ' + noun}
+        pinned
         save={async (v) => {
+          const source_url = refang(v.source_url?.trim() ?? '')
           const { id } = await request<{ id: string }>('/profiles', {
             kind,
             display_name: v.display_name,
             subject_basis: v.subject_basis,
             classification: v.classification,
             aliases: split(v.aliases),
-            identifiers: await ids.result(),
+            ...(await ids.result()),
+            ...filled({ source_url }),
+            ...(v.written_by_subject && { written_by_subject: true }),
             force,
           }).catch((e) => {
             if (e.code === 'duplicate') allow(true)
             throw e
           })
+          // The rest of the evidence is often from the same page.
+          if (source_url) keep('found', source_url, 3)
           if (created)
             await created({
               id,

@@ -42,6 +42,9 @@ class NewProfile(Body):
     languages: Words = Field(default_factory=list)
     identifiers: list[Identifier] = Field(default_factory=list, max_length=200)
     force: bool = False
+    text: str | None = Field(None, max_length=items.MAX_TEXT)
+    source_url: str | None = Field(None, max_length=2000)
+    written_by_subject: bool = False
 
 
 class Changes(Body):
