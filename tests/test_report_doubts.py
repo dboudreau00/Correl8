@@ -297,6 +297,7 @@ def test_an_explanation_that_names_a_person_is_neither_shown_nor_denied(tx):
         p, _ = ready(conn, u)
         none, _ = ready(conn, u)
         conn.execute("UPDATE hypothesis SET names_person = true WHERE profile_id = %s", (p["id"],))
+        conn.execute("DELETE FROM hypothesis_item WHERE hypothesis_id IN (SELECT id FROM hypothesis WHERE profile_id = %s)", (none["id"],))
         conn.execute("DELETE FROM hypothesis WHERE profile_id = %s", (none["id"],))
     said = [text(fetch(low, custom(low, submit(u, x), "ATTRIBUTION"))) for x in (p, none)]
     assert all("No explanation is printed here." in s and "No competing explanation is recorded" not in s for s in said)

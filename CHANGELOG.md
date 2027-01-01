@@ -1,5 +1,75 @@
 # Changelog
 
+## 0.6.0, 1 January 2027
+
+**A full review of 0.5.0.** Six reviewers each took one area and tried to break it. What they found is fixed here, apart from what is listed under Left open, and the tests they wrote
+are in the test suite. Update soon if you use `install.sh` for more than one installation, move evidence between profiles, or share with other firms.
+
+### The machine it runs on
+- **`./install.sh --uninstall` only removes the installation of its own folder.** With two installations on one computer, or from a folder that never had one, it could remove the
+  other one with all its data. It now names what goes before it asks. Updating, changing settings and status are held to the same.
+- **A full disk no longer costs the key.** When the disk filled up while the installer wrote a setting, `.env` was left empty, and the key that opens every file was in it.
+- `--update` stops when the backup it promises cannot be made, unless you add `--no-backups`.
+- After a clock that stood ahead, daily upkeep, backups and some rows of the activity log stopped for as long, and Health said that all was well. They go on now. Rows whose time is
+  earlier than the row before are named by the ledger check and by `verify.py`.
+- **A key left out of `CORREL8_KEK_RETIRED` no longer ends the signing key.** Nothing is signed until it is back, and Health says so. Where it is lost for good,
+  `correl8 new-signing-key` makes a new one.
+- Somebody who could run SQL as the application could get past the rules in the database with temporary tables. Every rule now names the tables it reads.
+
+### Who may see and do what
+- **Evidence that is moved keeps the label of the page it was on,** and so do names from a group map. Before, moving an item off a profile that had been raised opened it to
+  everybody cleared for the profile it went to.
+- Raising a profile raises the events and payments it is part of. Closing or raising one closes what was merged into it, and the reports of others that name it.
+- The history no longer repeats what an item, an event or a payment said while its label was stricter.
+- **An administrator who is not the master can no longer give, or hand over by a reset, more clearance or sections than they have themselves.** Administrators are told of each new
+  account, and the person too when theirs is reset.
+- One address can no longer keep everybody else from signing in, and guesses are counted for each address.
+- An auditor who is not the master sees no ids, filter values or search words of things they may not open.
+
+### What the evidence shows
+- **Pictures are shown as a viewer shows them.** What is see-through is no longer given a colour that nobody saw, pictures with 16 bits for each point are no longer all white, and a
+  picture with several frames or pages says so.
+- **Nothing is cut off in silence.** Long texts, chats, dumps and lists of identifiers say what was left out. Many links in one text no longer push out a wallet.
+- Answers in an export with several chats no longer point at a message in another chat. Times without a zone say that they were read as UTC.
+- "Skype: none" is no longer an identifier that everybody shares. A label takes its value from its own line.
+- A link that could not be captured says so in reports, and so does one whose address answered with an error.
+- Less of a dump's row is shown where a label says that one word is harmless and more follows it.
+- `verify.py` passes over what the reader's own computer puts into the folder, and says so. It no longer passes over anything else.
+
+### No more than the evidence says
+- **A reason for a changed forum account covers only what its author was shown.** Before, taking one sighting back could make it cover a changed key as well.
+- **Above low, such a reason needs accepted evidence,** and counts as low when that evidence no longer stands. Reports name who holds it and the exhibit. Reasons from 0.5.0 without evidence
+  count as low until you add some.
+- "Seen again" no longer fills in the PGP key and join date from last time, and an account is no longer called active unless somebody says so.
+- Two sightings on one day are not put in an order nobody knows.
+- **A strong identifier read from material that was ruled out no longer helps to name a person.** Two explanations count as tested when evidence was held against them. A second
+  review of who somebody is does not carry over to another profile in a merge.
+- One remark captured three times is one remark.
+- Reports are marked superseded when evidence is taken off an event or a payment, when a user ID turns out to be from another forum, and when something is noted of a forum's staff.
+  A sighting that counts for nothing no longer does that.
+- Undoing a merge no longer leaves the title of the other profile's evidence on the page.
+- A person cannot delete a dump while a match from it is evidence, or destroy a match that an identifier was read from.
+- The custody record shows that a file was put back from a backup, and that its picture went to another firm. The owner is told a month before the lock on sealed evidence ends.
+
+### Sharing with other firms
+- **Small statements from a connected firm can no longer stop the Sharing page and the worker.** The number of statements in a day is limited too.
+- **What a firm told you about one actor is not its word on another.** One firm could pass its own words off as those of a second, and count as two sources.
+- **A firm that comes back with a new key** is joined to its old connection by an administrator, under Was here before. Before, a firm could claim another firm's key as its own earlier one.
+- A label that was raised after you pressed Send is heeded: nothing arrives under a looser one. The share goes back on the list.
+- Something counts as delivered only when the other firm gives its hash. After a restore the list says what has to be sent again.
+- A connection form that was opened before somebody else changed the connection is refused.
+- "Same" shows what differs beside it, and another PGP key on the same forum page is not the same.
+- A forum sighting says how much evidence is behind it.
+
+### Left open
+- After a merge, one forum account that both profiles had stands twice. Take one of them back.
+- Two boards under one address count as one forum. Give each its name.
+
+### Upgrading from 0.5.x
+Unpack the new version over the old folder (or `git pull`), then `./install.sh --update`. Migration 0030 is applied for you and your data stays. Firms you share with should update too: with
+one on 0.5.0, forum entries are asked about once more. A claim that names a person at high confidence drops to moderate when something it rests on changes, if no evidence was held
+against its explanations.
+
 ## 0.5.0, 1 January 2027
 
 ### Accounts on forums

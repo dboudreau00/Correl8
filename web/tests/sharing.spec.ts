@@ -315,3 +315,25 @@ for (const [name, path] of [
     await p.setViewportSize({ width: 390, height: 844 })
     await expect.poll(() => p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
   })
+
+// Last, because it ends a connection that the others need.
+test('a firm that lost its key is joined to its old connection by a person, and only once', async ({ page: p }) => {
+  await login(p)
+  await p.goto('/sharing?tab=access')
+  const line = (name: string) => p.locator('.partners tr', { hasText: name })
+  const cedar = line('Cedar Team')
+  await expect(btn(line('Birch Research'), 'Was here before')).toHaveCount(0) // none has ended yet
+  await btn(cedar, 'End').click()
+  const end = p.getByRole('dialog', { name: 'End the connection with Cedar Team' })
+  await end.getByRole('textbox').fill('They lost their key.')
+  await end.getByRole('button', { name: 'End' }).click()
+  await code(p)
+  await btn(line('Birch Research'), 'Was here before').click()
+  const d = p.getByRole('dialog', { name: 'Birch Research was connected before' })
+  await expect(d).toContainText('This cannot be undone.')
+  await d.getByLabel('The connection that ended').selectOption({ index: 1 })
+  await btn(d, 'They are the same firm').click()
+  await code(p)
+  await expect(d).toBeHidden()
+  await expect(btn(line('Birch Research'), 'Was here before')).toHaveCount(0)
+})

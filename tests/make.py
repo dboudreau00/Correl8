@@ -75,6 +75,6 @@ def hypothesis(conn, p, u, statement, names_person=False, weighed=True) -> dict:
     """An explanation, held against an item of the page unless it is only thought of."""
     h = one(conn, "INSERT INTO hypothesis (profile_id, statement, names_person, created_by) VALUES (%s, %s, %s, %s) RETURNING *", (p["id"], statement, names_person, u.id))
     if weighed:
-        on = one(conn, "SELECT id FROM item WHERE profile_id = %s AND state IN ('LINKED', 'SEALED') AND origin = 'EXTERNAL' ORDER BY created_at, id LIMIT 1", (p["id"],)) or item(conn, p, u)
+        on = one(conn, "SELECT id FROM item WHERE profile_id = %s AND state IN ('LINKED', 'SEALED') AND origin = 'EXTERNAL' ORDER BY state DESC, id LIMIT 1", (p["id"],)) or item(conn, p, u)
         conn.execute("INSERT INTO hypothesis_item (hypothesis_id, item_id, stance, updated_by) VALUES (%s, %s, 'CONSISTENT', %s)", (h["id"], on["id"], u.id))
     return h

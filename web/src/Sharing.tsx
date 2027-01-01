@@ -556,7 +556,7 @@ function Cell({ r, c, t, write }: { r: T.ShareRow; c: T.ShareCell; t: Thread; wr
       {e && c.same && (
         <>
           <Graded e={e} />
-          <More of={e.more.filter((m) => !r.ours?.more.some((o) => o.name === m.name && o.text === m.text))} />
+          <More of={e.more?.filter((m) => !r.ours?.more?.some((o) => o.name === m.name && o.text === m.text))} />
         </>
       )}
       {c.decision && (

@@ -1,7 +1,7 @@
 {
   "name": "correl8-web",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^6.0.2",

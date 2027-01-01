@@ -363,7 +363,8 @@ def test_hostile_ties_and_events_draw(tx):
                         VALUES (%s, %s, 'en', 6000, 5500, 8, 0.8, 'CONSISTENT', '[]', %s, %s)""", (p["id"], make.profile(conn, u, "typist")["id"], cal, u.id))
         behaviour(conn, p, u)
         conn.execute("""INSERT INTO hypothesis_item (hypothesis_id, item_id, stance, updated_by)
-                        SELECT id, %s, 'INCONSISTENT', %s FROM hypothesis WHERE profile_id = %s""", (sealed["id"], u.id, p["id"]))
+                        SELECT id, %s, 'INCONSISTENT', %s FROM hypothesis WHERE profile_id = %s
+                        ON CONFLICT (hypothesis_id, item_id) DO UPDATE SET stance = EXCLUDED.stance""", (sealed["id"], u.id, p["id"]))
     v = submit(u, p)
     said = text(fetch(u, order(u, v, include=["BEHAVIOUR", "IDEOLOGY"], include_reason="The unit asked for it.")))
     assert "March 2026 to April 2026" in said and "a buyer" in said and "5.0% of pairs, over 12 accounts" in said and "made-up writers" in said
