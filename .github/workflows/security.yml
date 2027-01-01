@@ -66,3 +66,5 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
+          # The one reviewed exception of the audit above, for the reason given there.
+          allow-ghsas: GHSA-rr9w-vmjp-9cg9
