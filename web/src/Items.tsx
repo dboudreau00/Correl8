@@ -223,7 +223,8 @@ export function Decide({
             </select>
           </label>
         )}
-        <Why from={seal ? undefined : past} />
+        {/* Linked already, it has its reason. Sealing it is the same judgement, and the words stay theirs to change. */}
+        <Why from={seal ? undefined : past} first={seal ? i.relevance_reason : ''} />
         {seal && (
           <>
             <div className="warning">
@@ -508,6 +509,7 @@ export function Tray({ a }: { a: T.ProfilePage }) {
         <h2>
           Possibles <span className="chip">{items.length}</span>
         </h2>
+        {p.can_write && items.length > 1 && <Link to={'/evidence?profile_id=' + p.id}>Judge together</Link>}
         {p.can_write && (
           <button aria-label="Add evidence" onClick={() => intake({})}>
             +

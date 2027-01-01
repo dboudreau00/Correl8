@@ -27,6 +27,9 @@ import {
   Tabs,
   TlpChip,
   ItemTitle,
+  kept,
+  short,
+  urlFor,
   useData,
   useParamsState,
   useSession,
@@ -45,6 +48,7 @@ import {
   uncounted,
 } from './Items'
 import { GradeForm } from './Claims'
+import { JudgeMany } from './Judge'
 type Row = T.ItemCard & { profile: T.ProfileRef }
 function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: boolean }) {
   const { write } = useSession(),
@@ -55,7 +59,9 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
     // Held by id, so that a change somebody else makes does not move the choice to another item.
     [chosen, pick] = useState({ id: '', at: 0 }),
     [action, set] = useState<{ i: Row; what: Decision }>(),
-    [ids, select] = useState<string[]>([])
+    [ids, select] = useState<string[]>([]),
+    [many, several] = useState<'Link' | 'Rule out'>(),
+    picks = write && (judge || due)
   const found = rows.findIndex((r) => r.id === chosen.id),
     pos = found >= 0 ? found : Math.min(chosen.at, rows.length - 1),
     i = rows[pos],
@@ -66,6 +72,8 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
     line(judge ? rows.map((r) => r.id) : [])
     return () => line([])
   }, [judge, rows, line])
+  const selected = rows.filter((i) => ids.includes(i.id)),
+    tick = (id: string, on: boolean) => select(on ? [...ids, id] : ids.filter((x) => x !== id))
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (!judge || !i || typing(e) || document.querySelector('dialog[open]')) return
@@ -80,17 +88,22 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
         e.preventDefault()
         change({ item: i.id })
       }
-      if (write && judgingKeys[k] && allowed(i, judgingKeys[k])) {
-        // Otherwise the letter would also land in the field the dialog opens on.
-        e.preventDefault()
-        set({ i, what: judgingKeys[k] })
-      }
+      if (write && k === 'x') tick(i.id, !ids.includes(i.id))
+      const what = write ? judgingKeys[k] : undefined
+      if (!what) return
+      // Otherwise the letter would also land in the field the dialog opens on.
+      e.preventDefault()
+      // What is ticked is judged together. Sealing is always one at a time.
+      if (selected.length && what !== 'Seal' && what !== 'Back to possible') several(what)
+      else if (allowed(i, what)) set({ i, what })
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
-  const selected = rows.filter((i) => ids.includes(i.id))
-  const filtered = ['q', 'state', 'kind', 'branding', 'profile_id', 'mine', 'added'].some((k) => params[k])
+  const filtered = ['q', 'state', 'kind', 'branding', 'profile_id', 'mine', 'added'].some((k) => params[k]),
+    // Everything about one profile is judged: the work goes on there.
+    came = judge && !due && !params.kind && !params.mine ? kept<T.ProfileRef>('opened') : [],
+    back = came.find((p) => p.id === params.profile_id)
   return (
     <div className="stack">
       {judge && !!rows.length && (
@@ -98,13 +111,13 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
           <kbd>J</kbd> <kbd>K</kbd> move, <kbd>Enter</kbd> open
           {write && (
             <>
-              , <kbd>L</kbd> link, <kbd>S</kbd> seal, <kbd>R</kbd> rule out
+              , <kbd>X</kbd> tick, <kbd>L</kbd> link, <kbd>S</kbd> seal, <kbd>R</kbd> rule out
             </>
           )}
         </p>
       )}
-      {due && write && !!rows.length && (
-        <div className="row">
+      {picks && !!rows.length && (
+        <div className={'row picking' + (selected.length ? ' on' : '')}>
           <label>
             <input
               type="checkbox"
@@ -113,7 +126,15 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
             />
             Select all
           </label>
-          {!!selected.length && (
+          {judge && !!selected.length && (
+            <>
+              <button className="primary" onClick={() => several('Link')}>
+                Link {selected.length}...
+              </button>
+              <button onClick={() => several('Rule out')}>Rule out {selected.length}...</button>
+            </>
+          )}
+          {due && !!selected.length && (
             <Popup label={'Delete ' + selected.length + '...'} title="Delete possibles">
               {(close) => (
                 <>
@@ -170,11 +191,11 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
           onClick={() => pick({ id: r.id, at: n })}
         >
           <div className="line">
-            {due && write && (
+            {picks && (
               <input
                 aria-label={'Select ' + r.title}
                 checked={ids.includes(r.id)}
-                onChange={(e) => select(e.target.checked ? [...ids, r.id] : ids.filter((x) => x !== r.id))}
+                onChange={(e) => tick(r.id, e.target.checked)}
                 type="checkbox"
               />
             )}
@@ -184,8 +205,15 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
         </div>
       ))}
       {action && <Decide i={action.i} action={action.what} close={() => set(undefined)} />}
+      {many && (
+        <JudgeMany rows={selected} action={many} judged={select} close={() => several(undefined)} />
+      )}
       {!rows.length &&
-        (filtered || due ? (
+        (back ? (
+          <Empty>
+            No possibles waiting <Link to={urlFor(back)}>Back to {short(back.display_name)}</Link>
+          </Empty>
+        ) : filtered || due ? (
           <Empty clear={() => change(none)}>
             {due && !filtered ? 'Nothing is due for deletion' : 'No results'}
           </Empty>
