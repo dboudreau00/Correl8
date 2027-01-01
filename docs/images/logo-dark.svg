@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 64" fill="white">
+  <path id="mark" d="M20 0H60V16H28L16 28V36L28 48H60V64H20L0 44V20ZM36 24H64V40H24V36Z"/>
+  <g id="name" fill-rule="evenodd">
+    <path transform="translate(84 8)" d="M40 9L32 15Q29 8 22 8Q11 8 11 22V26Q11 40 22 40Q29 40 33 33L41 39Q35 49 22 49Q0 49 0 24Q0 -1 22 -1Q34 -1 40 9Z"/>
+    <path transform="translate(128 20)" d="M17 -1Q34 -1 34 18Q34 37 17 37Q0 37 0 18Q0 -1 17 -1ZM17 7Q10 7 10 16V20Q10 29 17 29Q24 29 24 20V16Q24 7 17 7Z"/>
+    <path transform="translate(168 20)" d="M0 0H10V7Q13 -1 22 -1H24V9H20Q10 9 10 18V36H0Z"/>
+    <path transform="translate(197 20)" d="M0 0H10V7Q13 -1 22 -1H24V9H20Q10 9 10 18V36H0Z"/>
+    <path transform="translate(223 20)" d="M33 21H10Q10 29 19 29Q25 29 28 25L33 31Q28 37 18 37Q0 37 0 18Q0 -1 17 -1Q34 -1 33 21ZM10 14H24Q24 6 17 6Q10 6 10 14Z"/>
+    <path transform="translate(262 5)" d="M0 0H10V43H15V51H10Q0 51 0 41Z"/>
+    <path transform="translate(281 8)" d="M19 -1Q36 -1 36 12Q36 20 28 23Q38 26 38 35Q38 49 19 49Q0 49 0 35Q0 26 10 23Q2 20 2 12Q2 -1 19 -1ZM19 7C9 7 9 19 19 19C29 19 29 7 19 7ZM19 27C7 27 7 41 19 41C31 41 31 27 19 27Z"/>
+  </g>
+</svg>

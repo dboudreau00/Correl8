@@ -45,10 +45,15 @@ import { Users, Activity, Settings } from './Admin'
 import { Password, Theme } from './Account'
 // Words that start with a letter, two at most: "Ana Moss (demo)" is AM.
 const initials = (name: string) => (name.match(/(?<=^|\s)\p{L}/gu) ?? ['?']).slice(0, 2).join('').toUpperCase()
-function Brand() {
+function Logo() {
   return (
-    <span className="brand">
-      Correl<span>8</span>
+    <span className="brand" role="img" aria-label="Correl8">
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <use href="/logo.svg#mark" />
+      </svg>
+      <svg viewBox="64 0 256 64" aria-hidden="true">
+        <use href="/logo.svg#name" />
+      </svg>
     </span>
   )
 }
@@ -98,7 +103,7 @@ function Login({ forced = false }: { forced?: boolean }) {
   return (
     <main className="login">
       <section className="panel stack">
-        <Brand />
+        <Logo />
         <h1>{change ? 'Choose a new password' : 'Sign in'}</h1>
         {change ? (
           <>
@@ -686,7 +691,7 @@ function Frame() {
       </header>
       <aside>
         <div className="between">
-          <Brand />
+          <Logo />
           <button
             className="icon"
             aria-label="Toggle menu"

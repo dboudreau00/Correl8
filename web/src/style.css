@@ -385,13 +385,12 @@ kbd {
   width: 100%;
 }
 .brand {
-  font-weight: 700;
-  letter-spacing: -1px;
-  font-size: 23px;
+  height: 26px;
   gap: 0;
+  fill: currentColor;
 }
-.brand span {
-  color: var(--accent);
+.brand svg {
+  height: 100%;
 }
 .frame {
   --rail: var(--menu);
@@ -470,14 +469,19 @@ nav a.active:before {
 nav a.active b {
   background: var(--surface);
 }
-.mini aside .brand,
+.mini aside .brand svg + svg,
 .mini aside a span,
 .mini aside b,
 .mobile,
 .version {
   display: none;
 }
-.mini aside .between,
+.mini aside .between {
+  height: auto;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 0 0;
+}
 .mini aside a {
   justify-content: center;
   padding: 0;
@@ -714,13 +718,20 @@ tbody tr:hover {
   .frame {
     --rail: var(--menu-min);
   }
-  aside .brand,
+  aside .brand svg + svg,
   aside a span,
   aside b {
     display: none;
   }
-  aside a,
   aside .between {
+    height: auto;
+    padding: 16px 0 0;
+    gap: 4px;
+  }
+  aside .between {
+    flex-direction: column;
+  }
+  aside a {
     justify-content: center;
     padding: 0;
   }
