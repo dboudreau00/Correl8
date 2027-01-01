@@ -31,6 +31,8 @@ LABELS: dict[str, dict[str, str]] = {
     "basis": {"DIRECT_OBSERVATION": "Seen directly", "THIRD_PARTY_REPORT": "Reported by someone else", "ANALYST_INFERENCE": "Worked out by an analyst",
               "SELF_CLAIM": "The actor's own statement about themselves", "LEGAL_PROCESS": "Obtained through legal process"},
     "control": {"CLAIMED": "They say it is theirs", "OBSERVED": "Seen in use", "CONFIRMED": "Confirmed"},
+    "held_by": {"ACTOR": "Their own", "EXCHANGE": "An exchange's", "MIXER": "A mixer's", "PAYMENT_SERVICE": "A payment service's",
+                "PERSON": "Another person's", "OTHER": "Somebody else's"},
     "event_kind": {"ATTACK": "Attack", "LEAK": "Leak", "SALE": "Sale", "DISPUTE": "Dispute", "BAN": "Ban", "ARREST": "Arrest", "TAKEDOWN": "Takedown",
                    "REBRAND": "Rebrand", "SPLIT": "Split", "RECRUITMENT": "Recruitment", "MEETING": "Meeting", "OTHER": "Other"},
     "precision": {"DAY": "Day", "MONTH": "Month", "YEAR": "Year"},
@@ -39,7 +41,7 @@ LABELS: dict[str, dict[str, str]] = {
     "report_type": {"WORKING": "Working export", "ONE_PAGE": "One-page summary", "ACTOR": "Actor profile", "ATTRIBUTION": "Attribution report",
                     "STIX": "STIX 2.1 bundle", "EVIDENCE_PACK": "Evidence pack", "CUSTOM": "Custom report"},
     "report_part": {"SUMMARY": "Summary", "KEY_JUDGEMENTS": "Key judgements", "IDENTIFIERS": "Handles, accounts and identifiers", "BRANDING": "Branding",
-                    "TIMELINE": "Activity timeline", "GROUPS": "Groups and associates", "CAPABILITY": "Capability and methods",
+                    "TIMELINE": "Activity timeline", "PAYMENTS": "Payments", "GROUPS": "Groups and associates", "CAPABILITY": "Capability and methods",
                     "STYLE": "Typing signature", "ATTRIBUTION": "Attribution", "GAPS": "What is not known", "BEHAVIOUR": "Behaviour",
                     "IDEOLOGY": "Ideology and motivation", "IDENTITY": "Real identity", "REASONING": "Reasoning behind each claim",
                     "NOTES": "Analyst notes", "SOURCES": "Where the evidence came from", "IMAGE_DETAILS": "Picture details",
@@ -67,7 +69,8 @@ LABELS |= {short: LABELS[name] for short, name in {
     "kind": "item_kind", "state": "item_state", "classification": "tlp", "section": "claim_section", "event": "event_kind", "band": "style_band",
     "source": "import_source", "provenance": "provenance_class", "rank": "motivation_rank", "judgement": "hypothesis_stance",
     "report": "report_type"}.items()}
-LABELS["timeline"] = {"EVENT": "Event", "EVIDENCE": "Evidence", "ACCOUNT": "Account", "RELATIONSHIP": "Relationship", "CLAIM": "Claim", "NOTE": "Note"}
+LABELS["timeline"] = {"EVENT": "Event", "EVIDENCE": "Evidence", "ACCOUNT": "Account", "RELATIONSHIP": "Relationship", "CLAIM": "Claim", "NOTE": "Note",
+                      "PAYMENT": "Payment"}
 
 _PEOPLE, _KINDS = {"IDENTITY", "PERSON"}, {"INDIVIDUAL", "GROUP"}
 
@@ -116,6 +119,7 @@ ACTIONS: dict[str, str] = {
     "IDENTIFIERS_SEARCHED": "Identifiers looked up", "EVIDENCE_SEARCHED": "Evidence searched",
     # accounts on a profile. ACCOUNT_CHANGED, above, is recorded for these and for sign-in accounts alike
     "ACCOUNT_ADDED": "Account added to a profile", "ACCOUNT_REMOVED": "Account removed from a profile",
+    "PAYMENT_ADDED": "Payment recorded", "PAYMENT_CHANGED": "Payment changed", "PAYMENT_REMOVED": "Payment removed",
     # evidence
     "ITEM_ADDED": "Item added", "ITEM_READ": "Item read by the file reader", "ITEM_READ_FAILED": "Item could not be read",
     "ITEM_OPENED": "Item opened", "ITEM_IMAGE_SHOWN": "Picture shown", "ITEM_DOWNLOADED": "Original downloaded",

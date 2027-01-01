@@ -30,14 +30,15 @@ def refs(conn: Conn, user: User, ids) -> dict:
 
 
 def holders(conn: Conn, user: User, pairs, *, other_than=None) -> dict:
-    """{(type, norm): [ProfileRef]} of readable, unmerged profiles that hold each identifier."""
+    """{(type, norm): [ProfileRef]} of readable, unmerged profiles that hold each identifier as their own. Those that only say
+    whose it is are in `ownership.marked`."""
     pairs = list({(t, n) for t, n in pairs})
     out: dict = {p: [] for p in pairs}
     if pairs:
         for r in all_rows(conn, f"""SELECT a.type, a.norm, p.id, p.kind, p.display_name, p.classification
                                       FROM unnest(%(t)s::text[], %(n)s::text[]) AS w(type, norm)
                                       JOIN account a ON a.type = w.type AND a.norm = w.norm JOIN profile p ON p.id = a.profile_id
-                                     WHERE p.merged_into_id IS NULL AND p.id IS DISTINCT FROM %(x)s::uuid AND {access.VISIBLE}
+                                     WHERE p.merged_into_id IS NULL AND a.held_by = 'ACTOR' AND p.id IS DISTINCT FROM %(x)s::uuid AND {access.VISIBLE}
                                        AND {access.ACCOUNT_SEEN}
                                      ORDER BY p.display_name""",
                           access.params(user, t=[p[0] for p in pairs], n=[p[1] for p in pairs], x=other_than)):
@@ -86,7 +87,7 @@ def claim(row: dict) -> dict:
         **{k: row[k] for k in ("id", "section", "label", "value", "stance", "key_judgement", "confidence", "reliability", "credibility",
                                "basis", "rationale", "graded_at", "cap", "cap_reasons", "to_raise", "may_raise", "lowered_from",
                                "lowered_reason", "has_open_contradiction", "contradiction_note", "stale", "last_reviewed_at", "observed_at",
-                               "valid_from", "valid_to", "classification", "hidden_items", "created_at")},
+                               "valid_from", "valid_to", "classification", "techniques", "hidden_items", "created_at")},
         "graded_by": person(row["graded_by"], row.get("graded_by_name")),
         "second_review": person(row["second_review_by"], row.get("second_review_name")),
         "items": [{k: i[k] for k in ("id", "title", "kind", "state", "role", "note")} for i in row["items"]]}

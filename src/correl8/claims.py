@@ -197,13 +197,14 @@ def _readable(conn: Conn, user: User, claim_id) -> dict:
 
 # -- finished versions and their reports ------------------------------------------------------------------------
 
-def lock_reach(conn: Conn, *, claim_ids=(), item_ids=(), event_ids=(), profile_ids=()) -> None:
+def lock_reach(conn: Conn, *, claim_ids=(), item_ids=(), event_ids=(), profile_ids=(), other_ids=()) -> None:
     """Lock, by id, every profile a change to these can reach: their own, those whose claims and events rest on the items,
-    and those with a version that holds any of it. Call it before the first change and the first ledger row, so that
+    and those with a version that holds any of it. `other_ids` are payments and identifiers. Call it before the first change and the first ledger row, so that
     `supersede` finds its locks held and nobody waits for a profile while others wait for the ledger."""
     claim_ids, event_ids = {str(i) for i in claim_ids}, {str(i) for i in event_ids}
-    items = [str(i) for i in item_ids]
+    items, others = [str(i) for i in item_ids], {str(i) for i in other_ids}
     if items:
+        others |= {str(r["payment_id"]) for r in all_rows(conn, "SELECT payment_id FROM payment_item WHERE item_id = ANY(%s::uuid[])", (items,))}
         claim_ids |= {str(r["claim_id"]) for r in all_rows(conn, "SELECT claim_id FROM claim_item WHERE item_id = ANY(%s::uuid[])", (items,))}
         event_ids |= {str(r["event_id"]) for r in all_rows(conn, "SELECT event_id FROM event_item WHERE item_id = ANY(%s::uuid[])", (items,))}
     conn.execute("""SELECT id FROM profile WHERE id IN (
@@ -216,19 +217,19 @@ def lock_reach(conn: Conn, *, claim_ids=(), item_ids=(), event_ids=(), profile_i
                                WHERE r.type = 'CUSTOM' AND h.object_id = ANY(%(i)s::uuid[]))
                      ORDER BY id FOR NO KEY UPDATE""",
                  {"p": [str(i) for i in profile_ids], "c": list(claim_ids), "i": items, "e": list(event_ids),
-                  "held": [*claim_ids, *items, *event_ids]})
+                  "held": [*claim_ids, *items, *event_ids, *others]})
 
 
-def supersede(conn: Conn, actor, *, claim_ids=(), item_ids=(), event_ids=(), profile_id=None, why: str) -> None:
+def supersede(conn: Conn, actor, *, claim_ids=(), item_ids=(), event_ids=(), other_ids=(), profile_id=None, why: str) -> None:
     """Something a frozen version says no longer holds. Every report made from a version with one of these in it, on
     whatever profile that version is now, is marked superseded and never deleted. Its profile is reopened where it was
-    finished, and the owner hears of it. `profile_id` means every version of that profile.
+    finished, and the owner hears of it. `profile_id` means every version of that profile, and `other_ids` are payments and identifiers.
 
     `why` goes into the ledger and the alert, so it never names the thing: "a source was ruled out". Call this before
     `access.touched`, which turns a finished profile into work in progress."""
-    _end(conn, actor, [*claim_ids, *item_ids, *event_ids], why, profile_id=profile_id,
+    _end(conn, actor, [*claim_ids, *item_ids, *event_ids, *other_ids], why, profile_id=profile_id,
          said="A claim in this version changed." if claim_ids or item_ids else "An event in this version changed." if event_ids else
-         "The profile this version describes changed.")
+         "An identifier or a payment in this version changed." if other_ids else "The profile this version describes changed.")
 
 
 def supersede_above(conn: Conn, actor, confidence: str, *, claim_id=None, event_id=None) -> None:
@@ -278,7 +279,7 @@ def _end(conn: Conn, actor, ids: list, why: str, *, says: list[dict] | None = No
 
 def create(conn: Conn, user: User, profile_id, *, section: str, label: str, value_: str, stance: str | None = None,
            key_judgement: bool = False, observed_at=None, valid_from=None, valid_to=None, classification: str | None = None,
-           items: list | None = None, quoted: str = "") -> dict:
+           items: list | None = None, quoted: str = "", techniques=()) -> dict:
     """`quoted` is the part of the value a caller has found in an item, word for word. The actor's own words are not ours
     to put differently."""
     p = access.open_profile(conn, user, profile_id, write=True)
@@ -286,18 +287,27 @@ def create(conn: Conn, user: User, profile_id, *, section: str, label: str, valu
         raise invalid("That is not a section of a profile.")
     access.need_section(user, section)
     _plain_words(section, label, value_.replace(quoted, " ") if quoted else value_)
+    techniques = _techniques(section, techniques)
     label_ = classification or p["classification"]
     access.need_clearance(user, label_)
     row = one(conn, """INSERT INTO claim (profile_id, section, label, value, stance, key_judgement, observed_at, valid_from,
-                                          valid_to, classification, created_by)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *""",
+                                          valid_to, classification, created_by, techniques)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *""",
               (profile_id, section, label.strip(), value_.strip(), stance, key_judgement, observed_at, valid_from, valid_to,
-               access.strictest(label_, p["classification"]), user.id))
+               access.strictest(label_, p["classification"]), user.id, techniques))
     for item_id in items or []:
         attach(conn, user, row["id"], item_id, "SUPPORTS")
     ledger.record(conn, user, "CLAIM_ADDED", "claim", row["id"], profile_id, section=section, label=label.strip())
     access.touched(conn, profile_id)
     return row
+
+
+def _techniques(section: str, given) -> list[str]:
+    from correl8 import indicators
+    found = indicators.techniques(given)
+    if found and section != "CAPABILITY":
+        raise invalid("ATT&CK techniques go on a claim under Capability. Choose that section, or leave them out.")
+    return found
 
 
 def attach(conn: Conn, user: User, claim_id, item_id, role: str, note: str = "") -> None:
@@ -416,7 +426,7 @@ def confirm_current(conn: Conn, user: User, claim_id) -> None:
 
 
 def edit(conn: Conn, user: User, claim_id, *, label: str | None = None, value_: str | None = None, stance=UNSET,
-         key_judgement: bool | None = None, contradiction_note=UNSET, alone: bool = False, quoted: bool = True) -> None:
+         key_judgement: bool | None = None, contradiction_note=UNSET, alone: bool = False, quoted: bool = True, techniques=UNSET) -> None:
     """Changing what a claim says clears its grade: the old grade was given to different words. None empties the stance or
     the note. `alone` says it was asked for on the claim itself, and not by the relationship it belongs to. Without `quoted` the
     ledger says that it changed, and not from what to what."""
@@ -424,11 +434,12 @@ def edit(conn: Conn, user: User, claim_id, *, label: str | None = None, value_: 
     now = {"label": c["label"] if label is None else label.strip(), "value": c["value"] if value_ is None else value_.strip(),
            "stance": c["stance"] if stance is UNSET else stance,
            "key_judgement": c["key_judgement"] if key_judgement is None else key_judgement,
-           "contradiction_note": c["contradiction_note"] if contradiction_note is UNSET else (contradiction_note or "").strip() or None}
+           "contradiction_note": c["contradiction_note"] if contradiction_note is UNSET else (contradiction_note or "").strip() or None,
+           "techniques": c["techniques"] if techniques is UNSET else _techniques(c["section"], techniques)}
     changed = [k for k in now if now[k] != c[k]]
     if not changed:
         return
-    reworded = bool({"label", "value", "stance"} & set(changed))
+    reworded = bool({"label", "value", "stance", "techniques"} & set(changed))
     _plain_words(c["section"], *(now[k] for k in ("label", "value", "contradiction_note") if k in changed))
     if reworded:
         part = _part_of(conn, claim_id)
@@ -439,7 +450,7 @@ def edit(conn: Conn, user: User, claim_id, *, label: str | None = None, value_: 
     elif "contradiction_note" in changed:
         _clear_review(conn, claim_id)           # the reviewer agreed with the old answer, or saw that there was none
     conn.execute("""UPDATE claim SET label = %(label)s, value = %(value)s, stance = %(stance)s, key_judgement = %(key_judgement)s,
-                           contradiction_note = %(contradiction_note)s WHERE id = %(id)s""", now | {"id": claim_id})
+                           contradiction_note = %(contradiction_note)s, techniques = %(techniques)s WHERE id = %(id)s""", now | {"id": claim_id})
     kept = lambda row: {k: on_record(c["section"], row[k]) if k in ("label", "value", "contradiction_note") else row[k] for k in changed}  # noqa: E731
     ledger.record(conn, user, "CLAIM_CHANGED", "claim", claim_id, c["profile_id"], reworded=reworded, **({"was": kept(c), "now": kept(now)} if quoted else {}))
     recheck(conn, user, [claim_id], "it was edited")
@@ -502,7 +513,8 @@ def item_changed(conn: Conn, actor, item_id, why: str, *, accepted: bool) -> lis
     if accepted:
         supersede(conn, actor, claim_ids=against, why="material that contradicts a claim was accepted")
     else:
-        supersede(conn, actor, item_ids=[item_id], why=why)
+        from correl8 import payments
+        supersede(conn, actor, item_ids=[item_id], other_ids=payments.unsupported(conn, [item_id]), why=why)
     return dropped
 
 

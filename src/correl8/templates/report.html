@@ -40,6 +40,10 @@
 
 {{ say.timeline() }}
 
+{% if c.payments is not none %}
+{{ say.payments() }}
+{% endif %}
+
 {{ say.ties() }}
 
 {{ say.capability() }}

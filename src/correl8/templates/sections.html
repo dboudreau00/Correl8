@@ -23,13 +23,23 @@
   <dt>Languages</dt><dd>{{ p.languages | join(", ") or "Not recorded" }}</dd>
   <dt>First and last seen</dt><dd>{% if p.first_seen or p.last_seen %}First {{ p.first_seen | day }}, last {{ p.last_seen | day }}{% else %}Not recorded{% endif %}</dd>
 </dl>
-{% if c.accounts %}
+{% set own = c.accounts | rejectattr("held_by", "defined") | list + c.accounts | selectattr("held_by", "defined") | selectattr("held_by", "equalto", "ACTOR") | list %}
+{% set not_own = c.accounts | selectattr("held_by", "defined") | rejectattr("held_by", "equalto", "ACTOR") | list %}
+{% if own %}
 <table>
   <thead><tr><th style="width:32mm">Type</th><th style="width:21mm">Platform</th><th>Value</th><th style="width:17mm">Strength</th><th style="width:25mm">Control</th><th style="width:17mm">Evidence</th></tr></thead>
-  {% for a in c.accounts %}<tr><td>{{ a.type_label }}</td><td>{{ a.platform }}</td><td class="mono">{{ a.value }}</td><td>{{ "Strong" if a.strong else "Weak" }}</td><td>{{ word("control", a.control) }}</td><td>{{ part.cites([a.item_id], exhibit) }}</td></tr>{% endfor %}
+  {% for a in own %}<tr><td>{{ a.type_label }}{% if a.cluster | default("") %}<br><span class="small">Cluster: {{ a.cluster }}</span>{% endif %}</td><td>{{ a.platform }}</td><td class="mono">{{ a.value }}</td><td>{{ "Strong" if a.strong else "Weak" }}</td><td>{{ word("control", a.control) }}</td><td>{{ part.cites([a.item_id], exhibit) }}</td></tr>{% endfor %}
 </table>
 <p class="note">A strong identifier points at one holder. A weak one can be reused, recycled or shared.</p>
-{% else %}<p>No account or identifier is recorded.</p>{% endif %}
+{% else %}<p>No account or identifier of their own is recorded.</p>{% endif %}
+{% if not_own %}
+<h3>Identifiers of others</h3>
+<p>Seen with the subject, and not the subject's own. None of them counts towards who the subject is.</p>
+<table>
+  <thead><tr><th style="width:32mm">Type</th><th>Value</th><th style="width:45mm">Belongs to</th><th style="width:17mm">Evidence</th></tr></thead>
+  {% for a in not_own %}<tr><td>{{ a.type_label }}{% if a.cluster %}<br><span class="small">Cluster: {{ a.cluster }}</span>{% endif %}</td><td class="mono">{{ a.value }}</td><td>{{ belongs(a.held_by, a.holder) }}</td><td>{{ part.cites([a.item_id], exhibit) }}</td></tr>{% endfor %}
+</table>
+{% endif %}
 {% set rest = c.claims | selectattr("section", "equalto", "OVERVIEW") | rejectattr("key_judgement") | list %}
 {% if rest %}{{ part.claims(rest, numbers, exhibit) }}{% endif %}
 {% endmacro %}
@@ -56,6 +66,18 @@
 </table>
 {% endif %}
 {{ section("ACTIVITY", "" if c.events else "No event or activity is recorded.") }}
+{% endmacro %}
+
+{% macro payments() %}
+<h2>Payments</h2>
+{% if c.payments %}
+<table>
+  <thead><tr><th style="width:24mm">When</th><th>From</th><th>To</th><th style="width:28mm">Amount</th><th style="width:17mm">Evidence</th></tr></thead>
+  {% for x in c.payments %}{% set a, b = end_of(x, "sender"), end_of(x, "receiver") %}<tr><td>{% if x.paid_at %}{{ x.paid_at | day if x.precision == "DAY" else x.paid_at | time }}{% else %}Not known{% endif %}</td>{% for e in (a, b) %}<td><b>{{ e.name }}</b>{% if e.value %}<br><span class="mono">{{ e.value }}</span><br><span class="small">{{ e.kind }}</span>{% endif %}</td>{% endfor %}<td>{{ how_much(x) }}{% if x.chain %}<br><span class="small">{{ x.chain }}</span>{% endif %}</td><td>{% if x["items"] %}{{ part.cites(x["items"], exhibit) }}{% elif x.recorded_on %}<span class="small">On the profile of {{ x.recorded_on.display_name }}</span>{% else %}None{% endif %}</td></tr>
+  {% if x.txid or x.note %}<tr><td class="small">{% if x.txid %}Transaction{% endif %}</td><td colspan="4">{% if x.txid %}<span class="mono">{{ x.txid }}</span>{% endif %}{% if x.note %}{% if x.txid %}<br>{% endif %}<span class="pre">{{ x.note }}</span>{% endif %}</td></tr>{% endif %}{% endfor %}
+</table>
+<p class="note">That value moved is on the chain or in the evidence. Who holds each end is what is recorded about the identifiers, and is no stronger than that.</p>
+{% else %}<p>No payment with accepted evidence is recorded.</p>{% endif %}
 {% endmacro %}
 
 {% macro ties() %}

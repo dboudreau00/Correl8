@@ -167,7 +167,7 @@ def compare(conn: Conn, user: User, a_id, b_id) -> dict:
     a_id, b_id = (access.open_profile(conn, user, i)["id"] for i in (a_id, b_id))
     a, b = profiles.cards(conn, user, [a_id, b_id])
     a_accounts, b_accounts = (profiles.accounts_of(conn, user, i) for i in (a_id, b_id))
-    held = {(x["type"], x["norm"]) for x in b_accounts}
+    held = {(x["type"], x["norm"]) for x in b_accounts if x["held_by"] == "ACTOR"}
     a_names, b_names = _names(conn, a), _names(conn, b)
     similar = all_rows(conn, """SELECT x.v AS a, y.v AS b FROM unnest(%s::text[]) AS x(v), unnest(%s::text[]) AS y(v)
                                  WHERE similarity(x.v, y.v) >= 0.4 ORDER BY similarity(x.v, y.v) DESC, x.v, y.v LIMIT 50""",
@@ -188,7 +188,7 @@ def compare(conn: Conn, user: User, a_id, b_id) -> dict:
     for here, there in ((a_id, b_id), (b_id, a_id)):
         ledger.record(conn, user, "PROFILES_COMPARED", "profile", here, here, other=there)
     return {"a": a, "b": b,
-            "shared_accounts": [x for x in a_accounts if (x["type"], x["norm"]) in held],
+            "shared_accounts": [x for x in a_accounts if x["held_by"] == "ACTOR" and (x["type"], x["norm"]) in held],
             "shared_aliases": [v for k, v in a_names.items() if k in b_names],
             "similar_aliases": similar,
             "shared_sources": [{"a": items[p["a"]], "b": items[p["b"]]} for p in pairs],

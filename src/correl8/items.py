@@ -31,6 +31,7 @@ from correl8 import (
     identifiers,
     jobs,
     ledger,
+    payments,
     policy,
     sandbox,
     store,
@@ -645,7 +646,7 @@ def _needles(conn: Conn, profile_id, label: str) -> tuple[list[dict], list[str]]
     rows = all_rows(conn, """SELECT display_name AS value, NULL AS norm, NULL AS type FROM profile WHERE id = %(id)s
                              UNION ALL SELECT value, NULL, NULL FROM alias WHERE profile_id = %(id)s
                              UNION ALL SELECT a.value, a.norm, a.type FROM account a LEFT JOIN item f ON f.id = a.item_id
-                                        WHERE a.profile_id = %(id)s AND (f.id IS NULL OR f.profile_id = %(id)s AND f.classification <= %(label)s::tlp)""",
+                                        WHERE a.profile_id = %(id)s AND a.held_by = 'ACTOR' AND (f.id IS NULL OR f.profile_id = %(id)s AND f.classification <= %(label)s::tlp)""",
                     {"id": profile_id, "label": label})
     needles, skipped = [], []
     for r in rows:
@@ -1143,6 +1144,7 @@ def move(conn: Conn, user: User, item_id, profile_id, reason: str) -> dict:
             events.recheck(conn, user, [m["id"]])
             dropped += _end_comparisons(conn, user, m["id"], why)
     _take_off_claims(conn, user, ids, why)
+    payments.let_go(conn, user, ids, why)
     for a in gone:
         ledger.record(conn, user, "ACCOUNT_REMOVED", "account", a["id"], home["id"], type=a["type"], value=a["value"], item=str(a["item_id"]), reason=why)
     if any(a["strong"] for a in gone):
@@ -1203,7 +1205,9 @@ def _label_what_rests_on(conn: Conn, item_id, label: str) -> None:
                 """UPDATE claim SET classification = %(l)s::tlp WHERE classification < %(l)s::tlp AND id IN (
                           SELECT ci.claim_id FROM claim_item ci JOIN item i ON i.id = ci.item_id WHERE %(id)s IN (i.id, i.parent_id))""",
                 """UPDATE event SET classification = %(l)s::tlp WHERE classification < %(l)s::tlp AND id IN (
-                          SELECT ei.event_id FROM event_item ei JOIN item i ON i.id = ei.item_id WHERE %(id)s IN (i.id, i.parent_id))"""):
+                          SELECT ei.event_id FROM event_item ei JOIN item i ON i.id = ei.item_id WHERE %(id)s IN (i.id, i.parent_id))""",
+                """UPDATE payment SET classification = %(l)s::tlp WHERE classification < %(l)s::tlp AND id IN (
+                          SELECT pi.payment_id FROM payment_item pi JOIN item i ON i.id = pi.item_id WHERE %(id)s IN (i.id, i.parent_id))"""):
         conn.execute(sql, {"l": label, "id": item_id})
 
 

@@ -21,6 +21,7 @@ router = APIRouter()
 
 Tlp = Literal["CLEAR", "GREEN", "AMBER", "AMBER_STRICT", "RED"]
 Control = Literal["CLAIMED", "OBSERVED", "CONFIRMED"]
+HeldBy = Literal["ACTOR", "EXCHANGE", "MIXER", "PAYMENT_SERVICE", "PERSON", "OTHER"]
 Status = Literal["ACTIVE", "DORMANT", "ARRESTED", "RETIRED", "UNKNOWN"]
 Words = Annotated[list[str], Field(max_length=100)]
 Ids = Annotated[list[UUID], Field(max_length=1000)]
@@ -83,6 +84,9 @@ class NewAccount(Body):
     last_seen: dt.date | None = None
     note: str = Field("", max_length=2000)
     item_id: UUID | None = None
+    held_by: HeldBy | None = None
+    holder: str = Field("", max_length=200)
+    cluster: str = Field("", max_length=80)
 
 
 class AccountChanges(Body):
@@ -91,6 +95,9 @@ class AccountChanges(Body):
     first_seen: dt.date | None = None
     last_seen: dt.date | None = None
     note: str | None = Field(None, max_length=2000)
+    held_by: HeldBy | None = None
+    holder: str | None = Field(None, max_length=200)
+    cluster: str | None = Field(None, max_length=80)
 
 
 class Merge(Body):

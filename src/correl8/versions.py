@@ -100,6 +100,7 @@ def snapshot(conn: Conn, user: User, p: dict, purpose: str, *, include_identity:
         "accounts": _accounts(conn, p, top, wanted),
         "relationships": _relationships(conn, user, p, {c["id"] for c in frozen}, top),
         "events": _events(conn, user, pid, top, wanted),
+        "payments": _payments(conn, user, p, top, wanted),
         **_style(conn, user, pid),
         "indicators": [] if "BEHAVIOUR" in without else _indicators(conn, pid, wanted),
         "motivations": [] if "IDEOLOGY" in without else all_rows(
@@ -143,8 +144,15 @@ def _accounts(conn: Conn, p: dict, top: str, wanted: set) -> list[dict]:
                     {"id": p["id"], "c": p["classification"], "top": top})
     wanted |= {r["item_id"] for r in rows if r["item_state"] in _ACCEPTED}
     return [{**{k: r[k] for k in ("id", "type", "platform", "value", "norm", "strong", "control", "first_seen", "last_seen", "note",
-                                  "classification")},
+                                  "held_by", "holder", "cluster", "classification")},
              "type_label": views.type_label(r["type"]), "item_id": r["item_id"] if r["item_state"] in _ACCEPTED else None} for r in rows]
+
+
+def _payments(conn: Conn, user: User, p: dict, top: str, wanted: set) -> list[dict]:
+    from correl8 import payments
+    rows, rests_on = payments.frozen(conn, user, p, top, lambda ids: _nameable(conn, user, ids))
+    wanted |= rests_on
+    return rows
 
 
 def _against(conn: Conn, claim_ids) -> dict:
@@ -564,7 +572,7 @@ def _claims_moved(conn: Conn, pid: str, frozen: list[dict]) -> int:
     def moved(c: dict) -> bool:
         live = now.get(c["id"])
         if live is None or live["withdrawn_at"] or str(live["profile_id"]) != pid or _lower(live, c) \
-                or any(live[k] != c[k] for k in ("label", "value", "stance")):
+                or any(live[k] != c[k] for k in ("label", "value", "stance")) or live["techniques"] != c.get("techniques", []):
             return True
         then = {role: {i["id"] for i in c["items"] if i["role"] == role} for role in ("SUPPORTS", "CONTRADICTS")}
         against = support[c["id"]]["CONTRADICTS"]
@@ -668,6 +676,7 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
     """Why a version may no longer be approved or made into anything, in words without naming what changed. Empty when what it
     says is still what the live rows say: the same claims about the same subject, as sure, on evidence that is still
     accepted, and under no stricter label. Where only some readers may know that there is anything, it is not counted."""
+    from correl8 import payments
     pid = str(v["profile_id"])
     exhibits, drawn = [e["id"] for e in content["exhibits"]], [d["id"] for k in ("fingerprints", "comparisons") for x in content[k] for d in x.get("drawn_from", [])]
     standing = {str(r["id"]) for r in all_rows(conn, "SELECT id FROM item WHERE id = ANY(%s::uuid[]) AND profile_id = %s AND state = ANY(%s)",
@@ -676,6 +685,8 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
                                                  (drawn, exhibits, list(_ACCEPTED)))
     held = {str(r["id"]): r["control"] for r in all_rows(conn, "SELECT id, control FROM account WHERE id = ANY(%s::uuid[]) AND profile_id = %s",
                                                          ([a["id"] for a in content["accounts"]], pid))}
+    whose = {str(r["id"]): (r["held_by"], r["holder"]) for r in all_rows(conn, "SELECT id, held_by, holder FROM account WHERE id = ANY(%s::uuid[])", (list(held),))}
+    others = sum(a["id"] in whose and whose[a["id"]] != (a.get("held_by", "ACTOR"), a.get("holder", "")) for a in content["accounts"])
     names = {r["value"] for r in all_rows(conn, "SELECT value FROM alias WHERE profile_id = %s", (pid,))}
     lost = sum(a["id"] not in held or _CONTROL.index(held[a["id"]]) < _CONTROL.index(a["control"]) for a in content["accounts"]) \
         + len(set(content["aliases"]) - names)
@@ -683,7 +694,9 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
                  ([r["id"] for r in content["rejected"]], pid))
     then = labels_in(content)
     raised = sum(then[i] is not None and TLP.index(now) > TLP.index(then[i]) for i, now in labels_now(conn, then).items())
+    paid = content.get("payments", [])
     named = {x["id"] for x in [r["other"] for r in content["relationships"]] + [c["other"] for c in content["comparisons"]] +
+             [o for p in paid for o in [p["recorded_on"], *(o for side in ("sender", "receiver") if p[side] for o in p[side]["profiles"])] if o] +
              [o for e in content["events"] for o in e["others"] if "id" in o] if x["id"]}
     closed = value(conn, "SELECT count(*) FROM profile WHERE id = ANY(%s::uuid[]) AND visibility <> 'TEAM'", (list(named),))
     return [f"{n} of its {what} since." for n, what in (
@@ -692,6 +705,8 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
         (_ties_moved(conn, v, content["relationships"]), "ties were changed, lowered, contradicted or removed"),
         (_events_moved(conn, pid, content["events"]), "events were changed, lowered or removed"),
         (lost, "accounts or aliases were removed, moved to another profile or given a weaker control"),
+        (others, "identifiers turned out to belong to somebody else than it says"),
+        (payments.moved(conn, pid, paid), "payments were changed, removed or left without accepted evidence, or have another holder"),
         (raised, "parts were given a stricter label"),
         (closed, "related profiles were closed to most people")) if n] + [f"{what} since." for changed, what in (
             (_explanations_moved(conn, pid, content["hypotheses"]), "The explanations considered were changed, rejected, removed or contradicted"),
