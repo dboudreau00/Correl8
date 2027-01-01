@@ -16,7 +16,7 @@ import uuid
 from functools import lru_cache
 from urllib.parse import urlsplit
 
-from correl8 import access, accounts, alerts, ledger, security, views
+from correl8 import access, accounts, alerts, ledger, partners, security, views
 from correl8.accounts import User
 from correl8.db import Conn, all_rows, one, transaction, value
 from correl8.errors import Refused, conflict, invalid, not_found
@@ -36,17 +36,21 @@ VIEWS: dict[str, tuple[str, ...]] = {
     "signins": ("SIGNED_IN", "SIGNED_OUT", "SIGN_IN_FAILED", "CONFIRM_FAILED", "CONFIRMED_AGAIN", "SESSION_ENDED", "PASSWORD_CHANGED",
                 "RECOVERY_CODES_ISSUED", "ACCOUNT_UNLOCKED"),
     "exports": ("ITEM_DOWNLOADED", "REPORT_DOWNLOADED", "REPORT_MADE", "PROFILE_EXPORTED", "PROFILES_EXPORTED", "LEDGER_EXPORTED",
-                "CUSTODY_EXPORTED", "DISCLOSURE_SCHEDULE_EXPORTED"),
+                "CUSTODY_EXPORTED", "DISCLOSURE_SCHEDULE_EXPORTED", "SHARE_RELEASED"),
     "deletions": ("ITEM_TRASHED", "ITEM_RESTORED", "ITEM_PURGED", "ITEM_RULED_OUT", "DUMP_ORIGINAL_DELETED", "EVENT_REMOVED",
                   "CLAIM_WITHDRAWN", "NOTE_REMOVED", "ALIAS_REMOVED", "ACCOUNT_REMOVED", "RELATIONSHIP_REMOVED"),
     "accounts": ("ACCOUNT_CREATED", "ACCOUNT_CHANGED", "ACCOUNT_RESET", "ACCOUNT_UNLOCKED", "MASTER_GRANTED", "MASTER_REMOVED",
-                 "ACCESS_CHANGED", "OWNER_TAKEN", "POLICY_LOADED", "DECLARATION_MADE", "KEYS_ROTATED", "SIGNING_KEY_MADE"),
+                 "ACCESS_CHANGED", "OWNER_TAKEN", "POLICY_LOADED", "DECLARATION_MADE", "KEYS_ROTATED", "SIGNING_KEY_MADE", "SHARING_ALLOWED", "SHARING_STOPPED"),
+    "partners": ("SHARING_ALLOWED", "SHARING_STOPPED", "INSTALLATION_NAMED", "PARTNER_INVITED", "PARTNER_JOINED", "PARTNER_CONFIRMED", "PARTNER_CHANGED",
+                 "PARTNER_PAUSED", "PARTNER_RESUMED", "PARTNER_RENEWED", "PARTNER_ENDED", "PARTNER_KEY_OFFERED", "SHARE_DRAFTED", "SHARE_CHANGED",
+                 "SHARE_RELEASED", "SHARE_DELIVERED", "SHARE_RECEIVED", "SHARE_OPENED", "SHARE_PLACED", "SHARE_TAKEN", "SHARE_DENIED", "SHARE_KEPT",
+                 "SHARE_UNDECIDED", "SHARE_WITHDRAWN", "SHARE_CLOSED", "SHARE_REOPENED"),
     "refusals": ("ITEM_DELETE_REFUSED", "ACCESS_REFUSED", "SIGN_IN_FAILED", "CONFIRM_FAILED", "LINK_CAPTURE_REFUSED"),
     "integrity": ("LEDGER_VERIFIED", "LEDGER_ANCHORED", "LEDGER_EXPORTED", "LEDGER_READ", "ITEM_VERIFIED", "ITEM_INTEGRITY_FAILED",
                   "REPORT_VERIFIED", "REPORT_DAMAGED"),
 }
 _TAKEN_OUT = ("ITEM_DOWNLOADED", "REPORT_DOWNLOADED", "PROFILE_EXPORTED", "PROFILES_EXPORTED", "LEDGER_EXPORTED", "CUSTODY_EXPORTED",
-              "DISCLOSURE_SCHEDULE_EXPORTED")
+              "DISCLOSURE_SCHEDULE_EXPORTED", "SHARE_RELEASED")
 _DESTROYED = ("ITEM_TRASHED", "ITEM_PURGED", "ITEM_RULED_OUT")
 
 
@@ -80,7 +84,7 @@ _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 _SINGULAR = {"profiles": "profile", "items": "item", "users": "user", "reports": "report", "claims": "claim", "versions": "version",
              "events": "event", "relationships": "relationship", "hypotheses": "hypothesis", "imports": "import", "accounts": "account",
              "aliases": "alias", "merges": "merge", "notes": "note", "tasks": "task", "views": "view", "indicators": "indicator",
-             "motivations": "motivation", "sessions": "session", "alerts": "alert"}
+             "motivations": "motivation", "sessions": "session", "alerts": "alert", "partners": "partner", "sharing": "share_thread"}
 PREFIX = "/api/v1"
 
 
@@ -123,13 +127,14 @@ def _about(path: str) -> tuple[str | None, str | None]:
 def refused(method: str, path: str, template: str | None, status: int, code: str, cookie: str = "") -> None:
     """Record that a request was refused, in a transaction of its own: the request's own was rolled back. Who, what they
     asked for by route, which object, the answer. Never the body, the query or the words of the refusal."""
-    if status not in _REFUSALS or code in _ROUTINE or not path.startswith(PREFIX + "/"):
+    from_partner = path.startswith(partners.PREFIX + "/")           # no session there: a call that was turned away is a stranger's
+    if status not in _REFUSALS or code in _ROUTINE or not (from_partner or path.startswith(PREFIX + "/")):
         return
     if status == 409 and method in ("GET", "HEAD"):       # "not ready yet" on a read is no refusal; a change a rule stopped is one
         return
     came = ledger.origin()
     user = came.user if came else None
-    route, (kind, about) = route_of(path, template), _about(path)
+    route, (kind, about) = ("(a partner's call)", (None, None)) if from_partner else (route_of(path, template), _about(path))
     # What was asked for is kept as words and not as the row's object: a refusal is no part of an exhibit's custody.
     said = {"method": method, "route": route, "status": status, "code": code} | ({"asked_kind": kind, "asked_for": about} if about else {})
     address = (came.stamp.get("address") if came else "") or "unknown"
@@ -180,7 +185,7 @@ def _refused_stranger(conn: Conn, said: dict, route: str, address: str, cookie: 
 #: GET routes that show case material, the accounts or the log and write no row themselves. A profile's parts count as
 #: opening the profile, under that rule of once in ten minutes.
 _READS = {"/profiles": "PROFILES_LISTED", "/profiles/similar": "PROFILES_LISTED", "/events": "EVENTS_LISTED", "/reports": "REPORTS_LISTED",
-          "/users": "USERS_LISTED", "/ledger": "LEDGER_READ", "/ledger/exports": "LEDGER_READ", "/profiles/ownerless": "USERS_LISTED",
+          "/users": "USERS_LISTED", "/partners": "PARTNERS_LISTED", "/sharing": "SHARES_LISTED", "/ledger": "LEDGER_READ", "/ledger/exports": "LEDGER_READ", "/profiles/ownerless": "USERS_LISTED",
           **{f"/profiles/{{id}}/{part}": "PROFILE_OPENED" for part in ("timeline", "branding", "history", "access", "gates")}}
 #: Routes that share an action with the main list, and so say which they were.
 _ASIDE = ("/profiles/similar", "/ledger/exports", "/profiles/ownerless")
@@ -228,6 +233,8 @@ _LABELS = {
     "report": "SELECT r.id, b.filename AS label FROM report r JOIN blob b ON b.id = r.blob_id WHERE r.id = ANY(%(ids)s)",
     "version": """SELECT v.id, p.display_name || ', version ' || v.number AS label FROM profile_version v JOIN profile p ON p.id = v.profile_id
                    WHERE v.id = ANY(%(ids)s)""",
+    "partner": "SELECT id, name AS label FROM partner WHERE id = ANY(%(ids)s)",
+    "share_thread": """SELECT t.id, t.title || ', with ' || x.name AS label FROM share_thread t JOIN partner x ON x.id = t.partner_id WHERE t.id = ANY(%(ids)s)""",
     "user": "SELECT id, name || ' (' || email || ')' AS label FROM app_user WHERE id = ANY(%(ids)s)",
 }
 

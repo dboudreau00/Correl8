@@ -19,7 +19,7 @@ ATTEMPTS, STUCK = 3, "30 minutes"
 #: Seconds to wait when the file reader or storage is away: longer each time, and a little under two hours in all.
 PAUSES = (15, 30, 60, 120, 240, 480) + (900,) * 6
 #: Modules whose import registers handlers.
-MODULES = ("correl8.items", "correl8.capture", "correl8.upkeep")
+MODULES = ("correl8.items", "correl8.capture", "correl8.upkeep", "correl8.sharing")
 #: A job that has run this long is said on the Health page: nothing reads a file for ten minutes.
 LONG = "10 minutes"
 #: What a running job holds for as long as its worker lives: a lock on this number, made from the job's id.
@@ -179,10 +179,11 @@ def work(stop: threading.Event) -> None:
                 store.sweep()
                 backup.watch(time.monotonic() - began)
             if time.monotonic() >= watch_at:       # the head of the ledger to locked storage when it is due, and alerts from new rows
-                from correl8 import audit, ledger
+                from correl8 import audit, ledger, sharing
                 watch_at = time.monotonic() + 20
                 ledger.protect_quietly()
                 audit.watch_quietly()
+                sharing.watch()
             _daily()
             Path(tempfile.gettempdir(), "correl8-worker.alive").touch()      # the container's health check: it runs, and the database answers
             busy = run_one()
