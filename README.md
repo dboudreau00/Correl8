@@ -127,7 +127,7 @@ Version 0.1 has not been audited by anybody outside the project. [SECURITY.md](S
 
 ## Run it
 
-You need Docker with Compose, on Linux or on Windows with WSL2.
+You need Docker with Compose on an x86-64 machine, with Linux or with Windows and WSL2. The storage image is not built for ARM.
 
 ```sh
 git clone https://github.com/dboudreau00/Correl8.git && cd Correl8
