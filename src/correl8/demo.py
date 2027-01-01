@@ -20,6 +20,7 @@ from correl8 import (
     attribution,
     behaviour,
     claims,
+    demo_art,
     events,
     gates,
     groups,
@@ -90,6 +91,20 @@ def _screenshot() -> bytes:
     return out.getvalue()
 
 
+def _emblem(ink: str, paper: str, turns: int) -> bytes:
+    """The kind of picture a forum account has."""
+    from PIL import Image, ImageDraw
+    picture = Image.new("RGB", (480, 480), paper)
+    draw = ImageDraw.Draw(picture)
+    for ring in range(4):
+        box = (60 + ring * 45, 60 + ring * 45, 420 - ring * 45, 420 - ring * 45)
+        draw.arc(box, turns + ring * 70, turns + ring * 70 + 250, fill=ink, width=22)
+    draw.ellipse((222, 222, 258, 258), fill=ink)
+    out = io.BytesIO()
+    picture.save(out, "PNG")
+    return out.getvalue()
+
+
 def _dump() -> bytes:
     rows = ["uid;email;jabber;registered;note", f"1041;{_MAIL};{_JABBER};2025-03-02;paid seller",
             "1042;first.bystander@mail.example.test;;2025-04-11;", "1043;second.bystander@mail.example.test;;2025-05-29;",
@@ -135,9 +150,9 @@ def _person(email: str, name: str, role: str) -> tuple[accounts.User, dict]:
 
 
 def _people() -> tuple[accounts.User, accounts.User, list[dict]]:
-    admin, first = _person("demo.admin@example.test", "Alex Marsh (demo)", "ADMIN")
-    analyst, second = _person("demo.analyst@example.test", "Robin Vale (demo)", "ANALYST")
-    reviewer, third = _person("demo.reviewer@example.test", "Sam Okoro (demo)", "REVIEWER")
+    admin, first = _person("demo.admin@example.test", "Alex Marsh", "ADMIN")
+    analyst, second = _person("demo.analyst@example.test", "Robin Vale", "ANALYST")
+    reviewer, third = _person("demo.reviewer@example.test", "Sam Okoro", "REVIEWER")
     for key, words in (("PROHIBITED_CONTENT_POLICY", "Demonstration only. Nothing real is stored here."),
                        ("RESPONSIBLE_PERSON", "Alex Marsh, who exists only in this demonstration."),
                        ("LAWFUL_BASIS", "Invented data about invented people.")):
@@ -157,7 +172,29 @@ def _profiles(analyst) -> dict:
                          ["initial access broker"]),
         # The shared wallet raises the shared-identifier alert, and would have stopped a second profile being made by mistake.
         "maker": profile(_MAKER, "An invented developer of loaders, here to show how Correl8 works.", ["qfen"],
-                         [("JABBER", f"{_MAKER}@jabber.example.test"), ("BTC_ADDR", _WALLET)], ["developer"], force=True)}
+                         [("JABBER", f"{_MAKER}@jabber.example.test"), ("BTC_ADDR", _WALLET)], ["developer"], force=True),
+        "rival": profile("Tin Harbour", "An invented rival crew, here to show how Correl8 works.", ["tinh"], [], ["ransomware"], "GROUP"),
+        "money": profile("saltwick", "An invented money mover, here to show how Correl8 works.", ["s4ltwick"],
+                         [("JABBER", "saltwick@jabber.example.test")], ["money mover"]),
+        "accuser": profile("тихий_порт", "An invented buyer of access, here to show how Correl8 works.", ["quiet_port"],
+                           [("TELEGRAM_USER", "@quiet__port")], ["buyer"]),
+        "old": profile("mirefoot", "An invented negotiator who stopped posting, here to show how Correl8 works.", ["mf_talks"],
+                       [("TOX_PK", "DECADE" * 10 + "F00D")], ["negotiator"])}
+
+
+def _describe(analyst, p: dict) -> None:
+    for key, changes in {
+            "actor": {"summary": "Sells access to company networks on two forums, always through a guarantor. Takes jobs for Copper Lantern since "
+                                 "October and buys loaders from quillfen.",
+                      "first_seen": dt.date(2025, 3, 2), "last_seen": dt.date(2026, 10, 25)},
+            "maker": {"summary": "Writes and sells loaders. Shares a payment address with vexmarrow.",
+                      "first_seen": dt.date(2025, 6, 7), "last_seen": dt.date(2026, 10, 5)},
+            "group": {"summary": "Small crew with a developer, a negotiator and hired sellers of access.",
+                      "first_seen": dt.date(2025, 11, 20), "last_seen": dt.date(2026, 10, 5)},
+            "rival": {"first_seen": dt.date(2024, 8, 1), "last_seen": dt.date(2026, 7, 30)},
+            "money": {"last_seen": dt.date(2026, 9, 2)}, "accuser": {"languages": ["ru", "en"], "last_seen": dt.date(2026, 10, 20)},
+            "old": {"status": "DORMANT", "last_seen": dt.date(2025, 12, 11)}}.items():
+        _do(profiles.change, analyst, p[key], changes)
 
 
 def _evidence(analyst, p: dict) -> dict:
@@ -176,20 +213,23 @@ def _evidence(analyst, p: dict) -> dict:
     for key, data, kind, media, name, title, footing in (
             ("picture", _screenshot(), "IMAGE", "image/png", "listing.png", "Screenshot of the listing", None),
             ("chat", _chat(), "CHAT", "application/json", "lantern-talk.json", "Channel export", "OPEN_GROUP"),
+            ("avatar", _emblem("#E8ECEF", "#1B2947", 20), "IMAGE", "image/png", "avatar.png", "Forum avatar", None),
             ("dump", _dump(), "DUMP", "text/csv", "forum-members.csv", "Forum member list", "LEAKED")):
         with _file(data) as received:
             made[key] = _do(items.add_file, analyst, who, received, kind=kind, media_type=media, filename=name, title=title,
-                            provenance_class=footing)["id"]
+                            provenance_class=footing, **({"branding": "AVATAR"} if key == "avatar" else {}))["id"]
     _read_through(list(made.values()))
 
     for key, relevance, reason in (("second", "HIGH", "Same jabber address and the same way of selling."),
                                    ("dispute", "HIGH", "Posted by the account that made the listings."),
                                    ("posts", "HIGH", "Posts of the forum account that made the listings."),
                                    ("link", "MODERATE", "The thread the first listing was captured from."),
+                                   ("avatar", "HIGH", "Used by the forum account that made the listings."),
                                    ("chat", "MODERATE", "The speaker uses the same handle and talks about the listing.")):
         _do(items.set_state, analyst, made[key], "LINKED", reason=reason, relevance=relevance)
     for key, reason in (("sale", "Carries the actor's jabber address."), ("picture", "The listing itself, with the contact address.")):
         _do(items.seal, analyst, made[key], relevance="HIGH", reason=reason)
+    _do(profiles.change, analyst, who, {"avatar_item_id": made["avatar"]})
     made["match"] = _do(value, "SELECT id FROM item WHERE parent_id = %s AND kind = 'DUMP_MATCH' ORDER BY title LIMIT 1",
                         (made["dump"],))
     if made["match"] is None:
@@ -237,6 +277,9 @@ def _analysis(analyst, p: dict, e: dict) -> None:
     for hypothesis, item, stance in ((together, "chat", "CONSISTENT"), (together, "match", "CONSISTENT"),
                                      (one_person, "chat", "INCONSISTENT"), (one_person, "match", "CONSISTENT")):
         _do(attribution.weigh, analyst, hypothesis, e[item], stance)
+    for item in ("sale", "second", "dispute", "posts", "link", "picture", "avatar"):
+        for hypothesis in (together, one_person):
+            _do(attribution.weigh, analyst, hypothesis, e[item], "NOT_APPLICABLE")
     _do(attribution.change, analyst, together, status="LEADING")
     _do(attribution.change, analyst, one_person, status="REJECTED", reason="They answer each other within minutes and haggle over a price.")
     _claim(analyst, who, "ATTRIBUTION", f"Relation to {_MAKER}", "A separate person who shares a payment address",
@@ -265,6 +308,40 @@ def _group_map(analyst, p: dict, e: dict) -> None:
     _do(imports.apply, analyst, batch["id"])
 
 
+def _branding(analyst, p: dict) -> None:
+    """How each of them presents itself. Tin Harbour's mark is Copper Lantern's in other colours, which the page points out."""
+    made = []
+    for key, name, title, kind, data, when in (
+            ("group", "lantern-mark.png", "Lantern mark", "LOGO", demo_art.crew_logo(demo_art.COPPER), dt.date(2025, 11, 20)),
+            ("group", "lantern-header.png", "Board header", "BANNER", demo_art.crew_banner(), dt.date(2026, 2, 3)),
+            ("group", "lantern-thread.png", "Recruitment thread", "THREAD", demo_art.crew_thread(), dt.date(2026, 10, 1)),
+            ("actor", "marrow-header.png", "Shop header", "BANNER", demo_art.seller_banner(), dt.date(2026, 9, 14)),
+            ("actor", "marrow-lots.png", "October advertisement", "ADVERT", demo_art.seller_advert(), dt.date(2026, 10, 3)),
+            ("rival", "harbour-mark.png", "Harbour mark", "LOGO", demo_art.crew_logo(demo_art.TIN), dt.date(2024, 8, 1))):
+        with _file(data) as received:
+            made.append((p[key], _do(items.add_file, analyst, p[key], received, kind="IMAGE", media_type="image/png", filename=name, title=title,
+                                     branding=kind, occurred_at=dt.datetime.combine(when, dt.time(12), dt.UTC))["id"], kind))
+    _read_through([item for _, item, _ in made])
+    for profile_id, item, kind in made:
+        _do(items.set_state, analyst, item, "LINKED", relevance="HIGH", reason="Taken from their own thread.")
+        if kind == "LOGO":
+            _do(profiles.change, analyst, profile_id, {"avatar_item_id": item})
+
+
+def _neighbours(analyst, p: dict, e: dict) -> None:
+    """The people and crews round the actor, so that lists and charts have something in them."""
+    accused = _do(groups.add, analyst, p["actor"], type="ACCUSED_SCAM", direction="IN", other_id=p["accuser"], item_ids=[e["dispute"]])
+    _grade(analyst, accused["claim"]["id"], "MODERATE", "DIRECT_OBSERVATION", "The actor answers the accusation in the thread.")
+    _do(groups.add, analyst, p["group"], type="RIVAL_OF", direction="BOTH", other_id=p["rival"])
+    _do(groups.add, analyst, p["money"], type="LAUNDERED_FOR", direction="OUT", other_id=p["group"], role="cash out")
+    _do(groups.add, analyst, p["old"], type="MEMBER_OF", direction="OUT", other_id=p["rival"], role="negotiator",
+        valid_from=dt.date(2024, 8, 1), valid_to=dt.date(2025, 12, 11))
+    for key, title, body in (("money", "Exchange thread", "saltwick offers to change coins for the lantern people at nine percent."),
+                             ("accuser", "Жалоба на продавца", "Продавец взял деньги и не дал доступ. Гарант молчит уже два дня."),
+                             ("old", "Last post before the silence", "mirefoot says goodbye to the board and asks for the account to be closed.")):
+        _do(items.add_text, analyst, p[key], title=title, body=body)
+
+
 def _around_it(analyst, reviewer, p: dict, e: dict) -> None:
     who = p["actor"]
     sale = _do(events.create, analyst, title="Access to a freight firm offered for sale", kind="SALE", starts_on=dt.date(2026, 9, 14),
@@ -273,6 +350,12 @@ def _around_it(analyst, reviewer, p: dict, e: dict) -> None:
         rationale="The thread was captured and sealed the same day.")
     _do(events.create, analyst, title="A buyer accuses the seller of cheating", kind="DISPUTE", starts_on=dt.date(2026, 10, 20),
         participants=[{"profile_id": who, "part": "accused"}, {"name": "an unnamed buyer", "part": "accuser"}], item_ids=[e["dispute"]])
+    _do(events.create, analyst, title="Copper Lantern opens a second channel", kind="RECRUITMENT", starts_on=dt.date(2026, 10, 1),
+        precision="MONTH", participants=[{"profile_id": p["group"], "part": "recruiter"}], item_ids=[])
+    _do(events.create, analyst, title="Tin Harbour's page is taken down", kind="TAKEDOWN", starts_on=dt.date(2026, 7, 30),
+        participants=[{"profile_id": p["rival"], "part": "target"}], item_ids=[])
+    _do(workspace.add_task, analyst, who, title="Ask for the second forum's member list", assignee_id=analyst.id,
+        due=dt.date.today() + dt.timedelta(days=5))
     _do(workspace.add_note, analyst, who, "Watch the second forum for a third listing.")
     _do(workspace.add_task, analyst, who, title="Check the unverified paste", assignee_id=reviewer.id,
         due=dt.date.today() + dt.timedelta(days=14))
@@ -320,10 +403,13 @@ def run(say: Callable[[str], None] = print) -> dict:
     say("Making an invented case. Sealed items and reports stay locked for the periods in the rules file.")
     analyst, reviewer, sign_ins = _people()
     p = _profiles(analyst)
+    _describe(analyst, p)
     e = _evidence(analyst, p)
+    _branding(analyst, p)
     say("Evidence taken in, read and judged.")
     _analysis(analyst, p, e)
     _group_map(analyst, p, e)
+    _neighbours(analyst, p, e)
     _around_it(analyst, reviewer, p, e)
     say("Claims, analysis, group map and events recorded.")
     files = _reports(analyst, reviewer, p["actor"])
