@@ -43,7 +43,7 @@ import './style.css'
 import { Registry, CreateProfile } from './Registry'
 import { Profile } from './Profile'
 import { Intake, useIntake } from './Intake'
-import { excerpt, ItemDrawer, Line, uncounted, Undoing } from './Items'
+import { excerpt, ItemDrawer, Line, typing, uncounted, Undoing } from './Items'
 import { Events, EventPage, NewEvent, Evidence } from './Queues'
 import { Reports, Review } from './Reports'
 import { ReportBuilder } from './ReportBuilder'
@@ -51,6 +51,8 @@ import { ImportPage } from './Groups'
 import { ComparePage } from './Analysis'
 import { Users, Activity, Settings } from './Admin'
 import { Password, Theme } from './Account'
+import { FirstSteps, useFirstSteps, useLanding } from './FirstSteps'
+import { Help } from './Help'
 // A file that misses its place must never take the page away. What can take it says so after this.
 for (const name of ['dragover', 'drop'] as const)
   window.addEventListener(
@@ -587,7 +589,8 @@ function Closed() {
 }
 function Home() {
   const { write, meta } = useSession(),
-    intake = useIntake()
+    intake = useIntake(),
+    steps = useFirstSteps(write)
   return (
     <>
       <Heading
@@ -602,6 +605,11 @@ function Home() {
         Home
       </Heading>
       {!meta.files_accepted && write && <Closed />}
+      {steps && (
+        <div className="before">
+          <FirstSteps steps={steps} />
+        </div>
+      )}
       <Data<T.Home> path="/home">
         {(h) => {
           const known = new Map([...h.recent, ...h.reopened].map((p) => [p.id, p]))
@@ -701,7 +709,7 @@ function Home() {
                 )}
                 {profiles('Recently updated profiles', h.recent)}
               </div>
-              {![
+              {!steps && ![
                 h.reviews,
                 h.tasks,
                 h.reopened,
@@ -780,15 +788,26 @@ function Frame() {
     [panel, show] = useState(''),
     { params, change } = useParamsState(),
     loc = useLocation(),
+    nav = useNavigate(),
     [ids, line] = useState<string[]>([]),
     queue = useMemo(() => ({ ids, set: line }), [ids])
   const editing = loc.pathname.match(/^\/(actors|groups)\/([^/]+)$/)
   const profile = useData<T.ProfilePage>('/profiles/' + editing?.[2], !!editing)
   const at = editing ? profile.data?.profile : undefined,
     here = at?.can_write && !at.merged_into ? at : undefined
+  useLanding()
   useEffect(() => {
     show('')
   }, [loc])
+  useEffect(() => {
+    function help(e: KeyboardEvent) {
+      if (e.key !== '?' || typing(e) || document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      nav('/help')
+    }
+    window.addEventListener('keydown', help)
+    return () => window.removeEventListener('keydown', help)
+  }, [nav])
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [loc.pathname])
@@ -881,6 +900,7 @@ function Frame() {
                 <TlpChip value={user.clearance} />
               </div>
               <Theme />
+              <Link to="/help">Help and shortcuts</Link>
               <Link to="/settings?tab=account">Change password</Link>
               <Action
                 doIt={async () => {
@@ -963,6 +983,7 @@ function Frame() {
           {reviewer && <Route path="/activity" element={<Activity />} />}
           <Route path="/versions/:id/report" element={<ReportBuilder />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/help" element={<Help />} />
           <Route
             path="*"
             element={<ProblemNote error={failure('There is nothing here, or it is not yours to open')} />}
