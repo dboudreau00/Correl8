@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0, 1 January 2027
 
 ### Sharing with other firms
 - **Off until your firm allows it.** Only the master administrator can turn sharing on, with a fresh code, and a new connection starts with nothing allowed to
@@ -15,6 +15,10 @@
   attribution, identity, evidence, notes and the names of your people never leave.
 - **One origin counts once.** What began with one firm is one source here, whoever passed it on. What you take comes in without a grade and rests on a text that says who told you.
 - Each statement is signed, numbered and kept with its hash. Activity has a ready-made view for partners.
+- This is the first version of sharing, and the review of it is not finished. Its findings come with 0.4.0. Sharing stays off until you allow it.
+
+### Upgrading from 0.2.0
+Unpack the new version over the old folder (or `git pull`), then `./install.sh --update`. Migration 0027 is applied for you and your data stays. Sharing is off after the update.
 
 ## 0.2.0, 1 January 2027
 

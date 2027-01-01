@@ -242,7 +242,7 @@ computer, with no Correl8 needed. Administrators are alerted to what matters: a 
 - **What you may not open does not exist.** No name, count or error gives a closed profile away.
 - **Encrypted at rest,** each file under its own key, and the server refuses to start with the wrong one. Sign-in always takes a second factor.
 
-Version 0.2 has not been audited by anybody outside the project. [SECURITY.md](SECURITY.md) says what is known and how to report a problem.
+Version 0.3 has not been audited by anybody outside the project. [SECURITY.md](SECURITY.md) says what is known and how to report a problem.
 
 ## Run it
 
@@ -262,7 +262,7 @@ sudo usermod -aG docker $USER      # then close the terminal and open a new one
 Take the newest version from the [Releases page](https://github.com/dboudreau00/Correl8/releases) and put its number in the first line:
 
 ```sh
-V=0.2.0
+V=0.3.0
 curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/correl8-$V.tar.gz
 curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/SHA256SUMS
 sha256sum -c SHA256SUMS && tar xzf correl8-$V.tar.gz && cd correl8 && ./install.sh

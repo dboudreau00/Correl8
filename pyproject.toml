@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "correl8"
-version = "0.2.0"
+version = "0.3.0"
 description = "Threat actor profiler: a profile database and workspace with sealed evidence, graded claims and gated reports."
 requires-python = ">=3.12"
 readme = "README.md"

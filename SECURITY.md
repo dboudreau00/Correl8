@@ -37,7 +37,7 @@ vulnerability". If that button is missing, open an issue that says only that you
   evidence, and each reading is itself a row.
 - Behind Docker's port mapping, or a proxy that `CORREL8_TRUSTED_PROXIES` does not count, every request carries the same address. Settings,
   Health says so. The ledger then records that one address for everybody.
-- **Sharing with other firms** is off until a master administrator allows it, and then opens one address to the outside, `/api/partner/v1/`. A call without a
+- **Sharing with other firms** is new in 0.3.0, and the review of it is not finished: its findings come with 0.4.0. Leave it off for real cases until then. It is off until a master administrator allows it, and then opens one address to the outside, `/api/partner/v1/`. A call without a
   known token is refused before its body is read. What was sent to a partner is theirs: withdrawing tells them, and deletes nothing there. A partner whose server is
   broken into can read what you sent it and send you false statements, which change nothing until somebody here adds them. Pause or end the connection.
 - The two firms of a connection each see that the other exists, when it calls, and what it releases. A firm never learns whether what it shared matched something here.

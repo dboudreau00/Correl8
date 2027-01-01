@@ -12,6 +12,8 @@ Read `docs/PROJECT-MAP.md` for the product, then `web/contract/types.ts` and `we
 investigator, and tried to lose evidence and to find holes in the audit log. Issues 1 to 11 hold what they found, and `docs/design/` holds one note for each
 package built in answer: `backup`, `evidence`, `audit`, `money`, `ease`. Three verifiers then repeated every finding on the merged build.
 
+**Version 0.3.0** added sharing between firms, off until a firm allows it (`docs/design/partners.md`). It was tried with three installations over HTTPS.
+
 **Checked:** the test suite, on a real Postgres 16 and a real MinIO with object lock; the "done when" of each phase; the compose stack, driven over HTTP by CI at every change; the portal, in
 Chromium, on its mock and on the real server. Two rounds of review tried to break it, and what they found is closed, each with a test.
 
