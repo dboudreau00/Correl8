@@ -13,6 +13,8 @@ from correl8 import access, crypto, groups, identifiers, ledger, sandbox, store,
 from correl8.accounts import User
 from correl8.db import Conn, Jsonb, all_rows, one
 from correl8.errors import Refused, conflict, invalid, not_found
+from correl8.sandbox.common import clean_name
+from correl8.sandbox.roster import LINE, UNREAD, tie_for
 from correl8.vocab import LABELS, RELATIONSHIPS
 
 SOURCES = tuple(LABELS["import_source"])
@@ -23,7 +25,9 @@ REPLIES = 3
 
 # -- starting -------------------------------------------------------------------------------------------------
 
-def start(conn: Conn, user: User, profile_id, *, source: str, item_id=None, text: str | None = None, person: str | None = None) -> dict:
+def start(conn: Conn, user: User, profile_id, *, source: str, item_id=None, text: str | None = None, person: str | None = None,
+          group: str | None = None) -> dict:
+    """`group` names the crew a list on an actor's page belongs to. On a group's page it is that group."""
     from correl8 import items
     p = access.open_profile(conn, user, profile_id)
     access.need_writer(user)
@@ -34,18 +38,25 @@ def start(conn: Conn, user: User, profile_id, *, source: str, item_id=None, text
         raise invalid("Paste the text, or choose an item that holds it.")
     if source == "CHAT" and text:
         raise invalid("Add the chat as evidence first, then start from it. Who spoke and who answered is read there.")
-    if source == "STAFF_LIST" and p["kind"] != "GROUP":
-        raise invalid("Start a staff list from the group's own page, so that its members have a group to belong to.")
+    group = " ".join((group or "").split())
+    if group and (p["kind"] == "GROUP" or source not in ("STAFF_LIST", "ROSTER")):
+        raise invalid("Only a roster or a staff list on an actor's page takes a group name.")
+    if source == "STAFF_LIST" and p["kind"] != "GROUP" and not group:
+        raise invalid("Say which group this list belongs to, so that its members have a group to belong to.")
     if item_id:
         item = _source(conn, user, p, item_id)
     if source == "CHAT":
         found = _from_chat(conn, item)
     else:
-        params = {"source": source, "group": p["display_name"] if p["kind"] == "GROUP" else "",
+        params = {"source": source, "group": p["display_name"] if p["kind"] == "GROUP" else group,
                   "person": (person or "").strip() or (p["display_name"] if p["kind"] == "INDIVIDUAL" else "")}
         found = _parse(text.encode(), params) if text else _parse_item(conn, item, params)
     parties, ties, notes = _tidy(found)
+    unread = [line for x in (found.get("unread") or [])[:UNREAD] if (line := clean_name(" ".join(str(x).split()), LINE))]
     _match(conn, user, p, parties)
+    for k in parties:       # a group named for this list is a decision already made: the one there is, or a new one
+        if group and k["kind"] == "GROUP" and identifiers.handle(k["name"]) == identifiers.handle(group):
+            k["decision"] = "MATCH" if k["match_id"] else "NEW"
     if text:            # kept as evidence once it has been read, so a mistake in pasting leaves nothing behind
         item = items.add_text(conn, user, p["id"], title=f"{LABELS['import_source'][source]} (pasted)", body=text, imported=True)
     access.open_profile(conn, user, p["id"], write=True)
@@ -53,21 +64,21 @@ def start(conn: Conn, user: User, profile_id, *, source: str, item_id=None, text
         now = _source(conn, user, p, item_id)
         if (now["kind"], now["processing"]) != (item["kind"], item["processing"]):
             raise conflict("That item was changed while it was being read. Open it, then start the import again.")
-    batch = one(conn, "INSERT INTO import_batch (profile_id, source, item_id, notes, created_by) VALUES (%s, %s, %s, %s, %s) RETURNING id",
-                (p["id"], source, item["id"], Jsonb(notes), user.id))
+    batch = one(conn, "INSERT INTO import_batch (profile_id, source, item_id, notes, unread, created_by) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+                (p["id"], source, item["id"], Jsonb(notes), Jsonb(unread), user.id))
     with conn.cursor() as cur:
         cur.executemany("""INSERT INTO import_row (batch_id, seq, row_kind, key, name, party_kind, identifiers, evidence, match_id, match_reason,
                                                    decision, decided_id)
                            VALUES (%s, %s, 'PARTY', %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                         [(batch["id"], n, k["key"], k["name"], k["kind"], Jsonb(k["found"]), k["evidence"], k["match_id"], k["match_reason"],
-                          k["decision"], k["match_id"] if k["decision"] else None) for n, k in enumerate(parties)])
+                          k["decision"], k["match_id"] if k["decision"] == "MATCH" else None) for n, k in enumerate(parties)])
         cur.executemany("""INSERT INTO import_row (batch_id, seq, row_kind, key, tie_source, tie_target, tie_type, tie_role, valid_from, valid_to,
                                                    evidence)
                            VALUES (%s, %s, 'TIE', %s, %s, %s, %s, %s, %s, %s, %s)""",
                         [(batch["id"], n, f"tie:{n}", t["source"], t["target"], t["type"], t["role"], t["from"], t["to"], t["evidence"])
                          for n, t in enumerate(ties)])
     ledger.record(conn, user, "IMPORT_STARTED", "import", batch["id"], p["id"], source=source, item=str(item["id"]),
-                  parties=len(parties), ties=len(ties))
+                  parties=len(parties), ties=len(ties), unread=len(unread))
     return _read(conn, user, batch["id"])
 
 
@@ -269,6 +280,7 @@ def _read(conn: Conn, user: User, batch_id) -> dict:
     names = {r["key"]: r["name"] for r in parties}
     return {"id": b["id"], "profile": views.profile_ref(p), "source": b["source"], "state": b["state"], "item_id": b["item_id"],
             "created_by": views.person(b["created_by"], b["created_by_name"]), "created_at": b["created_at"], "notes": b["notes"],
+            "unread": [] if gone else b["unread"],
             "parties": [{
                 "id": r["id"], "name": r["name"], "kind": r["party_kind"], "evidence": "" if gone else r["evidence"],
                 "identifiers": [{**{k: f[k] for k in ("type", "value", "norm", "strong")}, "type_label": views.type_label(f["type"]),
@@ -335,6 +347,44 @@ def decide(conn: Conn, user: User, batch_id, parties: list[dict] = (), ties: lis
         cur.executemany("UPDATE import_row SET decision = %s, decided_id = %s WHERE id = %s", changes)
     out = _read(conn, user, batch_id)
     ledger.record(conn, user, "IMPORT_DECIDED", "import", batch_id, page["id"], parties=len(parties), ties=len(ties))
+    return out
+
+
+def settle_line(conn: Conn, user: User, batch_id, *, line: str, name: str | None, role: str = "") -> dict:
+    """A line nobody could be read from, put right by a person: a name with its tie to the list's group, which then wait for a
+    decision like the others, or nothing at all when `name` is empty."""
+    _, page = _open(conn, user, batch_id, write=True)
+    now = one(conn, "SELECT b.unread, i.purged_at FROM import_batch b JOIN item i ON i.id = b.item_id WHERE b.id = %s", (batch_id,))
+    unread = [] if now["purged_at"] else now["unread"]
+    if line not in unread:
+        raise not_found("That line")
+    unread.remove(line)
+    name, role = clean_name(name or "", 200).strip(), " ".join(role.split())[:80]
+    parties, ties = _rows(conn, batch_id)
+    if name:
+        if len(parties) >= PARTIES:
+            raise conflict(f"An import holds at most {PARTIES:,} names. Apply this one, then import the rest.")
+        crews = [r for r in parties if r["party_kind"] == "GROUP"]
+        there = next((r for r in parties if r["party_kind"] == "INDIVIDUAL" and identifiers.handle(r["name"]) == identifiers.handle(name)), None)
+        found = {"parties": [{"key": f"line:{len(parties)}:{identifiers.handle(name)}", "name": name, "kind": "INDIVIDUAL", "identifiers": [line]}],
+                 "ties": []}
+        (new,), _, _ = _tidy(found)
+        _match(conn, user, page, [new])
+        seq = max((r["seq"] for r in parties), default=-1) + 1
+        if there is None:
+            conn.execute("""INSERT INTO import_row (batch_id, seq, row_kind, key, name, party_kind, identifiers, evidence, match_id, match_reason,
+                                                    decision, decided_id)
+                            VALUES (%s, %s, 'PARTY', %s, %s, 'INDIVIDUAL', %s, %s, %s, %s, %s, %s)""",
+                         (batch_id, seq, new["key"], new["name"], Jsonb(new["found"]), new["evidence"], new["match_id"], new["match_reason"],
+                          new["decision"], new["match_id"] if new["decision"] == "MATCH" else None))
+        if len(crews) == 1:         # a roster of several crews does not say which one
+            n = max((r["seq"] for r in ties), default=-1) + 1
+            conn.execute("""INSERT INTO import_row (batch_id, seq, row_kind, key, tie_source, tie_target, tie_type, tie_role, evidence)
+                            VALUES (%s, %s, 'TIE', %s, %s, %s, %s, %s, %s)""",
+                         (batch_id, n, f"tie:{n}", there["key"] if there else new["key"], crews[0]["key"], tie_for(role), role, line))
+    conn.execute("UPDATE import_batch SET unread = %s WHERE id = %s", (Jsonb(unread), batch_id))
+    out = _read(conn, user, batch_id)
+    ledger.record(conn, user, "IMPORT_LINE_SETTLED", "import", batch_id, page["id"], added=bool(name))
     return out
 
 

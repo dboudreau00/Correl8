@@ -13,7 +13,10 @@ ROLE_TIES = {"former": "MEMBER_OF", "affiliate": "AFFILIATE_OF", "partner": "AFF
              "owner": "LEADS", "founder": "LEADS", "head": "LEADS", "boss": "LEADS"}
 _ROLE_WORDS = ("owner", "founder", "admin", "administrator", "leader", "head", "boss", "moderator", "mod", "support",
                "developer", "dev", "coder", "affiliate", "partner", "negotiator", "escrow", "guarantor", "recruiter",
-               "pentester", "operator", "member", "trial", "former", "seller", "manager", "designer", "crypter")
+               "pentester", "operator", "member", "trial", "former", "seller", "manager", "designer", "crypter", "money", "cashier",
+               "cash-out", "cashout", "launderer", "accountant", "drops", "hosting", "spammer", "caller", "tester", "translator")
+#: How many lines nobody could be read from are handed back, and how much of each.
+UNREAD, LINE = 500, 300
 _STIX_TIES = {"part-of": "MEMBER_OF", "member-of": "MEMBER_OF", "attributed-to": "MEMBER_OF", "affiliated-with": "AFFILIATE_OF",
               "employed-by": "MEMBER_OF", "cooperates-with": "COMMUNICATES_WITH", "impersonates": "IMPERSONATES",
               "related-to": "COMMUNICATES_WITH"}
@@ -37,7 +40,8 @@ def read(path: str, params: dict) -> dict:
         return _contact_block(text, params.get("person", ""))
     parsed = _table(text, group) if source == "ROSTER" else _staff_list(text, group)
     if not parsed["ties"] and not parsed["parties"]:
-        raise Unreadable("No names were found. A roster needs a name column; a staff list needs one person per line.")
+        raise Unreadable("No names were found. A roster needs a first line that names its columns, one of them \"name\". A staff list "
+                         "needs one person on each line, such as \"umber__lark - owner\".")
     return parsed
 
 
@@ -58,11 +62,14 @@ class Map:
         self.ties.append({"source": a, "target": b, "type": kind, "role": role[:80], "from": day(start), "to": day(end),
                           "evidence": evidence[:300]})
 
-    def out(self, notes=()) -> dict:
-        return {"parties": list(self.parties.values()), "ties": self.ties, "notes": list(notes)}
+    def out(self, notes=(), unread=()) -> dict:
+        """`unread` are the lines no person was read from, as written. Somebody has to see them, or a person goes missing."""
+        lines = [line[:LINE].strip() for line in unread]
+        more = [f"Only the first {UNREAD} lines that did not read are listed, of {len(lines):,}."] if len(lines) > UNREAD else []
+        return {"parties": list(self.parties.values()), "ties": self.ties, "notes": [*notes, *more], "unread": lines[:UNREAD]}
 
 
-def _tie_for(role: str) -> str:
+def tie_for(role: str) -> str:
     low = role.lower()
     return next((tie for word, tie in ROLE_TIES.items() if re.search(rf"\b{word}\b", low)), "MEMBER_OF")
 
@@ -85,28 +92,42 @@ def _table(text: str, group: str) -> dict:
         text = text.lstrip("\ufeff").strip()
         delimiter = max(",;\t", key=text.split("\n", 1)[0].count)
         rows = [{(k or "").strip().lower(): v for k, v in r.items() if k} for r in csv.DictReader(io.StringIO(text), delimiter=delimiter)]
-    m = Map()
+    m, unread = Map(), []
     for r in rows[:20000]:
         get = lambda f, row=r: next((str(row[n]).strip() for n in _FIELDS[f] if row.get(n)), "")  # noqa: E731
         if not get("name"):
+            unread += [", ".join(f"{k}: {v}" for k, v in r.items() if isinstance(v, str) and v.strip())]
             continue
         # Any other column is a possible identifier: "telegram", "jabber", "wallet", "tox_id".
         ids = [f"{k.replace('_', ' ')}: {v}" for k, v in r.items() if k not in _KNOWN and isinstance(v, str) and v.strip()]
         person, crew = m.party(get("name"), identifiers=ids), get("group") or group
         if crew:
-            m.tie(person, m.party(crew, "GROUP"), _tie_for(get("role")), get("role"), get("from"), get("to"),
+            m.tie(person, m.party(crew, "GROUP"), tie_for(get("role")), get("role"), get("from"), get("to"),
                   ", ".join(f"{k}: {v}" for k, v in r.items() if v))
-    return m.out()
+    return m.out(unread=filter(None, unread))
+
+
+#: "quartz__vole - money, cash-out": one word, a dash or a bar standing free, and a few words. Neither side has to be known.
+_DASHED = re.compile(r"(\S{2,60})\s+[-–—|]\s+(\S.{0,58}\S|\S)")
+
+
+def _role_first(lines: list[str], roles: str) -> bool:
+    """Whether this list writes "role - name", going by the lines where one side is a role everybody knows."""
+    sides = [(re.fullmatch(rf"(?i)(?:{roles})s?", d[1]) is not None, re.search(rf"(?i)\b(?:{roles})\b", d[2]) is not None)
+             for line in lines if (d := _DASHED.fullmatch(line))]
+    return sum(first for first, _ in sides) > sum(last for _, last in sides)
 
 
 def _staff_list(text: str, group: str) -> dict:
     """One person per line, in either order: "bit_lathe - support" or "Support: bit_lathe, forge2"."""
     if not group:
         raise Unreadable("Say which group this list belongs to.")
-    m, roles, unread, heading = Map(), "|".join(_ROLE_WORDS), 0, ""
+    m, roles, unread, heading = Map(), "|".join(_ROLE_WORDS), [], ""
     target = m.party(group, "GROUP")
-    for raw in text.splitlines():
-        line = re.sub(r"^[\s\-*•·>#\d.)]+", "", raw[:1000]).strip()          # no person's line is longer, and patterns are slow on one
+    # No person's line is longer, and patterns are slow on one.
+    lines = [re.sub(r"^[\s\-*•·>#\d.)]+", "", raw[:1000]).strip() for raw in text.splitlines()]
+    flipped = _role_first(lines, roles)
+    for line in lines:
         if not line:
             heading = ""
             continue
@@ -114,20 +135,31 @@ def _staff_list(text: str, group: str) -> dict:
         head = re.fullmatch(rf"(?i)((?:\w+ )?(?:{roles})s?)\s*:?", line)
         first = re.match(rf"(?i)((?:\w+ )?(?:{roles})s?)\s*[:–—-]\s*(.+)$", line)
         last = re.match(rf"(?i)(\S.{{0,60}}?)\s*[:–—,(\[|-]\s*((?:[\w/ ]+ )?(?:{roles})\b[\w/ ]*)[)\]]?", line)
+        dashed = _DASHED.fullmatch(line)
         if head:
             heading = head[1]
         elif first:
             for name in re.split(r"\s*[,;/]\s*|\s+and\s+", first[2]):
                 if name.strip():
                     m.tie(m.party(name.lstrip("@"), identifiers=[c for c in contacts if c in name]), target,
-                          _tie_for(first[1]), first[1], evidence=line)
+                          tie_for(first[1]), first[1], evidence=line)
+        elif dashed and not flipped and len(dashed[2].split()) <= 6:
+            m.tie(m.party(dashed[1].lstrip("@"), identifiers=contacts), target, tie_for(dashed[2]), dashed[2], evidence=line)
         elif last:
-            m.tie(m.party(last[1].lstrip("@"), identifiers=contacts), target, _tie_for(last[2]), last[2].strip(), evidence=line)
+            m.tie(m.party(last[1].lstrip("@"), identifiers=contacts), target, tie_for(last[2]), last[2].strip(), evidence=line)
+        elif dashed and flipped and len(dashed[2].split()) == 1:
+            m.tie(m.party(dashed[2].lstrip("@"), identifiers=contacts), target, tie_for(dashed[1]), dashed[1], evidence=line)
+        elif re.fullmatch(r"\w[\w /&-]{1,40}:", line):           # a heading of their own: "Money:"
+            heading = line[:-1].strip()
         elif heading and len(line.split()) <= 4:
-            m.tie(m.party(line.split()[0].lstrip("@"), identifiers=contacts), target, _tie_for(heading), heading, evidence=line)
+            m.tie(m.party(line.split()[0].lstrip("@"), identifiers=contacts), target, tie_for(heading), heading, evidence=line)
+        elif line.casefold() == group.casefold():
+            continue
+        elif re.fullmatch(r"@?[\w.\-]{3,40}", line):              # a name alone is a member nobody gave a role
+            m.tie(m.party(line.lstrip("@"), identifiers=contacts), target, "MEMBER_OF", evidence=line)
         else:
-            unread += 1
-    return m.out([f"{unread} lines did not read as a person and a role."] if unread else [])
+            unread.append(line)
+    return m.out(unread=unread)
 
 
 _OTHER = re.compile(r"(?i)\b(escrow|garant|guarantor|гарант|middleman|support|partner|admin)\b")
@@ -178,4 +210,5 @@ def _stix(text: str) -> dict:
             skipped += 1
     if not m.parties:
         raise Unreadable("That bundle holds no threat actors or intrusion sets.")
-    return m.out([f"{skipped} other relationships were not about actors and were left out."] if skipped else [])
+    return m.out(["1 other relationship was not about actors and was left out." if skipped == 1 else
+                  f"{skipped} other relationships were not about actors and were left out."] if skipped else [])

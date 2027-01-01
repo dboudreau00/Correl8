@@ -350,7 +350,7 @@ def test_a_staff_list_in_either_order(tmp_path):
     r, ties = roster(tmp_path, text, "STAFF_LIST", group="Crew A")
     assert {(a, t) for a, t, _, _ in ties} == {("lathe", "MEMBER_OF"), ("forge2", "MEMBER_OF"), ("bit_forge", "LEADS"),
                                               ("helper_01", "MEMBER_OF"), ("coder_a", "MEMBER_OF")}
-    assert r["notes"] == ["1 lines did not read as a person and a role."]
+    assert r["notes"] == [] and r["unread"] == ["some sentence that is not a person at all"]
     with pytest.raises(SandboxError, match="which group"):
         roster(tmp_path, text, "STAFF_LIST")
 
