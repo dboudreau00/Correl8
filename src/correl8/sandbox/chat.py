@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import re
+from collections import Counter
 
 from correl8.sandbox.common import Unreadable, clean_name, decode, iso, own_words, parse_time
 
@@ -16,17 +17,24 @@ def read(path: str, params: dict) -> dict:
         text = decode(f.read(400_000_000))
     start = text.lstrip()[:1]
     notes: list[str] = []
+    lost: Counter = Counter()           # entries without a word, and messages whose picture or file is not in the text
     if start == "{" or start == "[" and re.match(r"\s*\[\s*[\[{\]]", text):      # "[2026-03-01 10:00] name:" is a log
-        kind, messages = _json(text, notes)
+        kind, messages = _json(text, notes, lost)
     elif start == "<" or "</div>" in text[:50000]:
-        kind, messages = _html(text, notes)
+        kind, messages = _html(text, notes, lost)
     else:
-        kind, messages = _csv(text)
+        kind, messages = _csv(text, lost)
         if not messages:
-            kind, messages = _log(text, notes)
+            lost.clear()
+            kind, messages = _log(text, notes, lost)
     if not messages:
         raise Unreadable("No messages were found. Correl8 reads Telegram JSON exports, chat logs, CSV, and saved "
                          "XenForo or MyBB threads.")
+    if n := lost["empty"]:
+        notes.append("1 entry without words was left out, such as a picture, a file or somebody joining." if n == 1 else
+                     f"{n:,} entries without words were left out, such as pictures, files and people joining.")
+    if n := lost["files"]:
+        notes.append(f"{n:,} message{' has' if n == 1 else 's have'} a picture or a file beside the words. It is not shown.")
     if len(messages) > LIMIT:
         notes.append(f"Only the first {LIMIT:,} messages were kept.")
     messages, room = messages[:LIMIT], ROOM
@@ -43,49 +51,54 @@ def read(path: str, params: dict) -> dict:
     return {"kind": kind, "messages": messages, "notes": notes}
 
 
-def _message(speaker, body, at=None, key=None, ref=None, reply=None, clean=None) -> dict:
+def _message(speaker, body, at=None, key=None, ref=None, reply=None, clean=None, forwarded=None) -> dict:
     speaker = clean_name(str(speaker or "").strip(), 200) or "(unknown)"
     body = str(body).replace("\x00", "")[:50_000]
     return {"speaker": speaker, "key": clean_name(str(key), 200) if key else speaker.lower(), "at": iso(at),
-            "body": body, "clean": own_words(body) if clean is None else clean, "ref": ref, "reply": reply}
+            "body": body, "clean": own_words(body) if clean is None else clean, "ref": ref, "reply": reply,
+            "forwarded_from": forwarded and clean_name(forwarded, 200)}
 
 
 # -- JSON -----------------------------------------------------------------------------------------------------
 
-def _json(text: str, notes: list[str]):
+def _json(text: str, notes: list[str], lost: Counter):
     data = json.loads(text)
     if isinstance(data, dict) and isinstance(data.get("chats"), dict):
         chats = data["chats"].get("list", [])
         notes.append(f"The export holds {len(chats)} chats. They were read as one, in order.")
-        return "telegram", [m for c in chats for m in _telegram(c)]
+        return "telegram", [m for c in chats for m in _telegram(c, lost)]
     if isinstance(data, dict) and isinstance(data.get("messages"), list):
         first = next((m for m in data["messages"] if isinstance(m, dict)), {})
         if "from_id" in first or "date_unixtime" in first or first.get("type") in ("message", "service"):
-            return "telegram", _telegram(data)
+            return "telegram", _telegram(data, lost)
         data = data["messages"]
     if isinstance(data, list):
-        return "json", _rows([r for r in data if isinstance(r, dict)])
+        return "json", _rows([r for r in data if isinstance(r, dict)], lost)
     raise Unreadable("That JSON is not a chat Correl8 knows.")
 
 
-def _telegram(chat: dict) -> list[dict]:
+def _telegram(chat: dict, lost: Counter) -> list[dict]:
     out = []
     for m in chat.get("messages", []):
         if not isinstance(m, dict) or m.get("type") != "message":
+            lost["empty"] += 1
             continue
         parts = m.get("text", "")
         parts = [parts] if isinstance(parts, str) else parts
         plain = "".join(p if isinstance(p, str) else str(p.get("text", "")) for p in parts)
         if not plain.strip():
+            lost["empty"] += 1
             continue
+        lost["files"] += bool(m.get("photo") or m.get("file"))
         # Forwarded words are somebody else's. So are quotes and code inside a message.
-        typed = "" if m.get("forwarded_from") or m.get("forwarded_from_id") else "".join(
+        source = str(m.get("forwarded_from") or "").strip() or "(unknown)" if "forwarded_from" in m or "forwarded_from_id" in m else None
+        typed = "" if source else "".join(
             p if isinstance(p, str) else (str(p.get("text", "")) if p.get("type") in (
                 "bold", "italic", "underline", "strikethrough", "spoiler", "plain", "mention_name", "custom_emoji") else " ")
             for p in parts)
         at = parse_time(m.get("date_unixtime") or m.get("date") or "")
         out.append(_message(m.get("from") or "(deleted account)", plain, at, m.get("from_id"), m.get("id"),
-                            m.get("reply_to_message_id"), own_words(typed)))
+                            m.get("reply_to_message_id"), own_words(typed), source))
     return out
 
 
@@ -98,7 +111,7 @@ _COLUMNS = {"speaker": ("speaker", "author", "from", "nick", "nickname", "user",
             "ref": ("message_id", "id", "post_id", "msg_id"), "reply": ("reply_to", "reply_to_id", "parent_id")}
 
 
-def _rows(rows: list[dict]) -> list[dict]:
+def _rows(rows: list[dict], lost: Counter) -> list[dict]:
     if not rows:
         return []
     have = {str(k).strip().lower(): k for k in rows[0]}
@@ -106,11 +119,13 @@ def _rows(rows: list[dict]) -> list[dict]:
     if not pick["speaker"] or not pick["body"]:
         return []
     get = lambda r, f: r.get(pick[f]) if pick[f] else None  # noqa: E731
+    said = [r for r in rows if str(get(r, "body") or "").strip()]
+    lost["empty"] += len(rows) - len(said)
     return [_message(get(r, "speaker"), get(r, "body"), parse_time(get(r, "at") or ""), get(r, "key"), get(r, "ref"),
-                     get(r, "reply")) for r in rows if str(get(r, "body") or "").strip()]
+                     get(r, "reply")) for r in said]
 
 
-def _csv(text: str):
+def _csv(text: str, lost: Counter):
     head = text.lstrip("\ufeff").split("\n", 1)[0].lower()
     if not any(c in head for c in ",;\t"):
         return "csv", []
@@ -119,7 +134,7 @@ def _csv(text: str):
     names = {h.strip().strip('"') for h in head.split(delimiter)}
     if not names & set(_COLUMNS["speaker"]) or not names & set(_COLUMNS["body"]):
         return "csv", []
-    return "csv", _rows(list(csv.DictReader(io.StringIO(text.lstrip("\ufeff")), delimiter=delimiter)))
+    return "csv", _rows(list(csv.DictReader(io.StringIO(text.lstrip("\ufeff")), delimiter=delimiter)), lost)
 
 
 # -- logs -----------------------------------------------------------------------------------------------------
@@ -137,7 +152,7 @@ _BARE = [re.compile(rf"^<(?P<who>{_WHO})>\s?(?P<body>.*)$"), re.compile(r"^(?P<w
 _DAY = re.compile(rf"^(?:-+\s*)?(?:Conversation with .+? at |Session Start: |Day changed to )?(?P<day>{_DATE})\b[^:]*$")
 
 
-def _log(text: str, notes: list[str]):
+def _log(text: str, notes: list[str], lost: Counter):
     lines = text.replace("\r\n", "\n").split("\n")
     sample = [line for line in lines[:4000] if line.strip()]
     counts = {p: sum(bool(p.match(line)) for line in sample) for p in _STAMPED + _BARE}
@@ -162,7 +177,9 @@ def _log(text: str, notes: list[str]):
         notes.append("The log has no times, so activity hours cannot be worked out.")
     elif out:
         notes.append("Times carry no zone and were read as UTC.")
-    return "log", [_message(who, "\n".join(body), at) for who, body, at in out if "".join(body).strip()]
+    said = [o for o in out if "".join(o[1]).strip()]
+    lost["empty"] += len(out) - len(said)
+    return "log", [_message(who, "\n".join(body), at) for who, body, at in said]
 
 
 def _month_first(dates: list[str], notes: list[str]) -> bool:
@@ -177,13 +194,14 @@ def _month_first(dates: list[str], notes: list[str]) -> bool:
 
 # -- saved forum threads --------------------------------------------------------------------------------------
 
-def _html(text: str, notes: list[str]):
+def _html(text: str, notes: list[str], lost: Counter):
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(text, "html.parser")
     out = []
     for post in soup.select("article.message[data-author]"):                      # XenForo 2
         body, when = post.select_one(".bbWrapper"), post.select_one("time[datetime]")
         if body is None:
+            lost["empty"] += 1
             continue
         user = post.select_one(".message-name [data-user-id]")
         full = body.get_text("\n", strip=True)
@@ -196,6 +214,7 @@ def _html(text: str, notes: list[str]):
     for post in soup.select("div.post"):                                           # MyBB
         body, who = post.select_one(".post_body"), post.select_one(".author_information strong a, .author_information a")
         if body is None or who is None:
+            lost["empty"] += 1
             continue
         when, uid = post.select_one(".post_date"), re.search(r"uid=(\d+)|user-(\d+)", who.get("href", ""))
         full = body.get_text("\n", strip=True)
@@ -209,4 +228,4 @@ def _html(text: str, notes: list[str]):
         notes.append("MyBB dates were read month first, its default.")
         return "mybb", out
     from correl8.sandbox.text import strip_html
-    return _log(strip_html(text), notes)                                           # Pidgin's HTML logs
+    return _log(strip_html(text), notes, lost)                                           # Pidgin's HTML logs

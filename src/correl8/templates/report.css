@@ -32,7 +32,12 @@ tr { break-inside: avoid; } thead { display: table-header-group; }
 .grade { font-weight: bold; white-space: nowrap; }
 ul { margin: 1mm 0 3mm; padding-left: 5mm; } li { margin-bottom: 1mm; }
 blockquote { margin: 1mm 0 1.5mm; padding-left: 3mm; border-left: 1.2pt solid #9aa0a8; white-space: pre-wrap; }
+.pictures { margin: 0 0 2mm; } figure { display: inline-block; vertical-align: top; width: 84mm; margin: 0 2mm 4mm 0; break-inside: avoid; }
+figure.wide { width: 172mm; }
+img { image-rendering: crisp-edges; }      /* PDF/A forbids pictures that ask to be smoothed */
+figure img { max-width: 100%; max-height: 105mm; border: .3pt solid #c9ccd1; } figcaption { font-size: 8.5pt; }
 .block { break-inside: avoid; margin-bottom: 4mm; }
 svg text { font-family: "Noto Sans", "DejaVu Sans", sans-serif; }
-.watermark { position: fixed; z-index: -1; top: 105mm; left: -12mm; width: 200mm; text-align: center; transform: rotate(-38deg);
-             font-size: 34pt; font-weight: bold; color: #e2e4e7; white-space: nowrap; }
+.watermark { position: fixed; z-index: 1; opacity: .2; top: 105mm; left: -12mm; width: 200mm; text-align: center; transform: rotate(-38deg);
+             font-size: 34pt; font-weight: bold; color: #16181b; white-space: nowrap; }
+.watermark.light { color: #fff; opacity: .35; margin: .5mm 0 0 .5mm; }

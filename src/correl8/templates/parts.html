@@ -3,16 +3,23 @@
 
 {% macro cites(ids, exhibit) %}{% set ns = namespace(n=0) %}{% for i in ids if i in exhibit %}{% if ns.n %}, {% endif %}{{ exhibit[i] }}{% set ns.n = ns.n + 1 %}{% endfor %}{% if not ns.n %}None{% endif %}{% endmacro %}
 
+{# What speaks against a claim, or against the claim of a tie. The same words wherever it is printed. #}
+{% macro doubt(c) %}
+{% if (custom or c.section is not defined) and c.lowered_from %}<br><b class="small">Lowered from {{ word("confidence", c.lowered_from) | lower }}.</b>{% endif %}
+{% if c.contradiction_note and not reasons %}<br><b class="small">Contradicted, and answered by the analyst.</b>{% elif c.contradiction_note %}<br><span class="small">Contradicted. {{ c.contradiction_note }}</span>{% elif c.has_open_contradiction %}<br><b class="small">Contradicted, and nobody has said how that was dealt with.</b>{% endif %}
+{% endmacro %}
+
 {% macro claims(rows, numbers, exhibit) %}
 <table>
-  <thead><tr><th style="width:8mm">No.</th><th>Statement</th><th style="width:22mm">Confidence</th><th style="width:38%">Why</th><th style="width:20mm">Evidence</th></tr></thead>
+  <thead><tr><th style="width:8mm">No.</th><th>Statement</th><th style="width:22mm">Confidence</th>{% if reasons %}<th style="width:38%">Why</th>{% else %}<th style="width:30%">Basis</th>{% endif %}<th style="width:20mm">Evidence</th></tr></thead>
   {% for c in rows %}
   <tr><td>{{ numbers[c.id] }}</td>
     <td><b>{{ c.label }}</b><br><span class="pre">{{ c.value }}</span>{% if c.stance %}<br><span class="small">{{ word("stance", c.stance) }}</span>{% endif %}</td>
     <td class="grade">{{ grade(c) }}</td>
-    <td><span class="pre">{{ c.rationale or "No reason is recorded." }}</span>
+    <td>{% if reasons %}<span class="pre">{{ c.rationale or "No reason is recorded." }}</span>
       {% if c.basis %}<br><span class="small">{{ word("basis", c.basis) }}</span>{% endif %}
-      {% if c.contradiction_note %}<br><span class="small">Contradicted. {{ c.contradiction_note }}</span>{% elif c.has_open_contradiction %}<br><b class="small">Contradicted, and nobody has said how that was dealt with.</b>{% endif %}
+      {% else %}{{ word("basis", c.basis) if c.basis else "Not recorded" }}{% endif %}
+      {{ doubt(c) }}
       {% if c.section == "IDENTITY" %}<br><span class="small">{% if c.second_review %}Claim reviewed by {{ c.second_review.name }}.{% else %}Claim not reviewed by a second person.{% endif %}</span>{% endif %}</td>
     <td>{{ cites(c["items"] | selectattr("role", "equalto", "SUPPORTS") | map(attribute="id") | list, exhibit) }}{% set against = c["items"] | selectattr("role", "equalto", "CONTRADICTS") | map(attribute="id") | list %}{% if against %}<br><span class="small">Against: {{ cites(against, exhibit) }}</span>{% endif %}</td></tr>
   {% endfor %}
@@ -35,3 +42,10 @@
   <tr><td class="grade">Not graded</td><td>Recorded, and not assessed by anybody.</td></tr>
 </table>
 {% endmacro %}
+
+{% macro newer(v) %}{% if v.latest | default(0, true) > v.number %}. <b>Version {{ v.latest }} is newer.</b>{% endif %}{% endmacro %}
+
+{% macro only_theirs() %}It holds only what its author may open, and no restricted section.{% endmacro %}
+
+{# Over the page and not under it, where a picture would hide it. Dark and light, so that it shows on either. #}
+{% macro watermark() %}<div class="watermark light">WORKING, NOT ASSESSED</div><div class="watermark">WORKING, NOT ASSESSED</div>{% endmacro %}

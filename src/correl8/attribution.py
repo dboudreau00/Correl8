@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from correl8 import access, claims, ledger
 from correl8.accounts import User
-from correl8.db import Conn, all_rows, one
+from correl8.db import Conn, all_rows, one, value
 from correl8.errors import Refused, conflict, invalid, not_found
 from correl8.vocab import LABELS
 
@@ -49,6 +49,10 @@ def _open(conn: Conn, user: User, hypothesis_id) -> dict:
 
     was = read()
     try:
+        access.open_profile(conn, user, was["profile_id"])
+        # With the profiles whose versions hold any explanation of this one: a change to the leading one changes two.
+        claims.lock_reach(conn, profile_ids=[was["profile_id"]], claim_ids=[r["id"] for r in all_rows(
+            conn, "SELECT id FROM hypothesis WHERE profile_id = %s", (was["profile_id"],))])
         access.open_profile(conn, user, was["profile_id"], write=True)
     except Refused as exc:
         if exc.status == 404:           # the same words as for one that never was
@@ -58,6 +62,11 @@ def _open(conn: Conn, user: User, hypothesis_id) -> dict:
     if row["profile_id"] != was["profile_id"]:
         raise conflict("That hypothesis was moved to another profile a moment ago. Open it again, then repeat this.")
     return row
+
+
+def _end(conn: Conn, user: User, hypothesis_id, why: str, says: list[dict] | None = None) -> None:
+    """Reports that give it as it was are marked superseded, as for a claim. Nothing here says which one, or whether it names a person."""
+    claims._end(conn, user, [hypothesis_id], why, says=says, said="An explanation in this version changed.")
 
 
 def _kept(row: dict, text: str):
@@ -96,10 +105,13 @@ def change(conn: Conn, user: User, hypothesis_id, *, statement: str | None = Non
         if before:       # only one leads
             conn.execute("UPDATE hypothesis SET status = 'OPEN' WHERE id = %s", (before["id"],))
             ledger.record(conn, user, "HYPOTHESIS_CHANGED", "hypothesis", before["id"], row["profile_id"], was="LEADING", now="OPEN")
+            _end(conn, user, before["id"], "another explanation leads now")
     conn.execute("UPDATE hypothesis SET statement = %s, status = %s, reason = %s WHERE id = %s", (statement, status, reason, row["id"]))
     ledger.record(conn, user, "HYPOTHESIS_CHANGED", "hypothesis", row["id"], row["profile_id"], was=row["status"], now=status,
                   reworded=statement != row["statement"],
                   **{k: {"was": _kept(row, row[k]), "now": _kept(row, new)} for k, new in (("statement", statement), ("reason", reason)) if new != row[k]})
+    if (statement, status, reason) != (row["statement"], row["status"], row["reason"]):
+        _end(conn, user, row["id"], "an explanation was rejected" if status == "REJECTED" != row["status"] else "an explanation was changed")
     access.touched(conn, row["profile_id"])
     return _view(conn, user, row)
 
@@ -108,6 +120,7 @@ def remove(conn: Conn, user: User, hypothesis_id) -> None:
     row = _open(conn, user, hypothesis_id)
     conn.execute("UPDATE hypothesis SET removed_at = now() WHERE id = %s", (row["id"],))
     ledger.record(conn, user, "HYPOTHESIS_REMOVED", "hypothesis", row["id"], row["profile_id"])
+    _end(conn, user, row["id"], "an explanation was removed")
     claims.recheck_profile(conn, user, row["profile_id"], "a competing hypothesis was removed", "IDENTITY")
     access.touched(conn, row["profile_id"])
 
@@ -119,6 +132,7 @@ def weigh(conn: Conn, user: User, hypothesis_id, item_id, stance: str | None) ->
                (item_id, row["profile_id"], user.clearance))
     if item is None:
         raise not_found("That item")
+    was = value(conn, "SELECT stance FROM hypothesis_item WHERE hypothesis_id = %s AND item_id = %s", (row["id"], item_id))
     if stance is None:
         conn.execute("DELETE FROM hypothesis_item WHERE hypothesis_id = %s AND item_id = %s", (row["id"], item_id))
     else:
@@ -132,5 +146,9 @@ def weigh(conn: Conn, user: User, hypothesis_id, item_id, stance: str | None) ->
                         ON CONFLICT (hypothesis_id, item_id) DO UPDATE SET stance = EXCLUDED.stance, updated_by = EXCLUDED.updated_by""",
                      (row["id"], item_id, stance, user.id))
     ledger.record(conn, user, "HYPOTHESIS_WEIGHED", "hypothesis", row["id"], row["profile_id"], item=str(item_id), stance=stance)
+    if stance != was and stance == "INCONSISTENT":
+        _end(conn, user, row["id"], "something speaks against an explanation")
+    elif stance != was and was:
+        _end(conn, user, row["id"], "an explanation is weighed in another way", [{"hypotheses": [{"id": str(row["id"]), "stances": {str(item_id): was}}]}])
     access.touched(conn, row["profile_id"])
     return _view(conn, user, row)

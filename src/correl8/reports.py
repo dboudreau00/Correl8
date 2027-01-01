@@ -20,7 +20,7 @@ from importlib.resources import files
 from jinja2 import Environment, FunctionLoader, StrictUndefined
 from markupsafe import Markup
 
-from correl8 import access, alerts, exports, gates, groups, ledger, store, versions, views
+from correl8 import access, alerts, crypto, exports, gates, groups, ledger, store, versions, views
 from correl8.accounts import TLP, User
 from correl8.db import Conn, all_rows, one, value
 from correl8.errors import Refused, conflict, invalid, not_found
@@ -29,6 +29,8 @@ from correl8.vocab import DIMENSIONS, LABELS, MOTIVATIONS
 log = logging.getLogger("correl8.reports")
 TYPES = tuple(LABELS["report_type"])
 OPTIONAL = ("BEHAVIOUR", "IDEOLOGY")
+#: Reports that carry branding pictures, and how many one prints. The rest are exhibits like these.
+_BRANDED, _MOST_PICTURES = ("ACTOR", "EVIDENCE_PACK"), 12
 _PDF = "application/pdf"
 _FILES = {"STIX": ("json", "application/stix+json;version=2.1"), "EVIDENCE_PACK": ("zip", "application/zip")}
 
@@ -86,22 +88,25 @@ def _env() -> Environment:
     return env
 
 
-def _pdf(html: str) -> bytes:
-    """PDF/A, with every fetch refused: a report that asks for anything outside itself is not finished, it is a fault."""
+def _pdf(html: str, pictures: dict[str, bytes] | None = None) -> bytes:
+    """PDF/A, with every fetch refused but that of `pictures`, {address: WebP or PNG}, which are in memory already. A report that asks
+    for anything outside itself is not finished, it is a fault."""
     from weasyprint import HTML
-    from weasyprint.urls import FatalURLFetchingError
+    from weasyprint.urls import FatalURLFetchingError, URLFetcherResponse
 
-    def refuse(url, *_, **__):
-        raise FatalURLFetchingError(url)
+    def given(url, *_, **__):
+        if pictures is None or url not in pictures:
+            raise FatalURLFetchingError(url)
+        return URLFetcherResponse(url, pictures[url], {"Content-Type": "image/webp" if pictures[url][:4] == b"RIFF" else "image/png"})
     try:
-        return HTML(string=html, url_fetcher=refuse).write_pdf(pdf_variant="pdf/a-2u")
+        return HTML(string=html, url_fetcher=given).write_pdf(pdf_variant="pdf/a-2u", dpi=300)
     except FatalURLFetchingError as exc:
         raise RuntimeError("a report tried to fetch something") from exc
 
 
 # -- choosing what goes in ------------------------------------------------------------------------------------
 
-def select(content: dict, include, *, identity: bool = True, top: str = "RED") -> dict:
+def select(content: dict, include, *, identity: bool = True, top: str = "RED", branding: bool = True) -> dict:
     """A copy of a version's content with only what this output may carry. Exhibits nothing cites any more go too, and
     those that stay keep their numbers, so E3 is the same file in every report from a version."""
     c = copy.deepcopy(content)
@@ -119,16 +124,24 @@ def select(content: dict, include, *, identity: bool = True, top: str = "RED") -
     c["relationships"] = [r for r in c["relationships"] if (not r["claim_id"] or r["claim_elsewhere"] or r["claim_id"] in kept) and low([r]) and low([r["other"]])]
     c["accounts"], c["events"], c["rejected"] = low(c["accounts"]), low(c["events"]), low(c["rejected"])
     c["fingerprints"], c["comparisons"] = low(c["fingerprints"]), [x for x in low(c["comparisons"]) if low([x["other"]])]
+    c["branding"] = low(c.get("branding", [])) if branding else []       # versions from before it was kept have none
     c["claims"] = groups.named_in(c["claims"], c["relationships"])
     for x in c["claims"]:
         x["items"] = low(x["items"])
-    cited = {i["id"] for x in c["claims"] for i in x["items"]} | {i for e in c["events"] for i in e["items"]} \
-        | {a["item_id"] for a in c["accounts"]} | {i for h in c["hypotheses"] for i in h["stances"]} \
-        | {q["item_id"] for x in c["indicators"] for q in x["excerpts"]}
-    c["exhibits"] = [e for e in low(c["exhibits"]) if e["id"] in cited]
+    rests_on = cited(c)
+    c["exhibits"] = [e for e in low(c["exhibits"]) if e["id"] in rests_on]
     c.pop("classification")
     c["sections"], c["classification"] = versions.sections_in(c), versions.strictest_in(c)
+    # Why a restricted section was not assessed is said only in a file that lists the section, and so is closed to the rest.
+    c["assessments"] = [a | {"reason": ""} if a["section"] in access.RESTRICTED and a["section"] not in c["sections"] else a for a in c["assessments"]]
     return c
+
+
+def cited(c: dict) -> set:
+    """Ids of the exhibits that something in this content rests on."""
+    return {i["id"] for x in c["claims"] for i in x["items"]} | {i for e in c["events"] for i in e["items"]} \
+        | {a["item_id"] for a in c["accounts"]} | {i for h in c["hypotheses"] for i in h["stances"]} \
+        | {q["item_id"] for x in c["indicators"] for q in x["excerpts"]} | {b["id"] for b in c["branding"]}
 
 
 def judgements(content: dict) -> list[dict]:
@@ -160,15 +173,51 @@ def _chart(content: dict) -> dict | None:
     return {"nodes": nodes, "centre": name[:22] + ("..." if len(name) > 22 else ""), "more": len(ties) - len(shown)}
 
 
-def _context(version: dict, content: dict, type_: str, include_reason: str, now: dt.datetime) -> dict:
+def _gallery(content: dict) -> dict:
+    """The pictures an actor report prints, by kind. The newest of every kind comes before the second newest of any, so that
+    thirty avatars do not push out the one logo."""
+    by_kind = {k: [b for b in content["branding"] if b["branding"] == k] for k in LABELS["branding"]}
+    chosen = sorted(((n, k) for k, rows in by_kind.items() for n in range(len(rows))), key=lambda c: c[0])[:_MOST_PICTURES]
+    kinds = [(k, rows[:sum(c[1] == k for c in chosen)]) for k, rows in by_kind.items()]
+    return {"kinds": [(k, rows) for k, rows in kinds if rows], "more": len(content["branding"]) - len(chosen)}
+
+
+def in_gallery(content: dict) -> list[dict]:
+    return [b for _, rows in _gallery(content)["kinds"] for b in rows]
+
+
+def pictures(conn: Conn, rows: list[dict]) -> dict[str, bytes]:
+    """{address in the page: bytes} of these pictures, each the very copy whose hash the version holds. They were remade by the
+    confined reader, and anything that is not the WebP it makes is refused."""
+    out: dict[str, bytes] = {}
+    for b in (b for b in rows if b["shown"] and f"picture:{b['shown']}" not in out):
+        blob = one(conn, "SELECT d.* FROM item i JOIN blob d ON d.id = i.display_blob_id WHERE i.id = %s AND d.sha256 = %s",
+                   (b["id"], bytes.fromhex(b["shown"])))
+        try:
+            if blob is None:
+                raise crypto.Tampered("another copy is shown now")
+            with store.handle(blob) as f:
+                data = f.read()
+        except crypto.Tampered as exc:
+            raise conflict(f"The copy of “{b['title']}” that this version was made with is not there any more, so the report was not built.",
+                           ["Open the picture in Evidence, and tell an administrator if it is not shown."]) from exc
+        if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+            raise conflict(f"The stored copy of “{b['title']}” is not a picture, so the report was not built.", ["Tell an administrator."])
+        out[f"picture:{b['shown']}"] = data
+    return out
+
+
+def _context(version: dict, content: dict, type_: str, include_reason: str, now: dt.datetime, recorded=None) -> dict:
+    """`recorded` are the sections of the whole version, where `content` is a choice from it."""
+    recorded = content["sections"] + content["left_out"] if recorded is None else recorded
     numbers = {c["id"]: f"C{n}" for n, c in enumerate(content["claims"], 1)}
     approved = next((r for r in reversed(version["reviews"]) if r["decision"] == "APPROVED"), None)
     return {"c": content, "p": content["profile"], "v": version, "type": type_, "now": now, "judgements": judgements(content),
-            "chart": _chart(content), "numbers": numbers, "by_id": {c["id"]: c for c in content["claims"]},
+            "chart": _chart(content), "gallery": _gallery(content), "numbers": numbers, "by_id": {c["id"]: c for c in content["claims"]},
             "exhibit": {e["id"]: e["number"] for e in content["exhibits"]}, "include_reason": include_reason, "approved": approved,
-            "working": type_ == "WORKING", "title": LABELS["report_type"][type_],
+            "working": type_ == "WORKING", "title": LABELS["report_type"][type_], "custom": None, "reasons": True, "sources": True,
             "assessed": {a["section"]: a for a in content["assessments"]},
-            "unassessed": [a for a in content["assessments"] if not a["assessed"] and a["section"] not in content["sections"] + content["left_out"]]}
+            "unassessed": [a for a in content["assessments"] if not a["assessed"] and a["section"] not in recorded]}
 
 
 def html(version: dict, content: dict, type_: str, include_reason: str = "", now: dt.datetime | None = None) -> str:
@@ -186,12 +235,14 @@ def _types_for(v: dict) -> list[str]:
 def possible(conn: Conn, user: User, v: dict, content: dict) -> list[str]:
     """Report types this person could ask for now."""
     from correl8 import stix
-    if not user.can_write or v["state"] != "COMPLETE" or versions.outdated(conn, v, content):
+    if not user.can_write or v["state"] not in ("COMPLETE", "WORKING") or versions.outdated(conn, v, content):
         return []
+    nameless = select(content, (), identity=False)
+    custom = ["CUSTOM"] if versions.cleared(user, nameless["classification"], nameless["sections"]) else []
     plain = select(content, ())
-    if not versions.cleared(user, plain["classification"], plain["sections"]):
-        return []
-    return [t for t in _types_for(v) if (t != "STIX" or not stix.refusals(content)) and (t != "EVIDENCE_PACK" or plain["exhibits"])]
+    if v["state"] == "WORKING" or not versions.cleared(user, plain["classification"], plain["sections"]):
+        return custom
+    return [t for t in _types_for(v) if (t != "STIX" or not stix.refusals(content)) and (t != "EVIDENCE_PACK" or plain["exhibits"])] + custom
 
 
 def make(conn: Conn, user: User, version_id, *, type_: str, include=(), include_reason: str = "") -> dict:
@@ -226,9 +277,9 @@ def make(conn: Conn, user: User, version_id, *, type_: str, include=(), include_
             stop.append("Behaviour is never part of a STIX export.")
         if stop:
             raise conflict("This version cannot be exported as STIX.", stop)
-        part = select(content, include, identity=False, top=stix.TOP)
+        part = select(content, include, identity=False, top=stix.TOP, branding=False)
     else:
-        part = select(content, include)
+        part = select(content, include, branding=type_ in _BRANDED)
     return _store(conn, user, v, part, type_, reason if include else "")
 
 
@@ -239,7 +290,9 @@ def make_working(conn: Conn, user: User, profile_id) -> dict:
     return _store(conn, user, v, select(versions.content_of(conn, v), ()), "WORKING", "")
 
 
-def _store(conn: Conn, user: User, v: dict, content: dict, type_: str, reason: str) -> dict:
+def _store(conn: Conn, user: User, v: dict, content: dict, type_: str, reason: str, *, page=None, called: str = "", **more) -> dict:
+    """`page(version, now)` gives the HTML and the pictures of a custom report, `called` what its file name ends in, and `more`
+    goes into the ledger row."""
     from correl8 import stix
     if not versions.cleared(user, content["classification"], content["sections"]):
         raise Refused(403, "This version holds material you are not cleared for, so you cannot make this report from it.")
@@ -256,11 +309,15 @@ def _store(conn: Conn, user: User, v: dict, content: dict, type_: str, reason: s
         readme = _env().get_template("pack_readme.txt").render(v=version, c=content, p=content["profile"], now=now)
         received, ours = exports.evidence_pack(conn, version, content, readme)
     else:
-        received = store.receive(io.BytesIO(_pdf(html(version, content, type_, reason, now))))
+        version["latest"] = v["latest"]
+        text, shown = page(version, now) if page else \
+            (html(version, content, type_, reason, now), pictures(conn, in_gallery(content)) if type_ == "ACTOR" else {})
+        # Our own file, so the limit on uploads is not for it.
+        received = store.receive(io.BytesIO(_pdf(text, shown)), exports.PACK_LIMIT)
     try:
         ext, media = _FILES.get(type_, ("pdf", _PDF))
-        slug = re.sub(r"[^a-z0-9]+", "-", content["profile"]["display_name"].lower()).strip("-")[:60] or "profile"
-        name = f"{slug}-v{v['number']}-{type_.lower().replace('_', '-')}.{ext}"
+        slug, end = (re.sub(r"[^a-z0-9]+", "-", x.lower()).strip("-")[:60].strip("-") for x in (content["profile"]["display_name"], called))
+        name = f"{slug or 'profile'}-v{v['number']}-{type_.lower().replace('_', '-')}{'-' + end if end else ''}.{ext}"
         days = value(conn, "SELECT (content->'retention'->>'report_days')::int FROM policy_version WHERE id = "
                      "(SELECT policy_id FROM profile_version WHERE id = %s)", (v["id"],))
         blob = store.put(conn, received, where=store.REPORTS, media_type=media, filename=name, created_by=user.id,
@@ -274,7 +331,7 @@ def _store(conn: Conn, user: User, v: dict, content: dict, type_: str, reason: s
     versions.holds(conn, "report", id_, content)
     checked = gates.rehashed(conn, user, checked)
     ledger.record(conn, user, "REPORT_MADE", "report", id_, v["profile_id"], type=type_, version=v["number"], sections=content["sections"],
-                  sha256=received.sha256.hex(), include_reason=reason or None, exhibits=[e["id"] for e in content["exhibits"]], files_checked=checked)
+                  sha256=received.sha256.hex(), include_reason=reason or None, exhibits=[e["id"] for e in content["exhibits"]], files_checked=checked, **more)
     return _shape(one(conn, _ROW + "WHERE r.id = %s", (id_,)))
 
 

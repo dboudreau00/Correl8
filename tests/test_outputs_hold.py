@@ -74,7 +74,7 @@ def test_a_version_the_profile_moved_away_from_is_neither_approved_nor_exported(
     assert says.strip() in " ".join(decide(reviewer, waiting, 409)["error"]["reasons"])
 
 
-def test_an_explained_contradiction_does_not_stand_in_the_way(tx):
+def test_a_contradiction_stands_in_the_way_until_a_version_holds_it(tx):
     u, p, c = start(tx)
     v = submit(u, p)
     with tx() as conn:
@@ -82,7 +82,7 @@ def test_an_explained_contradiction_does_not_stand_in_the_way(tx):
     assert len(why(tx, v)) == 1
     with tx() as conn:
         claims.edit(conn, u, c["id"], contradiction_note="A copycat wrote that one.")
-    assert why(tx, v) == []
+    assert len(why(tx, v)) == 1, "the version still prints a claim that nothing speaks against"
 
 
 def test_what_was_split_off_is_not_said_about_the_old_profile_again(tx):
@@ -198,10 +198,13 @@ def test_a_review_note_is_read_by_those_cleared_for_the_version(tx):
 # -- typing signature -------------------------------------------------------------------------------------------
 
 def fingerprint(conn, p, u, *items):
+    """Made from chats in which `p` is a speaker."""
+    for i in items:
+        conn.execute("INSERT INTO chat_speaker (item_id, speaker_key, speaker, profile_id, message_count) VALUES (%s, 'k', 'k', %s, 90)", (i["id"], p["id"]))
     conn.execute("""INSERT INTO style_fingerprint (profile_id, method, language, words, messages, sufficiency, inputs, inputs_sha256, features,
                                                    habits, rhythm, created_by)
                     VALUES (%s, 'm1', 'en', 6000, 90, 'SUFFICIENT', %s, 'x', '{}', %s, '{}', %s)""",
-                 (p["id"], Jsonb([{"item_id": str(i["id"])} for i in items]),
+                 (p["id"], Jsonb([{"item_id": str(i["id"]), "account": "k"} for i in items]),
                   Jsonb([{"label": "Commas", "value": "none", "example": "meet at pier nineteen"}]), u.id))
 
 
@@ -227,7 +230,7 @@ def test_a_report_quotes_nothing_from_a_page_its_readers_may_not_open(tx):
 def test_a_closed_page_is_not_quoted_in_the_pdf(tx):
     u, p, _ = start(tx)
     with tx() as conn:
-        fingerprint(conn, p, u, make.item(conn, make.profile(conn, u, visibility="RESTRICTED"), u))
+        fingerprint(conn, p, u, make.item(conn, make.profile(conn, u, visibility="RESTRICTED"), u, kind="CHAT", provenance_class="OPEN_GROUP"))
     said = text(fetch(u, order(u, submit(u, p))))
     assert "Commas" in said and "pier nineteen" not in said
 

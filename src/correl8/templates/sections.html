@@ -1,0 +1,191 @@
+{# The parts of a report, in the standard order and the standard words. The actor profile and the attribution report print all of them,
+   and a custom report those that were chosen. #}
+{% import "parts.html" as part with context %}
+{% macro section(name, empty) %}
+{% set rows = c.claims | selectattr("section", "equalto", name) | list %}
+{% if rows %}{{ part.claims(rows, numbers, exhibit) }}{% elif empty %}<p>{{ empty }}</p>{% endif %}
+{% endmacro %}
+{% macro not_assessed(key, otherwise) %}
+{% if key in assessed and not assessed[key].assessed %}<p>{% if assessed[key].reason %}Not assessed, because: {{ assessed[key].reason }}{% else %}Not assessed. Why is kept on the profile, for those cleared for that section.{% endif %} <span class="small">({{ assessed[key].by }}, {{ assessed[key].at | day }})</span></p>{% elif key in assessed %}<p>Assessed, with nothing to record. {{ assessed[key].reason }}</p>{% else %}<p>{{ otherwise }}</p>{% endif %}
+{% endmacro %}
+
+{% macro key_judgements() %}
+<h2 style="margin-top:0">Key judgements</h2>
+{% if judgements %}{{ part.claims(judgements, numbers, exhibit) }}{% else %}<p>No claim was marked as a key judgement.</p>{% endif %}
+{% endmacro %}
+
+{% macro identity() %}
+<h2>Identity: handles, accounts, identifiers</h2>
+<dl class="facts">
+  <dt>Name used here</dt><dd>{{ p.display_name }}</dd>
+  <dt>Also known as</dt><dd>{{ c.aliases | map("string") | join(", ") or "No other handle is recorded." }}</dd>
+  <dt>Roles</dt><dd>{{ p.roles | join(", ") or "Not recorded" }}</dd>
+  <dt>Languages</dt><dd>{{ p.languages | join(", ") or "Not recorded" }}</dd>
+  <dt>First and last seen</dt><dd>{% if p.first_seen or p.last_seen %}First {{ p.first_seen | day }}, last {{ p.last_seen | day }}{% else %}Not recorded{% endif %}</dd>
+</dl>
+{% if c.accounts %}
+<table>
+  <thead><tr><th style="width:32mm">Type</th><th style="width:21mm">Platform</th><th>Value</th><th style="width:17mm">Strength</th><th style="width:25mm">Control</th><th style="width:17mm">Evidence</th></tr></thead>
+  {% for a in c.accounts %}<tr><td>{{ a.type_label }}</td><td>{{ a.platform }}</td><td class="mono">{{ a.value }}</td><td>{{ "Strong" if a.strong else "Weak" }}</td><td>{{ word("control", a.control) }}</td><td>{{ part.cites([a.item_id], exhibit) }}</td></tr>{% endfor %}
+</table>
+<p class="note">A strong identifier points at one holder. A weak one can be reused, recycled or shared.</p>
+{% else %}<p>No account or identifier is recorded.</p>{% endif %}
+{% set rest = c.claims | selectattr("section", "equalto", "OVERVIEW") | rejectattr("key_judgement") | list %}
+{% if rest %}{{ part.claims(rest, numbers, exhibit) }}{% endif %}
+{% endmacro %}
+
+{% macro branding() %}
+<h2>Branding</h2>
+{% for kind, rows in gallery.kinds %}
+<h3>{{ word("branding", kind) }}</h3>
+<div class="pictures">{% for b in rows %}<figure class="{{ "wide" if kind == "BANNER" else "" }}">
+  {% if b.shown %}<img src="picture:{{ b.shown }}" alt="{{ exhibit[b.id] }}: {{ b.title }}">{% else %}<p>No copy could be made of this file to show here.</p>{% endif %}
+
+  <figcaption><b>{{ exhibit[b.id] }}</b> {{ b.title }}<br><span class="small">{% if b.occurred_at %}Used {{ b.occurred_at | day }}{% else %}Captured {{ b.captured_at | day }}{% endif %}</span></figcaption></figure>{% endfor %}</div>
+{% else %}<p>This version holds no accepted branding picture.</p>{% endfor %}
+{% if c.branding_left_out | default(0) %}<p class="note">{{ c.branding_left_out }} more under a stricter label than the profile {{ "was" if c.branding_left_out == 1 else "were" }} left out.</p>{% endif %}
+{% if gallery.more > 0 %}<p class="note">{{ gallery.more }} more accepted branding {{ "picture is" if gallery.more == 1 else "pictures are" }} not shown here. The evidence register lists every one.</p>{% endif %}
+{% endmacro %}
+
+{% macro timeline() %}
+<h2>Activity timeline</h2>
+{% if c.events %}
+<table>
+  <thead><tr><th style="width:30mm">When</th><th>What</th><th style="width:22mm">Confidence</th><th style="width:20mm">Evidence</th></tr></thead>
+  {% for e in c.events %}<tr><td>{{ e | event_day }}</td><td><b>{{ e.title }}</b> <span class="small">{{ word("event_kind", e.kind) }}{% if e.location %}, {{ e.location }}{% endif %}</span>{% if e.summary %}<br><span class="pre">{{ e.summary }}</span>{% endif %}{% if e.others %}<br><span class="small">With {% for o in e.others %}{{ o.name }}{% if o.part %} ({{ o.part }}){% endif %}{{ "" if loop.last else ", " }}{% endfor %}</span>{% endif %}</td><td class="grade">{{ part.grade(e) }}</td><td>{{ part.cites(e["items"], exhibit) }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{{ section("ACTIVITY", "" if c.events else "No event or activity is recorded.") }}
+{% endmacro %}
+
+{% macro ties() %}
+<h2>Groups and associates</h2>
+{% if chart %}
+<svg viewBox="0 0 640 300" width="174mm" height="81mm" role="img" aria-label="Ties between this profile and others">
+  {% for n in chart.nodes %}<line x1="320" y1="150" x2="{{ n.x }}" y2="{{ n.y }}" stroke="{{ "#b3261e" if n.sign < 0 else "#5b626b" }}" stroke-width="1"{% if n.sign < 0 %} stroke-dasharray="4 3"{% endif %}/>{% endfor %}
+  {% for n in chart.nodes %}<rect x="{{ n.mx - n.w / 2 }}" y="{{ n.my - 7 }}" width="{{ n.w }}" height="9.5" fill="#ffffff"/><text x="{{ n.mx }}" y="{{ n.my }}" font-size="7" fill="#4a4f57" text-anchor="middle">{{ n.label }}</text>
+  <rect x="{{ n.x - 58 }}" y="{{ n.y - 10 }}" width="116" height="20" fill="#ffffff" stroke="#5b626b" stroke-width=".8"/><text x="{{ n.x }}" y="{{ n.y + 3 }}" font-size="8.5" text-anchor="middle" fill="#16181b">{{ n.name }}</text>{% endfor %}
+  <rect x="255" y="137" width="130" height="26" fill="#16181b"/><text x="320" y="153.5" font-size="9.5" text-anchor="middle" fill="#ffffff">{{ chart.centre }}</text>
+</svg>
+<p class="note">A dashed line is a hostile tie.{% if chart.more > 0 %} {{ chart.more }} more are in the table only.{% endif %}</p>
+<table>
+  <thead><tr><th>Tie</th><th>With</th><th>Role</th><th>From</th><th>To</th><th>Confidence</th></tr></thead>
+  {% for r in c.relationships %}<tr><td>{{ r.label }}</td><td>{{ r.other.display_name }}</td><td>{{ r.role }}</td><td>{{ r.valid_from | day }}</td><td>{{ r.valid_to | day }}</td><td><span class="grade">{{ part.grade(r) }}</span>{% if "has_open_contradiction" in r %}{{ part.doubt(r) }}{% elif r.claim_elsewhere %}<br><span class="small">Recorded on the other profile. Whether anything contradicts it was not kept with this version.</span>{% endif %}</td></tr>{% endfor %}
+</table>
+{% elif "GROUPS" not in c.sections %}{{ not_assessed("GROUPS", "No group or associate is recorded.") }}{% endif %}
+{{ section("GROUPS", "") }}
+{% endmacro %}
+
+{% macro capability() %}
+<h2>Capability and methods</h2>
+{{ section("CAPABILITY", "Nothing is recorded about capability or methods.") }}
+{% endmacro %}
+
+{% macro writing() %}
+<h2>Typing signature</h2>
+{% if c.fingerprints %}
+<table>
+  <thead><tr><th>Language</th><th>Words</th><th>Messages</th><th>Amount of text</th></tr></thead>
+  {% for f in c.fingerprints %}<tr><td>{{ f.language }}</td><td>{{ f.words }}</td><td>{{ f.messages }}</td><td>{{ word("sufficiency", f.sufficiency) }}</td></tr>{% endfor %}
+</table>
+{% for f in c.fingerprints if f.habits %}<h3>Habits, {{ f.language }}</h3><ul>{% for h in f.habits[:12] %}<li>{{ h.label | default("") }}: {{ h.value | default("") }}{% if h.example | default(none) %} <span class="small">for example “{{ h.example }}”</span>{% endif %}</li>{% endfor %}</ul>{% endfor %}
+{% if c.comparisons %}
+<h3>Compared with other profiles</h3>
+<table>
+  <thead><tr><th>Profile</th><th>Language</th><th>Result</th><th>Words</th><th>Other writers</th><th>How often two different people reached it</th></tr></thead>
+  {% for x in c.comparisons %}<tr><td>{{ x.other.display_name }}</td><td>{{ x.language }}</td><td>{{ word("style_band", x.band) }}</td><td>{{ x.words }} and {{ x.other_words }}</td><td>{{ x.background }}</td>
+    <td>{% if x.false_match and x.false_match[x.band] | default(none) is not none %}{{ "%.1f" | format(100 * x.false_match[x.band]) }}% of pairs, over {{ x.accounts }} accounts{% if x.synthetic %}. Measured on made-up writers, so it says nothing about real ones{% endif %}{% elif x.false_match %}Not measured for this result{% else %}Never measured{% endif %}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% else %}{{ not_assessed("STYLE", "The typing signature was not run.") }}{% endif %}
+{{ section("STYLE", "") }}
+<p class="note">Limits: writing style is weak evidence of who somebody is. It fails on short, translated or machine-written text, on shared accounts, and on deliberate imitation. Alone it never supports more than low confidence. Keystroke timing cannot be taken from captured text and was not.</p>
+{% endmacro %}
+
+{% macro conduct() %}
+<h2>Behaviour, motivation and ideology</h2>
+{% if c.indicators or c.motivations %}
+<p class="note">Observations and inferences about conduct, not a diagnosis. They never count towards attribution.</p>
+{% if c.motivations %}<table><thead><tr><th>Motivation</th><th>Rank</th><th>Stated or inferred</th><th>Confidence</th></tr></thead>
+  {% for m in c.motivations %}<tr><td>{{ motivations[m.value] }}</td><td>{{ word("motivation_rank", m.rank) }}</td><td>{{ word("stance", by_id[m.claim_id].stance) }}</td><td class="grade">{{ part.grade(by_id[m.claim_id]) }}</td></tr>{% endfor %}</table>{% endif %}
+{% for i in c.indicators %}
+<div class="block"><h3>{{ dimensions[i.dimension][0] }}: {{ i.statement }}</h3>
+  <p>{{ word("indicator_mode", i.mode) }}. Confidence: {{ part.grade(by_id[i.claim_id]) }}</p>
+  {% for q in i.excerpts %}<blockquote>{{ q.quote }}</blockquote><p class="small">{{ q.said_at | time }}, {{ part.cites([q.item_id], exhibit) }}</p>{% endfor %}
+  <p><b>Evidence against it:</b> {{ i.counter_evidence }}</p></div>
+{% endfor %}
+{% endif %}
+{% for s in ("BEHAVIOUR", "IDEOLOGY") %}
+{% if s in c.left_out %}<p>{{ word("claim_section", s) }}: recorded, and left out of this report.</p>
+{% elif working %}<p>{{ word("claim_section", s) }}: never part of a working export.</p>
+{% elif s not in c.sections %}<h3>{{ word("claim_section", s) }}</h3>{{ not_assessed(s, "Nothing is recorded.") }}{% endif %}
+{% endfor %}
+{{ section("BEHAVIOUR", "") }}{{ section("IDEOLOGY", "") }}
+{% endmacro %}
+
+{% macro unnamed() %}One that names a person is printed only with the identity section, whether or not there is one.{% endmacro %}
+{% macro attribution() %}
+<h2>Attribution</h2>
+{% if not custom or "ATTRIBUTION" in custom.parts %}{{ section("ATTRIBUTION", "") }}{% endif %}
+{% if c.include_identity %}<h3>Real identity</h3>{{ section("IDENTITY", "No claim about a real identity is recorded.") }}{% endif %}
+{% if custom and "ATTRIBUTION" not in custom.parts %}
+{% elif c.hypotheses %}
+<h3>Explanations considered</h3>
+<table>
+  <thead><tr><th>Explanation</th><th>Status</th><th>Evidence against</th><th>Evidence for</th><th>Reason</th></tr></thead>
+  {% for h in c.hypotheses %}<tr><td class="pre">{{ h.statement }}</td><td class="nowrap">{{ word("hypothesis_status", h.status) }}</td>
+    {% for stance in ("INCONSISTENT", "CONSISTENT") %}<td>{% set marked = h.stances | dictsort | selectattr(1, "equalto", stance) | map("first") | list %}{{ part.cites(marked, exhibit) }}</td>{% endfor %}
+    <td class="pre">{{ h.reason }}</td></tr>{% endfor %}
+</table>
+<p class="note">Judge an explanation by how little speaks against it. Evidence that fits all of them decides nothing.{% if not c.include_identity %} {{ unnamed() }}{% endif %}</p>
+{% elif c.include_identity %}<p>No competing explanation is recorded.</p>
+{% else %}<p>No explanation is printed here. {{ unnamed() }}</p>{% endif %}
+{% endmacro %}
+
+{% macro gaps() %}
+<h2>What is not known</h2>
+<ul>
+  {% for a in unassessed %}<li>{{ word("claim_section", a.section) }}: not assessed{% if a.reason %}, because: {{ a.reason }}{% else %}.{% endif %}</li>{% endfor %}
+  {% for s in c.left_out + (custom.apart if custom else []) %}<li>{{ word("claim_section", s) }} is recorded and was left out of this report.</li>{% endfor %}
+  {% set open = c.claims | rejectattr("confidence") | list %}{% if open %}<li>Claims nobody has graded: {{ open | length }}.</li>{% endif %}
+  {% set stale = c.claims | selectattr("stale") | list %}{% if stale %}<li>Claims not looked at again for a long time: {{ stale | length }}.</li>{% endif %}
+  {% set doubt = c.claims | selectattr("has_open_contradiction") | list %}{% if doubt %}<li>Claims contradicted without an answer: {{ doubt | length }}.</li>{% endif %}
+  {% if c.possibles %}<li>Items that might concern this subject and have not been judged: {{ c.possibles }}. None of them was used.</li>{% endif %}
+  {% if not p.first_seen or not p.last_seen %}<li>When the subject was first or last seen is not recorded.</li>{% endif %}
+  {% if working %}<li>This export holds only what its author may open, and no restricted section.</li>{% endif %}
+  <li>Ties to profiles that only named people may open are never printed, whether or not there are any.</li>
+  <li>What was never collected cannot be listed here. Silence on a subject is not a finding.</li>
+</ul>
+{% if v.overrides %}
+<h3>Requirements signed past</h3>
+<table><thead><tr><th>Requirement</th><th>Reason given</th><th>By</th></tr></thead>
+  {% for o in v.overrides %}<tr><td>{{ o.label }}</td><td class="pre">{{ o.reason }}</td><td>{{ o.by.name }}</td></tr>{% endfor %}</table>
+{% endif %}
+{% endmacro %}
+
+{% macro register() %}
+<h2>Evidence register</h2>
+{% if c.exhibits %}
+<table>
+  <thead><tr><th style="width:9mm">No.</th><th>Exhibit</th><th style="width:46%">SHA-256</th></tr></thead>
+  {% for e in c.exhibits %}<tr><td>{{ e.number }}</td>
+    <td><b>{{ e.title }}</b><br><span class="small">{{ word("item_kind", e.kind) }}, {% if e.state == "SEALED" %}sealed {{ e.sealed_at | day }}, locked until {{ e.locked_until | day }}{% else %}unsealed{% endif %}{% if e.deleted %}, original deleted under its retention rule{% endif %}. {{ word("tlp", e.classification) }}. Captured {{ e.captured_at | time }}.{% if sources %} {{ word("acquisition", e.acquisition) }}{% if e.provenance_class %}, {{ word("provenance_class", e.provenance_class) | lower }}{% endif %}.{% if e.source_url %} {{ e.source_url }}{% endif %}{% endif %}{% if custom and e.id in custom.letters %} <b>Appendix {{ custom.letters[e.id] | join(", ") }}.</b>{% endif %}</span></td>
+    <td class="mono">{{ e.sha256 }}<br><span class="small">{{ e.size }} bytes</span></td></tr>{% endfor %}
+</table>
+{% if custom or not working %}<p class="note">Every file above{% if c.exhibits | selectattr("deleted") | list %} that is still kept{% endif %} was read and hashed again when this report was made, and matched the hash taken when it arrived.</p>{% endif %}
+{% else %}<p>No evidence is {{ "shown" if custom else "cited" }}.</p>{% endif %}
+{% if c.rejected %}
+<h3>Considered and rejected</h3>
+<table><thead><tr><th>Item</th><th>Why it was ruled out</th><th style="width:40%">SHA-256</th></tr></thead>
+  {% for e in c.rejected %}<tr><td>{{ e.title }}</td><td class="pre">{{ e.reason }}</td><td class="mono">{{ e.sha256 }}</td></tr>{% endfor %}</table>
+{% endif %}
+{% endmacro %}
+
+{% macro scale() %}
+<h2>How to read the confidence scale</h2>
+{{ part.scale() }}
+<p>The letter and number after a grade rate the source and the information.</p>
+<table><thead><tr><th>Source</th><th></th><th>Information</th><th></th></tr></thead>
+{% for r, i in labels.reliability | dictsort | zip(labels.credibility | dictsort) %}<tr><td>{{ r[0] }}</td><td>{{ r[1] }}</td><td>{{ i[0] }}</td><td>{{ i[1] }}</td></tr>{% endfor %}</table>
+<p>An analyst chooses each grade. Correl8 works out the highest grade the support allows and refuses anything above it. Reposts of the same material count as one source. Nothing Correl8 makes can be used as evidence, this report included.</p>
+{% endmacro %}

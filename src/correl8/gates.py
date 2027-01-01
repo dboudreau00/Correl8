@@ -40,7 +40,9 @@ def left_out(purpose: str, include_identity: bool) -> list[str]:
 
 
 def _profiles(conn: Conn, ids: list, identity: bool) -> dict:
-    return {r["id"]: r for r in all_rows(conn, f"""
+    from correl8 import style
+    signed = style.signed(conn, ids)
+    return {r["id"]: r | {"typing_signature": r["id"] in signed} for r in all_rows(conn, f"""
         SELECT p.id, p.work_state, length(btrim(p.subject_basis)) AS basis, p.accounts_reviewed_at,
                u.is_active AS owner_active, u.clearance >= p.classification AS owner_cleared,
                (SELECT count(*) FROM account a WHERE a.profile_id = p.id) AS accounts,
@@ -48,7 +50,6 @@ def _profiles(conn: Conn, ids: list, identity: bool) -> dict:
                         (SELECT max(a.created_at) FROM alias a WHERE a.profile_id = p.id)) AS newest,
                EXISTS (SELECT 1 FROM relationship r WHERE p.id IN (r.source_id, r.target_id) AND r.removed_at IS NULL
                           AND NOT r.suggested) AS groups,
-               EXISTS (SELECT 1 FROM style_fingerprint f WHERE f.profile_id = p.id) AS typing_signature,
                EXISTS (SELECT 1 FROM indicator x WHERE x.profile_id = p.id AND {CLAIMED}) AS behaviour,
                (SELECT count(*) FROM indicator x WHERE x.profile_id = p.id AND {CLAIMED} AND NOT {HOLDS}) AS thin,
                EXISTS (SELECT 1 FROM motivation x WHERE x.profile_id = p.id AND {CLAIMED}) AS ideology,

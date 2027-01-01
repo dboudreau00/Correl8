@@ -41,7 +41,7 @@ _SHAPES = {
               "ocr": str, "ocr_state": str},
     "text": {"kind": str, "text": str},
     "chat": {"kind": str, "notes": [str], "messages": [{"speaker": str, "key": str, "at": _OPTIONAL_TEXT, "body": str, "clean": str,
-                                                        "seq": int, "ref": _SCALAR, "reply": _SCALAR}]},
+                                                        "seq": int, "ref": _SCALAR, "reply": _SCALAR, "forwarded_from": _OPTIONAL_TEXT}]},
     "dump": {"listing": [{"path": str, "note": str}], "files": (_NAMED, [{"line": int, "text": str, "needle": str}]), "lines": int,
              "matched": int, "skipped": [str], "needles": [str], "truncated": bool},
     "roster": {"notes": [str], "parties": [{"key": str, "name": str, "kind": str, "identifiers": [str]}],

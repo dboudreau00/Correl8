@@ -60,7 +60,7 @@ def test_a_complete_profile_gives_a_locked_pdf(tx):
         make.item(conn, p, u, "RULED_OUT", title="A copycat's post")
         make.item(conn, p, u, "POSSIBLE", title="Unjudged thing")
     v = submit(u, p)
-    assert Browser(u).get(f"/versions/{v['id']}").json()["can_report"] == ["ONE_PAGE", "ACTOR", "STIX", "EVIDENCE_PACK"]
+    assert Browser(u).get(f"/versions/{v['id']}").json()["can_report"] == ["ONE_PAGE", "ACTOR", "STIX", "EVIDENCE_PACK", "CUSTOM"]
     r = order(u, v)
     assert set(r) == {"id", "profile", "version", "type", "sections", "classification", "sha256", "size", "filename", "locked_until",
                       "superseded_at", "superseded_reason", "created_by", "created_at"}

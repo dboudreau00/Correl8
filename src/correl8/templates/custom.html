@@ -1,0 +1,170 @@
+{% import "parts.html" as part with context %}
+{% import "sections.html" as say with context %}
+{% set has = custom.parts %}
+{% macro recorded(s) %}{% if s in has %}In this report.{% elif working %}Never part of unfinished work.{% elif custom.recorded[s] %}<b>Recorded, and left out.</b>{% else %}Nothing is recorded.{% endif %}{% endmacro %}
+{% macro author() %}<p class="note">In the words of {{ custom.by }}, who put this report together. They are not part of the version and nobody reviewed them.</p>{% endmacro %}
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>{{ custom.title }}: {{ p.display_name }}, version {{ v.number }}</title><meta name="generator" content="Correl8">
+<style>{% include "report.css" %}{% include "custom.css" %}{% if working %}{% include "working.css" %}{% endif %}</style></head>
+<body>
+{% if working %}{{ part.watermark() }}{% endif %}
+
+<section class="cover">
+  <div class="tlp {{ c.classification }}">{{ word("tlp", c.classification) }}</div>
+  <p class="kind">{{ title }}</p>
+  <h1>{{ custom.title }}</h1>
+  <p class="about">{{ p.display_name }}<span class="small"> {{ word("profile_kind", p.kind) }}, {{ word("status", p.status) | lower }}</span></p>
+  {% if custom.recipient %}<p class="for"><span>For</span> {{ custom.recipient }}</p>{% endif %}
+  {% if working %}<p class="warn">Working, not assessed. Claims may be ungraded and nothing has been reviewed. Do not act on it or pass it on as a finding. {{ part.only_theirs() }}</p>{% endif %}
+  {% if approved and approved.kind == "SELF" %}<p class="warn">Not independently reviewed</p>{% endif %}
+  {% if c.include_identity %}<p class="warn">This report names a real person. Share it only with people who need that name.</p>{% endif %}
+  <dl class="facts">
+    <dt>Put together by</dt><dd>{{ custom.by }}, {{ now | time }}</dd>
+    <dt>From</dt><dd>Version {{ v.number }}, frozen {{ v.created_at | time }} by {{ v.author.name }}{{ part.newer(v) }}</dd>
+    <dt>Review of the version</dt><dd>{{ part.review_line(v, approved, working) }}</dd>
+    <dt>Policy</dt><dd>{{ v.policy_version }}</dd>
+    {% if custom.restricted %}<dt>Restricted sections</dt><dd>{% for s in custom.restricted %}{{ word("report_part", s) }}{{ "" if loop.last else ", " }}{% endfor %}. Included, because: {{ include_reason }}</dd>{% endif %}
+    {% if custom.named %}<dt>Names of people who are not subjects</dt><dd>Shown in some of the chats, because: {{ include_reason }}</dd>{% endif %}
+    <dt>Version hash</dt><dd class="mono">{{ v.content_sha256 }}</dd>
+  </dl>
+  <p class="note">Links and domains are written so that they do not open. Hidden characters in a name are written out as [U+...].</p>
+</section>
+
+{% if custom.introduction %}
+<h2 class="first">Introduction</h2>
+{{ author() }}
+<div class="words pre">{{ custom.introduction }}</div>
+{% endif %}
+
+<h2{% if not custom.introduction %} class="first"{% endif %}>What this report is</h2>
+<p><b>A selection.</b> {{ custom.by }} chose what is in it after version {{ v.number }} was frozen. {% if approved %}The review covers the version, and not this choice or the notes beside the appendices.{% else %}Nobody reviewed the version, this choice or the notes beside the appendices.{% endif %}</p>
+<dl class="facts">
+  <dt>Left out</dt><dd>{{ custom.left_out | join(", ") or "None of the parts." }}</dd>
+  <dt>Behaviour</dt><dd>{{ recorded("BEHAVIOUR") }}</dd>
+  <dt>Ideology and motivation</dt><dd>{{ recorded("IDEOLOGY") }}</dd>
+  <dt>Contradicted claims</dt><dd>{% if custom.contradicted %}<b>{{ custom.contradicted }} left out.</b>{% else %}None that is in this version was left out.{% endif %}</dd>
+  <dt>Lowered claims</dt><dd>{% if custom.lowered %}<b>{{ custom.lowered }} left out.</b>{% else %}None that is in this version was left out.{% endif %}</dd>
+  {% if v.overrides and "GAPS" not in has %}<dt>Requirements signed past</dt><dd>{{ v.overrides | map(attribute="label") | join(", ") }}</dd>{% endif %}
+</dl>
+<p class="note">A real identity is never mentioned unless that part was chosen, whether or not the version holds one. Doubtful claims in a restricted section are not counted here.{% if "REASONING" not in has %} The reasons written for each grade are left out.{% endif %}{% if "SOURCES" not in has %} So is where the evidence came from.{% endif %}{% if custom.older and c.appendices %} The version is from before copies and messages were frozen with it, so those in the appendices were read when this report was made.{% endif %}</p>
+
+<h3>Contents</h3>
+<ul class="contents">
+  {% for key, name in labels.report_part.items() if key in has and key not in ("SOURCES", "IMAGE_DETAILS", "BEHAVIOUR", "IDEOLOGY", "IDENTITY", "ATTRIBUTION", "GAPS", "REJECTED", "REASONING", "NOTES", "CUSTODY") %}<li><a href="#{{ key }}">{{ name }}</a></li>{% endfor %}
+  {% if "BEHAVIOUR" in has or "IDEOLOGY" in has %}<li><a href="#CONDUCT">Behaviour, motivation and ideology</a></li>{% endif %}
+  {% if "ATTRIBUTION" in has or "IDENTITY" in has %}<li><a href="#ATTRIBUTION">Attribution</a></li>{% endif %}
+  {% for key in ("GAPS", "REASONING", "NOTES") if key in has %}<li><a href="#{{ key }}">{{ word("report_part", key) }}</a></li>{% endfor %}
+  <li><a href="#REGISTER">Evidence register</a></li>
+  {% if "CUSTODY" in has %}<li><a href="#CUSTODY">Custody log</a></li>{% endif %}
+  <li><a href="#SCALE">How to read the confidence scale</a></li>
+  {% for a in c.appendices %}<li><a href="#appendix-{{ a.letter }}">Appendix {{ a.letter }}: {{ a.title }}</a></li>{% endfor %}
+</ul>
+
+{% if "SUMMARY" in has %}
+<div id="SUMMARY"><h2>Summary</h2>
+<p class="pre">{{ p.summary or "No summary is written." }}</p>
+<p><b>Why this is a subject:</b> <span class="pre">{{ p.subject_basis }}</span></p></div>
+{% endif %}
+{% for key, print in (("KEY_JUDGEMENTS", say.key_judgements), ("IDENTIFIERS", say.identity), ("BRANDING", say.branding), ("TIMELINE", say.timeline),
+                      ("GROUPS", say.ties), ("CAPABILITY", say.capability), ("STYLE", say.writing)) if key in has %}
+<div id="{{ key }}">{{ print() }}</div>
+{% endfor %}
+{% if "BEHAVIOUR" in has or "IDEOLOGY" in has %}<div id="CONDUCT">{{ say.conduct() }}</div>{% endif %}
+{% if "ATTRIBUTION" in has or "IDENTITY" in has %}<div id="ATTRIBUTION">{{ say.attribution() }}</div>{% endif %}
+{% if "GAPS" in has %}<div id="GAPS">{{ say.gaps() }}</div>{% endif %}
+
+{% if reasons %}
+<div id="REASONING"><h2>Reasoning behind each claim</h2>
+{% for x in c.claims %}
+<div class="reason">
+  <h3>{{ numbers[x.id] }} {{ x.label }}: {{ x.value | truncate(160) }}</h3>
+  <dl class="facts">
+    <dt>Grade</dt><dd>{% if x.confidence %}<b>{{ word("confidence", x.confidence) }}</b>. Source {{ x.reliability }}, {{ word("reliability", x.reliability) | lower }}. Information {{ x.credibility }}, {{ word("credibility", x.credibility) | lower }}.{% if x.graded_by %} Given by {{ x.graded_by.name }} on {{ x.graded_at | day }}.{% endif %}{% else %}Nobody has graded it.{% endif %}</dd>
+    {% if x.lowered_from %}<dt>Lowered</dt><dd>From {{ word("confidence", x.lowered_from) | lower }}{% if x.lowered_reason %}, because {{ x.lowered_reason }}{% endif %}.</dd>{% endif %}
+    <dt>Ceiling</dt><dd>{% if x.cap %}{{ word("confidence", x.cap) }}.{% else %}No grade is possible.{% endif %} {{ x.cap_reasons | join(" ") }}</dd>
+    <dt>Why</dt><dd class="pre">{{ x.rationale or "No reason is recorded." }}</dd>
+    {% if x.basis %}<dt>Basis</dt><dd>{{ word("basis", x.basis) }}{% if x.stance %}. {{ word("stance", x.stance) }}{% endif %}</dd>{% endif %}
+    {% if x.contradiction_note %}<dt>Contradiction</dt><dd class="pre">{{ x.contradiction_note }}</dd>{% elif x.has_open_contradiction %}<dt>Contradiction</dt><dd><b>Nobody has said how it was dealt with.</b></dd>{% endif %}
+    {% if x.second_review %}<dt>Second review</dt><dd>{{ x.second_review.name }}</dd>{% endif %}
+    {% set notes = x["items"] | selectattr("note") | list %}{% if notes %}<dt>On the evidence</dt><dd>{% for i in notes %}<b>{{ part.cites([i.id], exhibit) }}</b> {{ i.note }}{{ "" if loop.last else "; " }}{% endfor %}</dd>{% endif %}
+  </dl>
+</div>
+{% else %}<p>No claim is in this report.</p>{% endfor %}</div>
+{% endif %}
+
+{% if "NOTES" in has %}
+<div id="NOTES"><h2>Analyst notes</h2>
+<p class="note">Notes are not graded and are not findings.{% if custom.taken_back %} {{ custom.taken_back }} taken back since the version was frozen {{ "is" if custom.taken_back == 1 else "are" }} left out.{% endif %}</p>
+{% for n in c.notes %}<div class="reason"><p class="pre">{{ n.body }}</p><p class="small">{{ n.by }}, {{ n.at | time }}</p></div>{% endfor %}</div>
+{% endif %}
+
+<div id="REGISTER">{{ say.register() }}</div>
+
+{% if custom.custody %}
+<div id="CUSTODY"><h2>Custody log</h2>
+<table class="fixed">
+  <thead><tr><th style="width:12mm">Row</th><th style="width:27mm">When</th><th style="width:16mm">Exhibit</th><th style="width:28mm">By</th><th>What</th><th style="width:30mm">Hash</th></tr></thead>
+  {% for r in custom.custody.rows %}<tr><td>{{ r[0] }}</td><td>{{ r[1] | time }}</td><td>{{ r[2] }}</td><td>{{ r[3] }}</td><td>{{ r[4] }}{% if r[5] %}<br><span class="small">{{ r[5] | truncate(300) }}</span>{% endif %}</td><td class="mono">{{ r[6][:16] }}</td></tr>{% endfor %}
+</table>
+<p class="note">{% if custom.custody.more %}{{ custom.custody.more }} more rows are not printed: looks and checks{% if custom.custody.late %}, and the {{ custom.custody.late }} latest of the others{% endif %}. {% endif %}Each hash is cut to its first 16 characters. The ledger and the evidence pack have them in full.</p></div>
+{% endif %}
+
+<div id="SCALE">{{ say.scale() }}</div>
+
+{% for a in c.appendices %}
+<section class="appendix" id="appendix-{{ a.letter }}">
+  <p class="letter">Appendix {{ a.letter }}</p>
+  <h2>{{ a.title }}</h2>
+  <dl class="sheet">
+    <div><dt>Exhibit</dt><dd>{{ a.number }}</dd></div>
+    <div><dt>Kind</dt><dd>{{ word("item_kind", a.kind) }}{% if a.branding %}, {{ word("branding", a.branding) | lower }}{% endif %}</dd></div>
+    <div><dt>{{ "Date" if a.occurred_at else "Captured" }}</dt><dd>{% if a.occurred_at %}{{ a.occurred_at | day }}<br><span class="small">Captured {{ a.captured_at | day }}</span>{% else %}{{ a.captured_at | time }}{% endif %}</dd></div>
+    <div><dt>State</dt><dd>{% if a.state == "SEALED" %}Sealed {{ a.sealed_at | day }}<br><span class="small">Locked until {{ a.locked_until | day }}</span>{% else %}{{ word("item_state", a.state) }}, not sealed{% endif %}</dd></div>
+    <div><dt>Label</dt><dd><span class="tag {{ a.classification }}">{{ word("tlp", a.classification) }}</span></dd></div>
+  </dl>
+  <p class="hash"><span class="small">SHA-256</span> <span class="mono">{{ a.sha256 }}</span></p>
+  {% if sources %}<p class="from"><span class="small">Where it came from</span> {{ word("acquisition", a.acquisition) }}{% if a.provenance_class %}, {{ word("provenance_class", a.provenance_class) | lower }}{% endif %}.{% if a.authority %} Authority: {{ a.authority }}.{% endif %}{% if a.source_url %} <span class="mono">{{ a.source_url }}</span>{% endif %}</p>{% endif %}
+  {% if a.note %}<div class="words"><p class="small">Note by {{ custom.by }}</p><p class="pre">{{ a.note }}</p></div>{% endif %}
+  {% if a.origin != "EXTERNAL" %}<p class="note">Made by Correl8. It is not evidence of its own.</p>{% endif %}
+
+  <div class="inside">
+  {% if a.kind == "IMAGE" %}
+  {% if a.shown %}<div class="plate"><img src="picture:{{ a.shown }}" alt="{{ a.number }}: {{ a.title }}"></div>
+  <p class="note">A copy without hidden data, made when the file arrived. Hash of the copy: <span class="mono">{{ a.shown }}</span></p>
+  {% else %}<p>No copy could be made of this file to show here.</p>{% endif %}
+  {% if a.details %}
+  <h3>Picture details</h3>
+  <p class="note">Metadata can be forged, or left over from another picture. It proves nothing alone.</p>
+  <table class="fixed"><tr><td style="width:50mm">Size and format</td><td>{{ a.details.size }}</td></tr>
+  {% for name, said in a.details.exif %}<tr><td>{{ name }}</td><td>{{ said }}</td></tr>{% else %}<tr><td>Metadata</td><td>The file carries none.</td></tr>{% endfor %}</table>
+  {% if a.details.ocr %}<h3>Text read from the picture</h3><p class="note">Read by a machine, which makes mistakes.</p>{% for b in a.details.ocr %}<p class="text pre">{{ b }}</p>{% endfor %}
+  {% else %}<p>No text was read from it.</p>{% endif %}
+  {% endif %}
+  {% elif a.chat %}
+  {% set t = a.chat %}
+  <p class="range">Messages <b>{{ t.first }}</b> to <b>{{ t.last }}</b>. {{ t.shown }} shown, of {{ "{:,}".format(t.total) }} in the chat.<br>
+    By {% for s in t.said %}{{ s.who }} ({{ s.messages }}){{ "" if loop.last else ", " }}{% endfor %}.{% if t.speakers_left %} {{ t.speakers_left }} other speaker{{ " is" if t.speakers_left == 1 else "s are" }} not in it.{% endif %}</p>
+  {% if t.withheld %}<p class="note">Names were withheld: {{ t.withheld }} speaker{{ " who is not a subject is" if t.withheld == 1 else "s who are not subjects are" }} shown by a number, the same one throughout. Their names in titles are replaced too. Names inside the messages, and other forms of a name in a title, cannot be found reliably, so some may still be there.</p>{% endif %}
+  {% if t.notes %}<p class="note"><b>How the chat was read:</b> {{ t.notes | join(" ") }}</p>{% endif %}
+  {% if t.lines | selectattr("unsure") | rejectattr("forwarded") | list %}<p class="note">Not certainly their own words: forwarded, quoted, or only a link or code.</p>{% endif %}
+  {% for m in t.lines %}{% if m.gap %}<p class="gap"><span>{{ "{:,}".format(m.gap) }} message{{ "" if m.gap == 1 else "s" }} left out</span></p>{% endif %}
+  <div class="msg"><p class="by"><span class="seq">{{ m.seq }}</span><b class="{{ "masked" if m.masked else "" }}">{{ m.who }}</b> <span class="small">{{ m.at | time if m.at else "No time given" }}{% if m.answers is not none %}, answers {{ m.answers }}{% endif %}{% if m.forwarded %}, <b>forwarded from {{ m.forwarded }}</b>{% elif m.unsure %}, <b>not certainly their own words</b>{% endif %}</span></p><p class="pre">{{ m.body }}</p>{% if m.cut %}<p class="small">Cut here. {{ "{:,}".format(m.cut) }} more characters.</p>{% endif %}</div>
+  {% endfor %}
+  {% if t.rest %}<p class="gap"><span>{{ "{:,}".format(t.rest) }} message{{ "" if t.rest == 1 else "s" }} left out</span></p>{% endif %}
+  {% elif a.kind == "LINK" %}
+  <p class="address mono">{{ a.source_url }}</p>
+  {% elif a.kind == "DUMP" %}
+  <p>The dump holds other people's data, so it stays in Correl8. Its matches can be attached instead.</p>
+  {% elif a.rows is not none %}
+  <p class="note">Rows that matched. Secrets and other people's details in them are masked.</p>
+  {% for r in a.rows %}<p class="row mono pre">{{ r }}</p>{% endfor %}
+  {% else %}
+  {% for b in a.text %}<p class="text pre">{{ b }}</p>{% else %}<p>No text could be read from it.</p>{% endfor %}
+  {% endif %}
+  {% if a.cut %}<p class="gap"><span>Cut here. {{ "{:,}".format(a.cut) }} more characters are in the exhibit.</span></p>{% endif %}
+  </div>
+</section>
+{% endfor %}
+</body>
+</html>

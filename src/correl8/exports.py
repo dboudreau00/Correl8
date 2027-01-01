@@ -157,7 +157,7 @@ def evidence_pack(conn: Conn, version: dict, content: dict, readme: str) -> tupl
                          show(e["source_url"] or ""), e["captured_at"], e["sealed_at"], e["size"], e["sha256"], e["blake3"]] for e in exhibits]
             add("register.csv", csv_bytes(["Exhibit", "Title", "Kind", "State", "Classification", "Original name", "Source", "Captured",
                                            "Sealed", "Bytes", "SHA-256", "BLAKE3"], register))
-            add("custody.csv", csv_bytes(["Ledger row", "Time", "Exhibit", "By", "Action", "Detail", "Row hash"], _custody(conn, exhibits)))
+            add("custody.csv", csv_bytes(["Ledger row", "Time", "Exhibit", "By", "Action", "Detail", "Row hash"], custody(conn, exhibits)))
             add("manifest.json", json.dumps(json.loads(dumps({
                 "made_by": "Correl8", "profile": content["profile"]["id"], "version": version["number"], "version_id": version["id"],
                 "version_sha256": version["content_sha256"], "policy": content["policy"], "classification": content["classification"],
@@ -177,11 +177,13 @@ def _plainly(said) -> str:
     return "nothing" if said is None else str(said)
 
 
-def _custody(conn: Conn, exhibits: list[dict]) -> list[list]:
+def custody(conn: Conn, exhibits: list[dict], *, without=(), limit: int | None = None) -> list[list]:
+    """The ledger rows of these exhibits, oldest first: row, time, exhibit, who, what, detail, hash."""
     from correl8.reports import show
     from correl8.vocab import ACTIONS
     number = {e["id"]: e["number"] for e in exhibits}
     return [[r["seq"], r["at"], number[str(r["object_id"])], show(r["actor_name"]),
              ACTIONS.get(r["action"], r["action"].replace("_", " ").capitalize()),
              show("; ".join(f"{k}: {_plainly(r['detail'][k])}" for k in _DETAIL if r["detail"].get(k) is not None)), bytes(r["hash"]).hex()]
-            for r in all_rows(conn, "SELECT * FROM ledger WHERE object_type = 'item' AND object_id = ANY(%s::uuid[]) ORDER BY seq", (list(number),))]
+            for r in all_rows(conn, """SELECT * FROM ledger WHERE object_type = 'item' AND object_id = ANY(%s::uuid[]) AND action <> ALL(%s)
+                                        ORDER BY seq LIMIT %s""", (list(number), list(without), limit))]

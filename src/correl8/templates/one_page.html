@@ -7,7 +7,7 @@
 <div class="tlp {{ c.classification }}">{{ word("tlp", c.classification) }}</div>
 <p class="kind">{{ title }}</p>
 <h1>{{ p.display_name }}</h1>
-<p>{{ word("profile_kind", p.kind) }}, {{ word("status", p.status) | lower }}. Version {{ v.number }} under policy {{ v.policy_version }}, made {{ now | day }}. {{ part.review_line(v, approved, working) }}</p>
+<p>{{ word("profile_kind", p.kind) }}, {{ word("status", p.status) | lower }}. Version {{ v.number }} under policy {{ v.policy_version }}, made {{ now | day }}{{ part.newer(v) or "." }} {{ part.review_line(v, approved, working) }}</p>
 {% if approved and approved.kind == "SELF" %}<p class="warn">Not independently reviewed</p>{% endif %}
 {% if include_reason %}<p class="small">Restricted sections are included, because: {{ include_reason }}</p>{% endif %}
 {% if p.summary %}<p>{{ p.summary | truncate(700) }}</p>{% endif %}
