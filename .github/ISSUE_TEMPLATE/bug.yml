@@ -1,0 +1,19 @@
+name: Something is wrong
+description: The product did something it should not have. Not for security problems.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**Security problem?** Do not write it here. Use Security, then \"Report a vulnerability\"."
+  - type: textarea
+    attributes: {label: What you did, description: "Steps, with invented data only. Never paste real case material."}
+    validations: {required: true}
+  - type: textarea
+    attributes: {label: What happened}
+    validations: {required: true}
+  - type: textarea
+    attributes: {label: What you expected}
+    validations: {required: true}
+  - type: input
+    attributes: {label: Version, description: "From the user menu, or the release you installed."}
+    validations: {required: true}

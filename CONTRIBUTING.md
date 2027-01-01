@@ -24,3 +24,19 @@ cd web && npm run typecheck && npm run lint && npm test
 ```
 
 A fix comes with a test that fails without it. Security problems go through [SECURITY.md](SECURITY.md), not through an issue.
+
+## How a change travels
+
+1. **An issue first.** It says who could not do what. A defect has steps; a feature has the job it serves.
+2. **A design note for anything new** that touches evidence, access, secrets or the schema: one page in [docs/design/](docs/design/) saying what it
+   does, what it stores, who may use it, what could go wrong and how that is refused. Written before the code, and kept.
+3. **A branch and a pull request.** `feat/...` or `fix/...`, conventional commits, `Closes #N` in the body. Small corrections to documents may go
+   straight to `main`.
+4. **Tests with the change.** A fix has a test that fails without it. A feature has tests for the refusals as well as the happy path, and a browser
+   test when it has a screen.
+5. **The gates.** CI runs the backend suite on a real Postgres and a real MinIO, the portal's type check, lint and browser tests, a full install through
+   `install.sh`, CodeQL, and an audit of every dependency. Nothing merges red.
+6. **A second look.** Somebody who did not write it reads the diff against the checklist in the pull request template.
+7. **A release.** The version in `pyproject.toml` and `web/package.json` follows semantic versioning, `CHANGELOG.md` says what a user will notice, and a
+   tag `vX.Y.Z` builds the image and the install package. Schema changes are new migrations, applied by `correl8 migrate` on update, and never edited afterwards.
+8. **Afterwards.** Dependabot proposes updates every week. A security report is answered through a private advisory and fixed in a patch release.

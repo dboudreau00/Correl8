@@ -1,0 +1,12 @@
+name: Something is missing
+description: A job you could not finish, or could only finish the hard way.
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes: {label: The job, description: "Who you are (CTI, investigator, administrator) and what you were trying to get done."}
+    validations: {required: true}
+  - type: textarea
+    attributes: {label: Where it stopped}
+    validations: {required: true}
+  - type: textarea
+    attributes: {label: What would have helped}
