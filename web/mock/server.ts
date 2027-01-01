@@ -21,10 +21,13 @@ import {
   claim,
   version,
   tie,
+  isFirst,
+  undeclared,
 } from './fixtures.ts'
 import { addPicture, art, assets, size } from './branding.ts'
 import { comparison, style, calibration } from './style.ts'
 import { customReports } from './custom-report.ts'
+import { firstSteps, putAway } from './first-steps.ts'
 
 // What was uploaded, kept so that a file can be recognised, and read again as another kind.
 const files = new Map<string, { bytes: Buffer; type: string }>()
@@ -147,7 +150,8 @@ function gates(a: T.ProfilePage, purpose: string) {
           detail: 'Test at least two, and keep the rejected ones.',
         } satisfies T.Gate,
       ]
-    : a.gates
+    : // The rules that come with Correl8 ask nobody to review an actor profile. Here that goes for the first account's own.
+      a.gates.filter((g) => g.key !== 'reviewed' || !isFirst(a.profile.created_by))
 }
 const avatars = new Map<string, string>()
 const batches = new Map<string, T.ImportBatch>()
@@ -192,6 +196,16 @@ const settings: T.Settings = {
     { id: id(), created_at: time(-3), last_seen_at: time(-2), current: false },
   ],
 }
+// For two of the accounts nobody else has declared anything.
+const shownTo = (user: T.User): T.Settings =>
+  !undeclared(user)
+    ? settings
+    : {
+        ...settings,
+        declarations: settings.declarations.map((d) =>
+          d.by?.id === user.id ? d : { ...d, value: null, by: null, at: null },
+        ),
+      }
 const sessions = new Map<string, T.User>()
 const d0 = (i: T.ItemCard) => details.get(i.id)!
 const views: T.SavedView[] = []
@@ -447,7 +461,7 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       user.fresh = true
       return send()
     }
-    if (!write && !get && !['auth', 'alerts', 'search', 'views'].includes(area)) return absent()
+    if (!write && !get && !['auth', 'alerts', 'search', 'views', 'first-steps'].includes(area)) return absent()
     if ((area === 'users' && !admin) || (area === 'ledger' && !reviewer)) return absent()
     if (
       !get &&
@@ -477,10 +491,14 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
     if (user.must_change_password) return fail('Choose a new password', 403, 'password_change')
     const accepted =
       meta.files_accepted &&
-      (user.email !== 'intake@example.test' || settings.declarations.some((d) => d.by?.id === user.id))
+      (!undeclared(user) || settings.declarations.some((d) => d.by?.id === user.id))
     if (path === 'meta') return send({ ...meta, files_accepted: accepted })
     const cards = pages.map((a) => a.profile)
     if (path === 'people') return send(users.map(person))
+    if (path === 'first-steps') {
+      if (!get) putAway(user, b.hidden)
+      return send(firstSteps(user, pages, settings, users))
+    }
     if (path === 'home')
       return send({
         tasks,
@@ -622,7 +640,15 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       })
       if (b.identifiers.some((x: T.Account) => !meta.identifier_types.some((t) => t.key === x.type)))
         return fail('That is not a type of identifier Correl8 knows.')
-      next.accounts = b.identifiers.map((x: T.Account) => account(x.value, x.type))
+      const kept = b.text?.trim() ? item(next, b.text.trim().split('\n')[0].slice(0, 80), 'TEXT', b.text, 0) : undefined
+      if (kept) {
+        details.get(kept.id)!.written_by_subject = !!b.written_by_subject
+        kept.source_url = b.source_url || null
+      }
+      next.accounts = b.identifiers.map((x: T.Account) => ({
+        ...account(x.value, x.type),
+        item_id: kept && has(b.text, x.value) ? kept.id : null,
+      }))
       pages.unshift(next)
       return send({ id: next.profile.id })
     }
@@ -976,7 +1002,10 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       c.classification = a.profile.classification
       c.stance = b.stance || null
       c.key_judgement = !!b.key_judgement
+      for (const i of a.items.filter((i) => b.item_ids?.includes(i.id)))
+        c.items.push({ id: i.id, kind: i.kind, state: i.state, title: i.title, role: 'SUPPORTS', note: '' })
       a.claims.push(c)
+      evaluate(a, c)
       return send(c)
     }
     if (area === 'claims') {
@@ -1134,12 +1163,20 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         by: person(user),
       }))
       a.versions.unshift(v)
-      a.profile.work_state = 'IN_REVIEW'
+      if (list.some((g) => g.key === 'reviewed') || b.request_review) a.profile.work_state = 'IN_REVIEW'
+      else {
+        v.state = a.profile.work_state = 'COMPLETE'
+        v.can_report = ['ACTOR', 'ONE_PAGE', 'EVIDENCE_PACK']
+        v.cannot_report = [{ type: 'STIX', why: 'Claims graded: 1 claim still to grade.' }]
+      }
       return send(v)
     }
     const v = versions.find((v) => v.id === key)
     if (v && area === 'versions' && sub !== 'reports') {
       const can = reviewer && v.author.id !== user.id && v.state === 'IN_REVIEW'
+      // A review given to a claim since is part of what the version shows.
+      const live = new Map(pages.flatMap((a) => a.claims).map((c) => [c.id, c.second_review]))
+      for (const c of v.claims) c.second_review ??= live.get(c.id) ?? null
       if (sub === 'review' && post) {
         if (!can) return fail('An independent reviewer is required.', 403, 'refused')
         v.reviews.push({
@@ -1163,6 +1200,18 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
             !['BEHAVIOUR', 'IDEOLOGY', 'IDENTITY'].includes(c.section) ||
             user.sections.some((s) => s === c.section),
         ),
+        unreviewed: v.claims
+          .filter((c) => c.confidence && !c.second_review && user.sections.some((s) => s === 'IDENTITY' || c.section !== 'IDENTITY'))
+          .sort((x, y) => Number(y.section === 'IDENTITY') - Number(x.section === 'IDENTITY'))
+          .map(({ id, label, value, section, graded_by }) => {
+            const why =
+              graded_by?.id === user.id
+                ? 'A claim is reviewed by somebody who did not grade it.'
+                : reviewer
+                  ? ''
+                  : 'Reviewing needs the reviewer role.'
+            return { id, label, value, section, allowed: !why, why }
+          }),
         review: {
           allowed: can ? 'INDEPENDENT' : null,
           why: can
@@ -1323,8 +1372,15 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         .filter((l) => l && !/^name,/i.test(l))
       if (!lines.length) return fail('Add a party to the roster.')
       if (b.source === 'ROSTER' && lines.every((l) => / - /.test(l) && !l.includes(',')))
-        return fail('No names were found. A roster needs a name column; a staff list needs one person per line.')
-      const parties = lines.map((line): T.ImportBatch['parties'][number] => {
+        return fail(
+          'No names were found. A roster needs a first line that names its columns, one of them "name". A staff list needs one person on each line, such as "umber__lark - owner".',
+        )
+      const group = a.profile.kind === 'GROUP' ? a.profile.display_name : b.group?.trim()
+      if (b.source === 'STAFF_LIST' && !group)
+        return fail('Say which group this list belongs to, so that its members have a group to belong to.')
+      // As the server does: one word, a dash and a role. Anything else on a staff list is shown, not guessed at.
+      const reads = (l: string) => b.source !== 'STAFF_LIST' || /^\S+( [-–] .+|,.+)?$/.test(l)
+      const parties = lines.filter(reads).map((line): T.ImportBatch['parties'][number] => {
         const name = line.split(b.source === 'STAFF_LIST' ? / - |,/ : ',')[0].trim(),
           found = identifiers(line),
           strong = found.find((f) => f.strong && f.profiles.length),
@@ -1341,23 +1397,40 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
           decided: null,
         }
       })
+      if (a.profile.kind !== 'GROUP' && group) {
+        const there = cards.find((p) => p.display_name === group)
+        parties.unshift({
+          id: id(),
+          name: group,
+          kind: 'GROUP',
+          identifiers: [],
+          evidence: group,
+          match: there ? ref(there) : null,
+          match_reason: there ? 'Same handle' : null,
+          decision: there ? 'MATCH' : 'NEW',
+          decided: there ? ref(there) : null,
+        })
+      }
+      // What was pasted is kept, as a possible on the page it was pasted on.
+      const pasted = b.text && item(a, meta.labels.source[b.source] + ' (pasted)', 'TEXT', b.text, 0)
       const batch: T.ImportBatch = {
         id: id(),
         profile: ref(a.profile),
         source: b.source,
         state: 'REVIEW',
-        item_id: b.item_id || id(),
+        item_id: b.item_id || pasted.id,
         created_by: person(user),
         created_at: time(),
         notes: [],
+        unread: lines.filter((l) => !reads(l)),
         parties,
-        ties: parties.map((p) => ({
+        ties: parties.filter((p) => p.kind !== 'GROUP').map((p) => ({
           id: id(),
           source_name: p.name,
-          target_name: a.profile.display_name,
+          target_name: group ?? a.profile.display_name,
           type: 'MEMBER_OF',
           label: 'is a member of',
-          role: p.evidence.split(',')[1] || '',
+          role: p.evidence.split(b.source === 'STAFF_LIST' ? / [-–] |,/ : ',').slice(1, 2).join() || '',
           valid_from: null,
           valid_to: null,
           evidence: p.evidence,
@@ -1380,6 +1453,26 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
           p.decided = x.profile_id ? ref(cards.find((c) => c.id === x.profile_id)!) : null
         }
         for (const x of b.ties || []) batch.ties.find((t) => t.id === x.id)!.decision = x.decision
+        return send(batch)
+      }
+      if (sub === 'lines') {
+        if (!batch.unread.includes(b.line)) return absent('That line')
+        batch.unread = batch.unread.filter((l) => l !== b.line)
+        if (b.name) {
+          const there = cards.find((p) => p.display_name === b.name)
+          batch.parties.push({
+            id: id(),
+            name: b.name,
+            kind: 'INDIVIDUAL',
+            identifiers: [],
+            evidence: b.line,
+            match: there ? ref(there) : null,
+            match_reason: there ? 'Same handle' : null,
+            decision: null,
+            decided: null,
+          })
+          batch.ties.push({ ...batch.ties[0], id: id(), source_name: b.name, role: b.role ?? '', evidence: b.line, decision: null })
+        }
         return send(batch)
       }
       if (sub === 'discard') {
@@ -1611,10 +1704,12 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       }
       if (key === 'declarations') {
         const declaration = settings.declarations.find((d) => d.key === b.key)!
+        if (shownTo(user).declarations.find((d) => d.key === b.key)!.value && declaration.at !== b.replaces)
+          return fail('This is on record already. Read it, then change it.', 409, 'conflict')
         Object.assign(declaration, { value: b.value, by: person(user), at: time() })
-        if (user.email === 'intake@example.test') user.fresh = true
+        if (undeclared(user)) user.fresh = true
       }
-      return send(settings)
+      return send(shownTo(user))
     }
     if (path === 'style/calibrations' && admin) {
       const r = { ...calibration, id: id(), language: b.language, synthetic: true, created_at: time() }

@@ -19,18 +19,21 @@ export const meta: T.Meta = {
   link_capture: false,
   source_url: 'https://github.com/dboudreau00/Correl8',
 }
-const roles: T.Role[] = ['ADMIN', 'ANALYST', 'REVIEWER', 'VIEWER', 'ANALYST', 'ADMIN']
+const roles: T.Role[] = ['ADMIN', 'ANALYST', 'REVIEWER', 'VIEWER', 'ANALYST', 'ADMIN', 'ADMIN']
 export const users: T.UserRow[] = roles.map((role, i) => ({
   id: id(),
   role,
-  name: ['Dana Birch', 'Ari Reed', 'Nell Vale', 'Bo Flint', 'Sam Quill', 'Kim Frost'][i],
-  email: ['admin', 'analyst', 'reviewer', 'viewer', 'change', 'intake'][i] + '@example.test',
+  name: ['Dana Birch', 'Ari Reed', 'Nell Vale', 'Bo Flint', 'Sam Quill', 'Kim Frost', 'Robin Vane'][i],
+  email: ['admin', 'analyst', 'reviewer', 'viewer', 'change', 'intake', 'first'][i] + '@example.test',
   clearance: i === 3 ? 'AMBER' : 'RED',
   sections: i === 3 ? [] : ['BEHAVIOUR', 'IDEOLOGY', 'IDENTITY'],
   is_active: true,
   last_sign_in: time(-1),
   created_at: time(-90),
 }))
+/** For these two nobody has declared anything yet, and the last one is the first ever to sign in. */
+export const undeclared = (u: { email: string }) => /^(intake|first)@/.test(u.email)
+export const isFirst = (u: { id: string }) => u.id === users[6].id
 export const person = (u: T.PersonRef): T.PersonRef => ({ id: u.id, name: u.name })
 export const dana = person(users[0])
 export function ref({ id, display_name, kind, classification }: T.ProfileRef): T.ProfileRef {
@@ -528,6 +531,8 @@ export function version(a: T.ProfilePage, author = dana): T.VersionDetail {
     sections: [...new Set(a.claims.map((c) => c.section))],
     withheld: [],
     can_report: [],
+    cannot_report: [],
+    unreviewed: [],
   }
 }
 port.claims.push(
