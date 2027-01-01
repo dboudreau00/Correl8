@@ -162,10 +162,10 @@ ACTIONS: dict[str, str] = {
     # other firms. A row with a partner's name for an actor was written by what their Correl8 sent
     "SHARING_ALLOWED": "Sharing with other firms allowed", "SHARING_STOPPED": "Sharing with other firms stopped", "INSTALLATION_NAMED": "Name for other firms set",
     "PARTNERS_LISTED": "Connections read", "PARTNER_INVITED": "Firm invited", "PARTNER_JOINED": "Firm joined", "PARTNER_CONFIRMED": "Connection confirmed",
-    "PARTNER_CHANGED": "Connection changed", "PARTNER_PAUSED": "Connection paused", "PARTNER_RESUMED": "Connection resumed",
+    "PARTNER_CHANGED": "Connection changed", "PARTNER_SCOPE": "Profiles chosen for a firm", "PARTNER_PAUSED": "Connection paused", "PARTNER_RESUMED": "Connection resumed",
     "PARTNER_RENEWED": "New token and secret made", "PARTNER_ENDED": "Connection ended", "PARTNER_KEY_OFFERED": "Firm signs with a new key",
     "SHARES_LISTED": "Shared profiles listed", "SHARE_DRAFTED": "Share prepared", "SHARE_CHANGED": "Share changed", "SHARE_RELEASED": "Sent to another firm",
-    "SHARE_DELIVERED": "Received by the other firm", "SHARE_RECEIVED": "Received from another firm", "SHARE_OPENED": "Shared profile opened",
+    "SHARE_DELIVERED": "Received by the other firm", "SHARE_NUMBER_MOVED": "Numbering moved on after a restore", "SHARE_RECEIVED": "Received from another firm", "SHARE_OPENED": "Shared profile opened",
     "SHARE_PLACED": "Shared profile put to one of ours", "SHARE_TAKEN": "Entries added from another firm", "SHARE_DENIED": "Entries of another firm denied",
     "SHARE_KEPT": "Ours kept against an objection", "SHARE_UNDECIDED": "Decision taken back", "SHARE_WITHDRAWN": "Share withdrawn",
     "SHARE_CLOSED": "Share closed", "SHARE_REOPENED": "Share opened again",

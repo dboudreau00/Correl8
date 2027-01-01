@@ -162,7 +162,7 @@ const about: Record<string, string> = {
 // From an alert for administrators to the rows it is about.
 export function AlertLink({ a }: { a: T.Alert }) {
   const { reviewer } = useSession(),
-    shared = a.kind === 'SHARE' ? '/sharing' : /^(SHARING$|PARTNER_)/.test(a.kind) ? '/sharing?tab=access' : '',
+    shared = a.kind === 'SHARE' ? (a.profile ? urlFor(a.profile) + '?tab=sharing' : '/sharing') : /^(SHARING$|PARTNER_)/.test(a.kind) ? '/sharing?tab=access' : '',
     day = new Date(Date.parse(a.at) - 86400000).toISOString().slice(0, 10),
     query = a.kind === 'DAILY_DIGEST' ? 'from=' + day + '&to=' + day : about[a.kind]
   if (shared) return <Link to={shared}>Open Sharing</Link>

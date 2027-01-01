@@ -71,6 +71,7 @@ One self-hosted program for the whole job: from the first pasted post to a repor
 | | Password and authenticator code always; what you may not open does not exist for you | ● | ● | ● |
 | **Other firms** | Compare profiles with other firms that run Correl8, side by side, and take or deny each entry. Off until your firm allows it | ● | ● | ● |
 | | Your copy is yours: nothing a partner sends changes a profile, and "not adequate" from them is an opinion you can answer with "Keep ours" | ● | ● | ● |
+| | Each connection carries only the actors and groups picked for it when its key was made | ● | ● | ● |
 | | Direct connections with an access token, a separate shared secret and a key fingerprint that people compare. No server in the middle | ● | ● | ● |
 | | TLP:AMBER+STRICT, TLP:RED and the restricted sections never leave. What one firm told two others counts as one source | ● | ● | ● |
 | **Running it** | One installer with a security step; update, status and uninstall by the same script | ● | ● | ● |
@@ -182,8 +183,9 @@ Every report carries its label, its review, the hash of the version it came from
 
 Several teams often know pieces of the same actor. Each keeps its own Correl8, and connects directly to those it trusts: no server in the middle, no shared database.
 
-**It is off until your firm allows it.** Only the master administrator turns it on, with a fresh code, and then a new connection still starts with nothing allowed to leave. After that,
-each profile is sent by a person, who sees the list of entries before it goes.
+**It is off until your firm allows it.** Only the master administrator turns it on, with a fresh code. **A key carries only what it was made for:** when you connect a firm you pick the
+actors and groups that may be shared with it, a group alone or with its members, and up to which TLP label. Nothing picked, nothing leaves. After that, each profile is still sent by a
+person, who sees what goes before it does.
 
 ![Three firms side by side on one actor: what we have, what each of the others has, and what to decide](docs/images/sharing.webp)
 
@@ -193,8 +195,8 @@ refuses it, not only the code.
 
 | What keeps it safe | |
 |---|---|
-| Access | An invitation with a token, and apart from it a shared secret that is never sent. Every call is sealed with a key made from that secret, on top of HTTPS |
-| Who it is | Two people compare a key fingerprint before anything flows. Each statement is signed, numbered and kept with its hash |
+| Access | An invitation with a token, and apart from it a shared secret that is never sent. Both are spent once the firms are connected. Every call is sealed with a key the two sides agreed on, on top of HTTPS |
+| Who it is | People at both firms compare a key fingerprint before anything flows. Each statement is signed, numbered and kept with its hash |
 | What never leaves | TLP:AMBER+STRICT and TLP:RED, behaviour, ideology, attribution and identity, the evidence itself, notes, and the names of your people |
 | What you take in | It comes without a grade and rests on a text that says who told you. What began with one firm is one source, whoever passed it on |
 
@@ -262,7 +264,7 @@ sudo usermod -aG docker $USER      # then close the terminal and open a new one
 Take the newest version from the [Releases page](https://github.com/dboudreau00/Correl8/releases) and put its number in the first line:
 
 ```sh
-V=0.3.0
+V=0.4.0
 curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/correl8-$V.tar.gz
 curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/SHA256SUMS
 sha256sum -c SHA256SUMS && tar xzf correl8-$V.tar.gz && cd correl8 && ./install.sh

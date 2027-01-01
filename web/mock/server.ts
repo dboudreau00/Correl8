@@ -32,7 +32,7 @@ import { digits, hint, marked, money, paidEdges, paidEntries, paymentsOf, settle
 import { firstSteps, putAway } from './first-steps.ts'
 import { audit, notices, signingKeys } from './audit.ts'
 import { actions } from './actions.ts'
-import { sharing, sharingOn, sharingWaits } from './sharing.ts'
+import { sharing, sharingOf, sharingOn, sharingWaits } from './sharing.ts'
 
 // What was uploaded, kept so that a file can be recognised, and read again as another kind.
 const files = new Map<string, { bytes: Buffer; type: string }>()
@@ -402,6 +402,7 @@ function visible(a: T.ProfilePage, u: T.User): T.ProfilePage {
     behaviour: u.sections.includes('BEHAVIOUR') ? a.behaviour : null,
     ideology: u.sections.includes('IDEOLOGY') ? a.ideology : null,
     attribution: { ...a.attribution, identity_locked: !u.sections.includes('IDENTITY') },
+    sharing: sharingOf(a),
     claims: a.claims.filter(
       (c) =>
         !['BEHAVIOUR', 'IDENTITY', 'IDEOLOGY'].includes(c.section) ||

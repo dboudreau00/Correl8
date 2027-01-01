@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.4.0, 1 January 2027
+
+**If you connected firms with 0.3.0, update both sides and then renew each connection.** Five security reviews and three reviews by first-time users went into this version.
+Each fault they found is fixed, and the security tests they wrote are in the test suite.
+
+### Sharing with other firms: what a key may carry
+- **A key carries only what it was made for.** When you connect a firm you choose the actors and groups that may be shared with it. A group can stand alone or with
+  its members, also those who join later. Every profile has to be chosen expressly, and nothing chosen means that nothing leaves. The database holds it, and it is
+  checked again when something is fetched. Change it in the console at any time. Each profile's history says when it was opened for a firm.
+- A connection made with 0.3.0 carries nothing until an administrator has chosen.
+
+### Sharing with other firms: security
+- **Both firms compare fingerprints.** Before, only the firm that invited was asked to. Each side waits until somebody there has compared and confirmed.
+- **What was pasted to connect opens nothing afterwards.** The two sides agree on a new key while joining, and each signs who it is talking to, so an invitation that was
+  passed on or found later is of no use.
+- A new signing key never replaces a compared one by itself, not even on a renewal. It is offered, and waits for a person.
+- **Labels and limits hold until the moment of delivery.** An entry that was raised, withdrawn, restricted or taken off the choice after it was released no longer goes out. A name
+  that a partner told you under TLP:AMBER does not leave in a title.
+- **What began with one firm stays one source,** also after that firm changed its key, after you merged profiles, or when it comes back by way of somebody else. A partner can no
+  longer claim that something began with a firm that did not say so.
+- A slow or hostile partner can no longer hold the worker, and what one call may cost is limited before it is opened.
+- After a restore from a backup, sharing is off until a master administrator allows it again. Statements that were lost with the older copy are sent again.
+
+### Sharing with other firms: in use
+- **What you decided and did not send stays on the list,** marked Not sent, until it is sent. Home and the profile's Sharing tab show how many wait.
+- The preview marks what is new to the other firm and lists what it will no longer have from you.
+- What would replace something of yours is never part of Add all. You choose it one by one, with Use theirs.
+- Large shares are added a hundred entries at a time, so nobody else waits.
+- What you closed stays closed until you open it again. Keep ours can be taken back. A share put to the wrong profile can be moved while nothing was added from it.
+- What you added rests on a text that says who told you, and that text cannot be deleted while the entry is there.
+- A paused or ended connection says so wherever something would be sent. An invitation that was lost can be made again. Help explains the words.
+- Your place on the page is kept when a dialog closes, in the whole portal.
+
+### Upgrading from 0.3.0 or 0.2.0
+Unpack the new version over the old folder (or `git pull`), then `./install.sh --update`. Migration 0028 (and 0027 from 0.2.0) is applied for you and your data stays. Then, under
+Sharing, API access: choose the profiles for each firm, and renew each connection once the other firm runs 0.4.0 too.
+
 ## 0.3.0, 1 January 2027
 
 ### Sharing with other firms

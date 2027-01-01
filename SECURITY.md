@@ -37,9 +37,10 @@ vulnerability". If that button is missing, open an issue that says only that you
   evidence, and each reading is itself a row.
 - Behind Docker's port mapping, or a proxy that `CORREL8_TRUSTED_PROXIES` does not count, every request carries the same address. Settings,
   Health says so. The ledger then records that one address for everybody.
-- **Sharing with other firms** is new in 0.3.0, and the review of it is not finished: its findings come with 0.4.0. Leave it off for real cases until then. It is off until a master administrator allows it, and then opens one address to the outside, `/api/partner/v1/`. A call without a
+- **Sharing with other firms** was reviewed after 0.3.0, and the holes that were found are closed in 0.4.0. Do not share with 0.3.0: update both firms, then renew the connection. It is off until a master administrator allows it, and then opens one address to the outside, `/api/partner/v1/`. A call without a
   known token is refused before its body is read. What was sent to a partner is theirs: withdrawing tells them, and deletes nothing there. A partner whose server is
   broken into can read what you sent it and send you false statements, which change nothing until somebody here adds them. Pause or end the connection.
+- A shared entry carries the name of the firm it began with. Correl8 believes that only when the named firm told you the same itself, and otherwise counts it as the word of whoever sent it.
 - The two firms of a connection each see that the other exists, when it calls, and what it releases. A firm never learns whether what it shared matched something here.
 - **Pillow.** GHSA-rr9w-vmjp-9cg9 (a division in `ImageMath` can stop the process) has no fixed release yet. Correl8 never calls `ImageMath`, and
   pictures are opened only in the parser container. The dependency audit lists it as a reviewed exception.

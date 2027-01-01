@@ -412,7 +412,7 @@ def restore(args) -> int:
 
 def demo(args) -> int:
     from correl8 import demo as story
-    story.run(print)
+    story.run(print, sharing_too=args.sharing)
     return 0
 
 
@@ -472,7 +472,8 @@ def _arguments() -> argparse.ArgumentParser:
     p = add(commands, "restore", restore, "put a backup back into an empty installation")
     p.add_argument("folder", help="a backup folder, for its newest backup, or one backup in it")
     p.add_argument("--keep-storage", action="store_true", help="only the database was lost: what is in storage stays")
-    add(commands, "demo", demo, "fill an empty database with a fictional case")
+    add(commands, "demo", demo, "fill an empty database with a fictional case").add_argument(
+        "--sharing", action="store_true", help="also turn sharing on, with two invented firms that nobody can call")
     return top
 
 

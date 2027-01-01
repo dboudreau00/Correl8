@@ -15,6 +15,9 @@
   gap: 8px;
   font-weight: 400;
 }
+.check > :is(.tlp, .chip) {
+  flex: none;
+}
 .check > input {
   margin-top: 3px;
   flex: none;
@@ -63,6 +66,17 @@ table.board {
   gap: 6px;
   justify-items: start;
   min-width: 0;
+}
+.board .again td:first-child > span {
+  visibility: hidden;
+}
+.states {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.suggestion {
+  border-left: 1px dashed var(--ink-3);
+  padding-left: 8px;
 }
 .cell.todo {
   border-left: 3px solid var(--accent);
@@ -135,6 +149,14 @@ table.board {
 .facts-of dd {
   margin: 0;
 }
+.partners .chip,
+.threads .chip {
+  white-space: nowrap;
+}
+.partners .chip {
+  justify-self: start;
+  align-self: start;
+}
 .partners .problem {
   padding: 6px 10px;
 }
@@ -178,6 +200,17 @@ table.board {
   .board .again td {
     border-top: 0;
   }
+  .board .again td:first-child > span {
+    visibility: visible;
+  }
+  table.board td > .cell {
+    flex: 1;
+    min-width: 0;
+  }
+  .firm h2 a {
+    display: inline-block;
+    min-height: 24px;
+  }
   .board .silent {
     display: none;
   }
@@ -198,4 +231,9 @@ table.board {
 /* A dialog opened from a coloured note is not part of it. */
 .firm dialog {
   color: var(--ink);
+}
+.choose .line {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
 }

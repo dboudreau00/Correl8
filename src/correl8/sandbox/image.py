@@ -27,7 +27,8 @@ def read(path: str, params: dict) -> dict:
     shown.thumbnail((1600, 1600))
     shown.save("display.webp", "WEBP", quality=86)       # a new file: no metadata carries over
     result["display"] = "display.webp"
-    result.update(_ocr(shown))
+    # A picture that is only shown is not read for words: that costs seconds, and nobody would see them.
+    result.update(_ocr(shown) if params.get("ocr", True) else {"ocr": "", "ocr_state": "off"})
     return result
 
 

@@ -898,7 +898,7 @@ function Workspace({ a }: Props) {
     ideology: 'Ideology',
     attribution: 'Attribution',
     reports: 'Reports',
-    ...(me.sharing && { sharing: 'Sharing' }),
+    ...(me.sharing && { sharing: a.sharing ? 'Sharing ' + a.sharing : 'Sharing' }),
     history: 'History',
   }
   const views: Record<string, Slot> = {

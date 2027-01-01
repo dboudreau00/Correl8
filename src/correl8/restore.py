@@ -181,6 +181,8 @@ def _database(owner_url: str, run: Run, checked: Checked, files: dict, there: di
         jobs = conn.execute("""UPDATE job SET state = 'QUEUED', started_at = NULL, attempts = greatest(attempts - 1, 0), not_before = now()
                                 WHERE state = 'RUNNING'""").rowcount
         conn.execute("UPDATE session SET revoked_at = now() WHERE revoked_at IS NULL")
+        # A copy that is put back calls nobody until a master administrator of it says so: it may be a trial on a second machine.
+        conn.execute("UPDATE installation SET sharing = false")
         row, hash_ = run.manifest["ledger"]["row"], run.manifest["ledger"]["hash"]
         head = one(conn, "SELECT seq, hash FROM ledger ORDER BY seq DESC LIMIT 1")
         if (head["seq"], head["hash"].hex()) != (row, hash_):

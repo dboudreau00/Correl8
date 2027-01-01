@@ -14,6 +14,9 @@ package built in answer: `backup`, `evidence`, `audit`, `money`, `ease`. Three v
 
 **Version 0.3.0** added sharing between firms, off until a firm allows it (`docs/design/partners.md`). It was tried with three installations over HTTPS.
 
+**Version 0.4.0** limits each connection to the actors and groups that were chosen for it, and closes what five security reviews and three reviews by first-time users found in sharing.
+The reviewers' tests are `tests/test_review_*.py`.
+
 **Checked:** the test suite, on a real Postgres 16 and a real MinIO with object lock; the "done when" of each phase; the compose stack, driven over HTTP by CI at every change; the portal, in
 Chromium, on its mock and on the real server. Two rounds of review tried to break it, and what they found is closed, each with a test.
 
@@ -58,8 +61,8 @@ Optional: `CORREL8_KEK_ID`, `CORREL8_KEK_RETIRED`, `CORREL8_S3_SECURE`, `CORREL8
 
 ## Decisions already made
 
-- **Sharing with other firms** (migration `0027`, `docs/design/partners.md`). Off until the master administrator allows it, and then nothing may leave for a
-  partner until an administrator says what. What a partner sends never changes a profile: every transaction that serves one runs with `correl8.partner` set, and
+- **Sharing with other firms** (migrations `0027` and `0028`, `docs/design/partners.md`). Off until the master administrator allows it, and then a connection
+  carries only the actors and groups that were chosen for it, up to a label. What a partner sends never changes a profile: every transaction that serves one runs with `correl8.partner` set, and
   triggers refuse. Firms connect in pairs, with no server in the middle. `/api/partner/v1/` is the one address without a session, and `capture.post` the one way out.
 
 - **The master administrator** (migration `0023`, `docs/design/audit.md`). A flag on an administrator's account, set by `correl8 create-user --master`

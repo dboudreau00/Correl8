@@ -164,13 +164,13 @@ def ask(url: str, limit: int, seconds: float = TIMEOUT) -> Answer:
     return _exchange(conn, target, headers, limit, seconds)
 
 
-def _exchange(conn: http.client.HTTPConnection, target: str, headers: dict, limit: int, seconds: float, body: bytes | None = None) -> Answer:
+def _exchange(conn: http.client.HTTPConnection, target: str, headers: dict, limit: int, seconds: float, body: bytes | None = None, held: list | None = None) -> Answer:
     """Send one request on `conn` and read the answer, no more of it than `limit` and for no longer than `seconds` in all."""
-    late, held = threading.Event(), []
+    late, held = threading.Event(), [] if held is None else held
 
     def cut() -> None:
         late.set()
-        for s in held or [conn.sock]:
+        for s in list(held) or [conn.sock]:
             try:
                 socket.socket.shutdown(s, socket.SHUT_RDWR)
             except (OSError, TypeError):
@@ -181,6 +181,8 @@ def _exchange(conn: http.client.HTTPConnection, target: str, headers: dict, limi
     try:
         conn.connect()
         held.append(conn.sock)
+        if late.is_set():                       # the clock ran out while there was nothing yet to cut
+            raise TimeoutError("connecting took too long")
         conn.request("GET" if body is None else "POST", target, body=body, headers=headers)
         response, got = conn.getresponse(), bytearray()
         if int(response.length or 0) > limit:
@@ -210,17 +212,23 @@ def _exchange(conn: http.client.HTTPConnection, target: str, headers: dict, limi
 class _Pinned(http.client.HTTPSConnection):
     """Connects to the address that was checked, whatever the name points at a moment later, and asks for the certificate of the name."""
 
-    def __init__(self, host: str, port: int, address: str, context: ssl.SSLContext, seconds: float):
+    def __init__(self, host: str, port: int, address: str, context: ssl.SSLContext, seconds: float, held: list, go=None):
         super().__init__(host, port, timeout=seconds, context=context)
-        self._address, self._tls = address, context
+        self._address, self._tls, self._held, self._go = address, context, held, go
 
     def connect(self) -> None:
         plain = socket.create_connection((self._address, self.port), self.timeout)
+        self._held.append(plain)                # so that the clock can cut a handshake that is drawn out
         try:
-            self.sock = self._tls.wrap_socket(plain, server_hostname=self.host)
+            self.sock = self._tls.wrap_socket(plain, server_hostname=self.host, do_handshake_on_connect=False)
+            self._held.append(self.sock)
+            self.sock.do_handshake()
         except BaseException:
             plain.close()
             raise
+        if self._go is not None and not self._go():         # something was stopped while the connection was being made
+            self.sock.close()
+            raise Blocked("It was stopped here before anything was sent.")
 
 
 def partner_address(url: str) -> tuple[str, int, str]:
@@ -255,7 +263,7 @@ def partner_address(url: str) -> tuple[str, int, str]:
     return host, port, found[0]
 
 
-def post(url: str, path: str, body: bytes, headers: dict, limit: int, seconds: float = TIMEOUT) -> Answer:
+def post(url: str, path: str, body: bytes, headers: dict, limit: int, seconds: float = TIMEOUT, go=None) -> Answer:
     """One POST to a partner. Nothing is followed: an answer that points elsewhere is no answer."""
     host, port, address = partner_address(url)
     context = ssl.create_default_context()
@@ -263,8 +271,9 @@ def post(url: str, path: str, body: bytes, headers: dict, limit: int, seconds: f
     more = settings().partner_ca
     if more and os.path.isfile(more) and os.path.getsize(more):
         context.load_verify_locations(more)
-    conn = _Pinned(host, port, address, context, seconds)
-    return _exchange(conn, path, {"User-Agent": "Correl8", "Connection": "close", **headers}, limit, seconds, body)
+    held: list = []
+    conn = _Pinned(host, port, address, context, seconds, held, go)
+    return _exchange(conn, path, {"User-Agent": "Correl8", "Connection": "close", **headers}, limit, seconds, body, held)
 
 
 class Ration:

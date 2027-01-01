@@ -620,7 +620,7 @@ function Closed() {
   )
 }
 function Home() {
-  const { write, meta } = useSession(),
+  const { me, write, meta } = useSession(),
     intake = useIntake(),
     steps = useFirstSteps(write)
   return (
@@ -694,6 +694,16 @@ function Home() {
           return (
             <div className="home">
               <div className="stack">
+                {me.sharing && me.counts.sharing > 0 && (
+                  <Panel title="Sharing">
+                    <div className="line">
+                      <Link to="/sharing">
+                        {me.counts.sharing === 1 ? '1 shared profile' : me.counts.sharing + ' shared profiles'} to decide or
+                        send
+                      </Link>
+                    </div>
+                  </Panel>
+                )}
                 {profiles('Reopened profiles', h.reopened)}
                 {!!h.reviews.length && (
                   <Panel title="Reviews waiting for me">
@@ -743,7 +753,7 @@ function Home() {
                 )}
                 {profiles('Recently updated profiles', h.recent)}
               </div>
-              {!steps && ![
+              {!steps && !(me.sharing && me.counts.sharing) && ![
                 h.reviews,
                 h.tasks,
                 h.reopened,

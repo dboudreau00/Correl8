@@ -193,9 +193,9 @@ Off until a master administrator allows it: then `Me.sharing` is true. What a pa
 | GET | `/partners` | | `Partners`. Admin, as all of `/partners` |
 | PATCH | `/partners/self` ⟲ | `{name}` | `PartnerSelf` |
 | POST | `/partners/self/sharing` ⟲ | `{on}` | `PartnerSelf`. Master administrator |
-| POST | `/partners` ⟲ | `{name, most}` | `NewConnection`. 409 while nobody can call us |
-| POST | `/partners/join` ⟲ | `{invitation, secret, name?, most}` | `Partner`. Calls the other firm before it answers |
-| PATCH | `/partners/{id}` ⟲ | `{name?, most?}`, `most: null` for nothing | `Partner` |
+| POST | `/partners` ⟲ | `{name, most, everything?, scope?: {profile_id, members?}[]}` | `NewConnection`. What may be sent with this key is chosen here. 409 while nobody can call us |
+| POST | `/partners/join` ⟲ | `{invitation, secret, name?, most, everything?, scope?}` | `Partner`. Calls the other firm before it answers |
+| PATCH | `/partners/{id}` ⟲ | `{name?, most?, everything?, scope?}`, `most: null` for nothing, `scope` as the whole choice | `Partner`. What is chosen and this administrator may not open stays |
 | POST | `/partners/{id}/confirm` ⟲ | `{fingerprint}`, the one that was compared | `Partner`. 409 when it changed meanwhile |
 | POST | `/partners/{id}/pause`, `/resume` ⟲ | | `Partner` |
 | POST | `/partners/{id}/renew` ⟲ | | `NewConnection`. The old token and secret stop at once |
@@ -209,7 +209,7 @@ Off until a master administrator allows it: then `Me.sharing` is true. What a pa
 | POST | `/sharing/{id}/offer` | `{add, drop}`, keys of our entries | |
 | POST | `/sharing/{id}/place` | `{profile_id}` | |
 | POST | `/sharing/{id}/profile` | `{subject_basis, display_name?, classification?, visibility?, keys, number, force?}` | `{profile_id} & ShareTaken`. 409 `duplicate` as for a new profile |
-| POST | `/sharing/{id}/take` | `{keys, number}` | `SharePage & ShareTaken`. 409 when nothing could be added |
+| POST | `/sharing/{id}/take` | `{keys, number, replace?}` | `SharePage & ShareTaken`. `replace: true` only for "Use theirs": without it nothing of ours is written over. 409 when nothing could be added |
 | POST | `/sharing/{id}/deny` | `{keys, reason, number}` | |
 | POST | `/sharing/{id}/undecide` | `{keys}` | |
 | POST | `/sharing/{id}/keep` | `{key, reason, number}`, `key` is one of our entries or `verdict` | |

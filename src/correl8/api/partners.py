@@ -9,8 +9,9 @@ from fastapi.responses import Response
 from pydantic import Field
 
 from correl8 import access, jobs, partners, sharing
-from correl8.api.core import Body, Fresh, FreshWho, Paged, Signed, ok
-from correl8.errors import conflict
+from correl8.api.core import Body, Fresh, FreshWho, Paged, Signed, Who, ok
+from correl8.db import transaction
+from correl8.errors import Refused, conflict
 
 router = APIRouter()
 Most = Literal["CLEAR", "GREEN", "AMBER"] | None
@@ -21,6 +22,14 @@ Number = Annotated[int, Field(ge=1, lt=2**31)]
 
 
 # -- the console ----------------------------------------------------------------------------------------------
+
+class Choice(Body):
+    profile_id: UUID
+    members: bool = False           # of a group: its members too, also later ones
+
+
+Scope = Annotated[list[Choice], Field(max_length=partners.MOST_CHOSEN)]
+
 
 class Ourselves(Body):
     name: str = Field(min_length=1, max_length=120)
@@ -33,6 +42,8 @@ class Switch(Body):
 class Invite(Body):
     name: str = Field(min_length=1, max_length=120)
     most: Most = None
+    everything: bool = False
+    scope: Scope = []
 
 
 class Join(Body):
@@ -40,11 +51,15 @@ class Join(Body):
     secret: str = Field(min_length=1, max_length=200)
     name: str = Field("", max_length=120)
     most: Most = None
+    everything: bool = False
+    scope: Scope = []
 
 
 class PartnerChange(Body):
     name: str | None = Field(None, min_length=1, max_length=120)
     most: Most = None
+    everything: bool | None = None
+    scope: Scope | None = None
 
 
 class Seen(Body):
@@ -73,12 +88,12 @@ def allow(ctx: Fresh, body: Switch):
 
 @router.post("/partners")
 def invite(ctx: Fresh, body: Invite):
-    return ok(partners.invite(ctx.conn, ctx.user, name=body.name, most=body.most))
+    return ok(partners.invite(ctx.conn, ctx.user, **body.model_dump()))
 
 
 @router.post("/partners/join")
 def join(user: FreshWho, body: Join):
-    return ok(partners.join(user, invitation=body.invitation, secret=body.secret, name=body.name, most=body.most))
+    return ok(partners.join(user, **body.model_dump()))
 
 
 @router.patch("/partners/{id}")
@@ -161,6 +176,7 @@ class Chosen(Body):
 class Taken(Body):
     keys: Keys
     number: Number
+    replace: bool = False           # what is chosen may write over what is ours
 
 
 class Denied(Body):
@@ -228,13 +244,24 @@ def place(ctx: Signed, id: UUID, body: Place):
 
 
 @router.post("/sharing/{id}/profile")
-def new_profile(ctx: Signed, id: UUID, body: NewFrom):
-    return ok(sharing.new_profile(ctx.conn, ctx.user, id, **body.model_dump()))
+def new_profile(user: Who, id: UUID, body: NewFrom):
+    """The profile first, then what was chosen of theirs, each in a transaction of its own: files go to storage outside the ledger's lock."""
+    with transaction() as conn:
+        pid = sharing.new_profile(conn, user, id, **body.model_dump(exclude={"keys"}))
+    got = {"taken": [], "refused": []}
+    for i in range(0, len(body.keys), sharing.TAKE_AT_ONCE):
+        try:
+            with transaction() as conn:
+                part = sharing.take(conn, user, id, body.keys[i:i + sharing.TAKE_AT_ONCE], number=body.number)
+        except Refused as exc:
+            part = {"taken": [], "refused": [{"key": "", "what": "What you chose", "why": " ".join([exc.message, *exc.reasons])[:1000]}]}
+        got = {k: got[k] + part[k] for k in got}
+    return ok({"profile_id": pid} | got)
 
 
 @router.post("/sharing/{id}/take")
 def take(ctx: Signed, id: UUID, body: Taken):
-    return _after(ctx, id, **sharing.take(ctx.conn, ctx.user, id, body.keys, number=body.number))
+    return _after(ctx, id, **sharing.take(ctx.conn, ctx.user, id, body.keys, number=body.number, replace=body.replace))
 
 
 @router.post("/sharing/{id}/deny")

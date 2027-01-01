@@ -262,6 +262,7 @@ class Guard:
 
     def __init__(self, app, max_upload: int, secure: bool):
         self.app, self.max_upload = app, max_upload
+        self.reading: set[str] = set()
         self.headers = [(k.encode(), v.encode()) for k, v in _HEADERS.items()]
         if secure:
             self.headers.append((b"strict-transport-security", b"max-age=31536000"))
@@ -274,7 +275,7 @@ class Guard:
         from_partner = path.startswith(partners.PREFIX + "/")
         limit = self.max_upload + 1024 * 1024 if uploading else min(SMALL, 64 * 1024) if path == _SIGN_IN else partners.LIMIT if from_partner else SMALL
         #: What was read of the body, to read it again on a second run. An upload is not kept, and not run twice.
-        kept, again = [], []
+        kept, again, held = [], [], None
 
         async def sending(message):
             nonlocal started
@@ -314,7 +315,16 @@ class Guard:
                     came = _begin(scope)
                 if from_partner:                # the token decides before the body is read, as the session does for a person
                     from correl8.api import partner_gate
-                    await run_in_threadpool(partner_gate.first, Request(scope))
+                    limit = await run_in_threadpool(partner_gate.first, Request(scope))
+                    # One call of a connection is read at a time, and a few in all, so that a partner cannot fill the memory.
+                    held = partner_gate.token(Request(scope))
+                    if held in self.reading or len(self.reading) >= 4:
+                        held = None
+                        raise Refused(429, "This connection is being served already. Call again in a moment.", code="too_many")
+                    self.reading.add(held)
+                    if length.isdigit() and int(length) > limit:
+                        over = True
+                        raise _TooLarge
                 elif path.startswith("/api/") and scope["method"] not in SAFE and path != _SIGN_IN:
                     scope["correl8.user"] = await run_in_threadpool(_who, Request(scope))
                 with outside.watching() as done_outside:
@@ -346,10 +356,13 @@ class Guard:
             answer = problem(500, "server", "Something went wrong on the server, and nothing was changed. Try again, and tell an "
                              "administrator if it keeps happening.")
             await answer(scope, receive, sending)
+        finally:
+            if held:
+                self.reading.discard(held)
         if over:
             answering = True
             if not started:
-                answer = problem(413, "invalid", f"That is larger than the {limit // (1024 * 1024)} MB this accepts.")
+                answer = problem(413, "invalid", f"That is larger than the {limit // (1024 * 1024) or 1} MB this accepts.")
                 await answer(scope, receive, sending)
         if came is not None and came.matters:
             # The answer is out. A row that matters does not wait for the worker's next turn to be under a locked copy.

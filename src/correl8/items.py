@@ -851,10 +851,15 @@ CITED = f"""(EXISTS (SELECT 1 FROM claim_item x JOIN claim c ON c.id = x.claim_i
     OR EXISTS (SELECT 1 FROM indicator_excerpt x JOIN indicator d ON d.id = x.indicator_id WHERE x.item_id = i.id AND d.removed_at IS NULL)
     OR EXISTS (SELECT 1 FROM report_holds h JOIN report r ON r.id = h.report_id WHERE h.object_id = i.id AND r.type <> 'WORKING')
     OR EXISTS (SELECT 1 FROM version_holds h JOIN profile_version v ON v.id = h.version_id WHERE h.object_id = i.id AND {_LIVE_VERSION}))"""
+#: A name or a tie that was added from a share rests on the text that says who told us, and neither has a list of its texts. Ends with the item's id.
+_ADDED_FROM = """EXISTS (SELECT 1 FROM share_receipt sr JOIN share_told st ON st.thread_id = sr.thread_id AND st.origin && sr.origin
+                  WHERE (EXISTS (SELECT 1 FROM alias x WHERE x.id = st.object_id) OR EXISTS (SELECT 1 FROM relationship x WHERE x.id = st.object_id))
+                    AND sr.item_id ="""
 #: The same, and what else keeps an item: a payment, an identifier read from it, a group map under review, the profile's picture.
 RESTED_ON = f"""({CITED}
     OR EXISTS (SELECT 1 FROM payment_item x JOIN payment y ON y.id = x.payment_id WHERE x.item_id = i.id AND y.removed_at IS NULL)
     OR EXISTS (SELECT 1 FROM account a WHERE a.item_id = i.id)
+    OR {_ADDED_FROM} i.id)
     OR EXISTS (SELECT 1 FROM import_batch b WHERE b.item_id = i.id AND b.state = 'REVIEW')
     OR EXISTS (SELECT 1 FROM profile p WHERE p.avatar_item_id = i.id))"""
 #: The original of an unsealed dump, or of what was linked as one, that is still there: what the clock may take.
@@ -1449,6 +1454,7 @@ _HELD_BY = {"report": "{} cites it.",
             "indicator": "The behaviour indicator “{}” quotes it. Remove the indicator first.",
             "event": "The event “{}” uses it. Take it off the event first.",
             "hypothesis": "It was weighed for the explanation “{}”. Take that answer back first.",
+            "shared": "A name or a connection on a profile was added from it.",
             "account": "The identifier “{}” was read from it. Remove the identifier first, or keep the item.",
             "payment": "A payment of {} rests on it. Take it off the payment first.",
             "import": "The group map read from it is still under review. Apply or discard it first.",
@@ -1473,6 +1479,7 @@ def held(conn: Conn, user: User, item: dict) -> list[dict]:
           FROM t JOIN event_item ei ON ei.item_id = t.id JOIN event e ON e.id = ei.event_id WHERE e.removed_at IS NULL
         UNION SELECT 'hypothesis', h.statement, NOT h.names_person OR 'IDENTITY' = ANY(%(sections)s)
           FROM t JOIN hypothesis_item x ON x.item_id = t.id JOIN hypothesis h ON h.id = x.hypothesis_id WHERE h.removed_at IS NULL
+        UNION SELECT 'shared', '', true FROM t WHERE {_ADDED_FROM} t.id)
         UNION SELECT 'account', a.value, true FROM t JOIN account a ON a.item_id = t.id
         UNION SELECT 'payment', coalesce(x.amount::text || ' ' || x.asset, 'an amount not known'), x.classification <= %(clearance)s::tlp
           FROM t JOIN payment_item pi ON pi.item_id = t.id JOIN payment x ON x.id = pi.payment_id WHERE x.removed_at IS NULL

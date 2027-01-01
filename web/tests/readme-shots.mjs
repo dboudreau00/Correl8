@@ -109,7 +109,7 @@ const screens = {
         .getByRole('combobox', { name: 'Search' })
         .fill('Seen today: vexmarrow@jabber.example.test paying bc1q6k3ac2llejfx0dd4fk7lpjg7rszdefws62ja02'),
   ],
-  sharing: ['/sharing/' + shared + '?show=differ', async () => p.locator('.board').first().waitFor(), { width: 1440, height: 1420 }],
+  sharing: ['/sharing/' + shared + '?show=all', async () => p.locator('.board').first().waitFor(), { width: 1440, height: 1420 }],
   'sharing-send': ['/sharing/' + shared, async () => button('Review and send').click()],
   partners: ['/sharing?tab=access'],
   activity: ['/activity', async () => button(/integrity/i).click()],

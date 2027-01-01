@@ -474,7 +474,8 @@ export function Dialog({
   const ref = useRef<HTMLDialogElement>(null),
     open = useRef(false)
   useEffect(() => {
-    const el = ref.current!
+    const el = ref.current!,
+      from = document.activeElement as HTMLElement | null
     el.showModal()
     open.current = true
     // A dialog that opens on a form starts in its first field.
@@ -485,6 +486,8 @@ export function Dialog({
     return () => {
       open.current = false
       el.close()
+      // Back to what opened it, so that the next Tab goes on from there.
+      if (from?.isConnected) from.focus({ preventScroll: true })
     }
   }, [])
   return (
@@ -517,6 +520,7 @@ export function Popup({
   primary = false,
   drawer = false,
   roomy = false,
+  start = false,
   step,
 }: {
   label: Slot
@@ -525,9 +529,10 @@ export function Popup({
   primary?: boolean
   drawer?: boolean
   roomy?: boolean
+  start?: boolean
   step?: string
 }) {
-  const [open, set] = useState(false)
+  const [open, set] = useState(start)
   return (
     <>
       <button type="button" className={primary ? 'primary' : ''} data-step={step} onClick={() => set(true)}>
@@ -1006,7 +1011,7 @@ export function ProfileSelect({
     ),
     rows = (r.data?.rows ?? [])
       .filter((x) => x.id !== exclude)
-      .map((x) => ({ id: x.id, name: x.display_name }))
+      .map((x) => ({ id: x.id, name: x.display_name + (!kind && x.kind === 'GROUP' ? ', group' : '') }))
   return (
     <>
       {(!!q || (r.data?.total ?? 0) > 200) && (
