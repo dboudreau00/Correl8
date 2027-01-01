@@ -20,6 +20,8 @@ export type ProfileStatus = "ACTIVE" | "DORMANT" | "ARRESTED" | "RETIRED" | "UNK
 export type WorkState = "DRAFT" | "WORKING" | "IN_REVIEW" | "COMPLETE" | "REOPENED";
 
 export type ItemKind = "IMAGE" | "LINK" | "CHAT" | "DUMP" | "DUMP_MATCH" | "FILE" | "TEXT" | "ANALYSIS";
+/** What a picture shows of how an actor or a group presents itself. */
+export type BrandingKind = "AVATAR" | "LOGO" | "BANNER" | "THREAD" | "ADVERT" | "SITE" | "OTHER";
 export type ItemState = "POSSIBLE" | "LINKED" | "SEALED" | "RULED_OUT";
 /** On what footing a chat was obtained. Required for every chat. SEIZED and DISCLOSED also need `authority`. */
 export type ProvenanceClass = "PARTY" | "OPEN_GROUP" | "SEIZED" | "DISCLOSED" | "LEAKED" | "THIRD_PARTY" | "UNKNOWN";
@@ -35,7 +37,7 @@ export type EventKind =
   | "MEETING" | "OTHER";
 
 export type Purpose = "ACTOR" | "ATTRIBUTION"; // what a version is submitted as
-export type ReportType = "WORKING" | "ONE_PAGE" | "ACTOR" | "ATTRIBUTION" | "STIX" | "EVIDENCE_PACK";
+export type ReportType = "WORKING" | "ONE_PAGE" | "ACTOR" | "ATTRIBUTION" | "STIX" | "EVIDENCE_PACK" | "CUSTOM";
 export type StyleBand =
   | "INSUFFICIENT_TEXT" | "NO_BACKGROUND" | "INCONSISTENT" | "INCONCLUSIVE" | "CONSISTENT" | "STRONGLY_CONSISTENT";
 
@@ -50,12 +52,14 @@ export interface ApiError {
       | "confirm"              // 403  ask for a fresh code, POST /auth/confirm, then repeat the request
       | "bad_code"             // 403  the code was wrong
       | "refused" | "invalid" | "conflict" | "not_found"
+      | "third_party_data"     // 409  sealing what may hold other people's data: repeat it with accept_third_party_data
       | "duplicate"            // 409  creating a profile that may already exist; see `similar`
       | "declaration_needed"   // 451  an administrator must declare the content policy before files are accepted
       | "too_many" | "server";
     message: string;
     reasons: string[];
     similar?: ProfileCard[];
+    existing?: { id: string; title: string; state: ItemState };   // 409: the item this profile already has
   };
 }
 
@@ -86,10 +90,11 @@ export interface Meta {
   relationship_types: { key: string; label: string; inverse: string; sign: -1 | 0 | 1; from: ProfileKind[]; to: ProfileKind[] }[];
   behaviour_dimensions: { key: string; label: string; examples: string }[];
   motivations: { key: string; label: string }[];
-  policy: { version: string; possible_days: number; sealed_days: number; stale_claim_days: number; minimum_words: number; sufficient_words: number };
+  policy: { version: string; possible_days: number; sealed_days: number; report_days: number; stale_claim_days: number; minimum_words: number; sufficient_words: number };
   max_upload_bytes: number;
   files_accepted: boolean;            // false until the declarations are made
   link_capture: boolean;              // false: a link is stored as a reference only
+  source_url: string;                 // where the running source is, which the AGPL asks to offer
 }
 
 // ------------------------------------------------------------------ profiles
@@ -127,13 +132,14 @@ export interface ItemCard {
   title: string; excerpt: string; source_url: string | null;
   relevance: Confidence | null; relevance_reason: string;    // "Is this item about this actor?"
   classification: Tlp; pinned: boolean;
+  branding: BrandingKind | null;      // pictures only. Set: it belongs on the Branding tab
   processing: "PENDING" | "DONE" | "FAILED"; processing_note: string;
   has_image: boolean;                 // GET /items/{id}/image
   children: number;                   // dump matches under a dump
   identifiers: number;
   sources_shared_with: number;        // other items counted as the same source
   captured_at: string; occurred_at: string | null; sealed_at: string | null;
-  retention_until: string | null;     // possibles, ruled-out items, and the original of a linked dump
+  retention_until: string | null;     // possibles, ruled-out items, and the original of what was linked as a dump
   purged_at: string | null; integrity_failed: boolean;
   created_by: PersonRef; created_at: string;
 }
@@ -201,7 +207,7 @@ export interface Gate {
   tab: ProfileTab; can_override: boolean;
 }
 export type ProfileTab =
-  | "overview" | "timeline" | "evidence" | "accounts" | "groups" | "writing" | "behaviour" | "ideology"
+  | "overview" | "branding" | "timeline" | "evidence" | "accounts" | "groups" | "writing" | "behaviour" | "ideology"
   | "attribution" | "reports" | "history";
 
 export interface Assessment { section: "GROUPS" | "STYLE" | "BEHAVIOUR" | "IDEOLOGY"; assessed: boolean; reason: string; by: PersonRef; at: string }
@@ -225,6 +231,14 @@ export interface ProfilePage {
 }
 export interface Merge { id: string; loser: ProfileRef; reason: string; by: PersonRef; at: string; reversed: boolean }
 
+/** GET /profiles/{id}/branding. Ruled-out and deleted pictures are left out. Newest first by `occurred_at`, then `captured_at`. */
+export interface Branding { assets: BrandAsset[] }
+export interface BrandAsset extends ItemCard {
+  width: number | null; height: number | null;      // null while it is being read
+  /** Found by comparing pictures. A suggestion, drawn as one. Crops and redrawn copies are not found. */
+  looks_like: { item_id: string; title: string; branding: BrandingKind | null; profile: ProfileRef; same_file: boolean }[];
+}
+
 export interface TimelineEntry {
   at: string; precision: "time" | "day";
   kind: "EVENT" | "EVIDENCE" | "ACCOUNT" | "RELATIONSHIP" | "CLAIM" | "NOTE";
@@ -243,7 +257,7 @@ export interface Compare {
   a: ProfileCard; b: ProfileCard;
   shared_accounts: Account[]; shared_aliases: string[];
   similar_aliases: { a: string; b: string }[];
-  shared_sources: { a: ItemCard; b: ItemCard }[]; shared_groups: { name: string; id: string | null }[];
+  shared_sources: { a: ItemCard; b: ItemCard }[]; shared_branding: { a: ItemCard; b: ItemCard; same_file: boolean }[]; shared_groups: { name: string; id: string | null }[];
   style: StyleComparison | null; previous_merge: Merge | null;
 }
 
@@ -328,6 +342,43 @@ export interface ReportRow {
   created_by: PersonRef; created_at: string;
 }
 
+/**
+ * A report put together by hand, from a frozen version like every other. What a reader needs in order not to be misled is
+ * `fixed`: the cover with its label, the review line, the evidence register, the confidence scale and the note that this is a selection.
+ */
+export type ReportPart =
+  | "SUMMARY" | "KEY_JUDGEMENTS" | "IDENTIFIERS" | "BRANDING" | "TIMELINE" | "GROUPS" | "CAPABILITY" | "STYLE" | "ATTRIBUTION" | "GAPS"   // STANDARD: on
+  | "BEHAVIOUR" | "IDEOLOGY" | "IDENTITY" | "REASONING" | "NOTES" | "SOURCES" | "IMAGE_DETAILS" | "REJECTED" | "CUSTODY";           // EXTRA: off
+/** GET /versions/{id}/report-options */
+export interface ReportOptions {
+  /** `available: false` is shown, disabled, with `why`. `needs_reason`: the restricted sections. */
+  parts: { key: ReportPart; label: string; group: "STANDARD" | "EXTRA"; on: boolean; available: boolean; why: string; needs_reason: boolean; count: number | null }[];
+  fixed: string[];                    // labels of what is always in it
+  appendices: AppendixChoice[];       // every accepted item frozen with the version that this reader may open
+  classification: Tlp;                // of the version. The report carries the strictest label inside it
+  templates: ReportTemplate[];
+}
+export interface AppendixChoice {
+  item_id: string; title: string; kind: ItemKind; state: ItemState; branding: BrandingKind | null; classification: Tlp;
+  occurred_at: string | null; captured_at: string; excerpt: string; has_image: boolean; cited: boolean;   // cited: a claim in the version rests on it
+  /** Chats only. `incidental`: marked "not a subject" in this chat. `mask`: what the report calls them, such as "Speaker 3", unless the
+   *  names are asked for. It is the same in every report from the version, and null for whoever is named. */
+  chat: { messages: number; speakers: { key: string; name: string; messages: number; incidental: boolean; mask: string | null }[] } | null;
+}
+export interface CustomReport {
+  title: string;                      // printed on the cover, 3 to 120 characters
+  recipient: string; introduction: string;      // may be empty. The introduction is printed as the author's own words
+  parts: ReportPart[];
+  reason: string | null;              // required when a part `needs_reason`, and when `show_incidental` is set
+  appendices: CustomAppendix[];       // in this order: Appendix A, B, C. At most 40
+}
+export interface CustomAppendix {
+  item_id: string; note: string;
+  /** For a chat: the messages from one number to another, all when null, and of these speakers, all when null. At most 500 messages. */
+  chat: { from_seq: number | null; to_seq: number | null; speakers: string[] | null; show_incidental: boolean } | null;
+}
+export interface ReportTemplate { id: string; name: string; parts: ReportPart[]; recipient: string; introduction: string; appendix_kinds: (ItemKind | "BRANDING")[]; shared: boolean; mine: boolean }
+
 // ------------------------------------------------------------------ search, home, alerts
 
 /** GET /search?q= for the top bar. At most five of each. */
@@ -340,7 +391,8 @@ export interface SearchHits {
 /** POST /search/identifiers for pasted text of any length. */
 export interface IdentifierHit { type: string; type_label: string; value: string; norm: string; strong: boolean; profiles: ProfileRef[]; items: number }
 
-export interface Alert { id: string; kind: string; message: string; profile: ProfileRef | null; at: string; read: boolean }
+/** `other`: a second profile to compare with. `item_id`: the evidence it is about. Null for what this reader may not open. */
+export interface Alert { id: string; kind: string; message: string; profile: ProfileRef | null; other: ProfileRef | null; item_id: string | null; at: string; read: boolean }
 
 export interface Home {
   tasks: Task[]; reviews: Version[]; reopened: ProfileCard[]; recent: ProfileCard[];

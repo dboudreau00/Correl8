@@ -37,11 +37,12 @@ import {
   type Values,
 } from './core'
 // Pasted identifiers, each with its type. What the server cannot tell from the text, the analyst says.
-function useIdentifiers(initial: string) {
+function useIdentifiers(initial: string, given: { type: string; value: string }[] = []) {
   const { meta } = useSession(),
     [text, set] = useState(initial),
     [read, keep] = useState<{ text: string; hits: T.IdentifierHit[] }>(),
-    [types, choose] = useState<Values>({}),
+    // What kind it is was known where it came from.
+    [types, choose] = useState<Values>(() => Object.fromEntries(given.map((x) => [x.value, x.type]))),
     act = useAction(),
     hits = read?.hits ?? [],
     lines = (read?.text ?? '')
@@ -75,7 +76,7 @@ function useIdentifiers(initial: string) {
         <textarea
           className="mono"
           value={text}
-          placeholder="One per line"
+          placeholder={'One per line: handle, email, phone,\nwallet, domain, PGP key'}
           onChange={(e) => set(e.target.value)}
           onBlur={() => void act.run(look, false)}
         />
@@ -110,20 +111,36 @@ function useIdentifiers(initial: string) {
   )
   return { field, result }
 }
-export function CreateProfile({ kind }: { kind: T.ProfileKind }) {
+/** Opened from the menu it goes to the new profile. With `created` the page it was opened from goes on with it. */
+export function CreateProfile({
+  kind,
+  name: first = '',
+  identifiers,
+  created,
+  close,
+}: {
+  kind: T.ProfileKind
+  name?: string
+  identifiers?: { type: string; value: string }[]
+  created?: (p: T.ProfileRef) => unknown
+  close?: () => void
+}) {
   const { params, change } = useParamsState(),
     nav = useNavigate(),
-    [name, set] = useState(''),
+    [name, set] = useState(first),
     debounced = useDebounce(name),
     [force, allow] = useState(false),
-    ids = useIdentifiers(params.identifier ?? ''),
+    ids = useIdentifiers(
+      identifiers?.map((x) => x.value).join('\n') ?? (created ? '' : (params.identifier ?? '')),
+      identifiers,
+    ),
     noun = kind === 'GROUP' ? 'group' : 'actor'
   return (
-    <Dialog title={'New ' + noun} close={() => change({ new: '', identifier: '' })}>
+    <Dialog title={'New ' + noun} close={close ?? (() => change({ new: '', identifier: '' }))}>
       <Form
         label={force ? 'Create anyway' : 'Create ' + noun}
         save={async (v) => {
-          const created = await request<{ id: string }>('/profiles', {
+          const { id } = await request<{ id: string }>('/profiles', {
             kind,
             display_name: v.display_name,
             subject_basis: v.subject_basis,
@@ -135,7 +152,14 @@ export function CreateProfile({ kind }: { kind: T.ProfileKind }) {
             if (e.code === 'duplicate') allow(true)
             throw e
           })
-          nav('/' + noun + 's/' + created.id)
+          if (created)
+            await created({
+              id,
+              kind,
+              display_name: v.display_name,
+              classification: v.classification as T.Tlp,
+            })
+          else nav('/' + noun + 's/' + id, { replace: true })
         }}
         after={(e) =>
           e.similar?.map((p) => (
@@ -153,6 +177,7 @@ export function CreateProfile({ kind }: { kind: T.ProfileKind }) {
             required
             name="display_name"
             maxLength={200}
+            defaultValue={first}
             onChange={(e) => {
               allow(false)
               set(e.target.value)
@@ -181,7 +206,7 @@ export function CreateProfile({ kind }: { kind: T.ProfileKind }) {
         <label>
           Why is this a subject?
           <textarea required name="subject_basis" minLength={10} />
-          <small>One line. Nobody is profiled without a reason.</small>
+          <small>One line, 10 characters or more. Nobody is profiled without a reason.</small>
         </label>
         <Choice group="classification" title="Classification" initial="AMBER" />
         <label>

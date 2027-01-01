@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import type * as T from '../contract/types'
 import {
@@ -31,48 +31,78 @@ import {
   useParamsState,
   useSession,
 } from './core'
-import { allowed, Decide, ItemRow, type Decision } from './Items'
+import { useIntake } from './Intake'
+import {
+  allowed,
+  BrandFilter,
+  Decide,
+  type Decision,
+  ItemRow,
+  judgingKeys,
+  Line,
+  possible,
+  typing,
+  uncounted,
+} from './Items'
 import { GradeForm } from './Claims'
 type Row = T.ItemCard & { profile: T.ProfileRef }
-const keys: Record<string, Decision> = { l: 'Link', s: 'Seal', r: 'Rule out' }
-function Queue({ rows, judge, due }: { rows: Row[]; judge: boolean; due: boolean }) {
+function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: boolean }) {
   const { write } = useSession(),
-    [index, pick] = useState(0),
+    { params, change } = useParamsState(),
+    { set: line } = useContext(Line),
+    // Judged a moment ago means gone from here, before the list has been asked for again.
+    rows = useMemo(() => (judge || due ? all.filter(possible) : all), [all, judge, due]),
+    // Held by id, so that a change somebody else makes does not move the choice to another item.
+    [chosen, pick] = useState({ id: '', at: 0 }),
     [action, set] = useState<{ i: Row; what: Decision }>(),
-    [ids, select] = useState<string[]>([]),
-    { params, change } = useParamsState()
-  const pos = Math.min(index, rows.length - 1),
-    i = rows[pos]
+    [ids, select] = useState<string[]>([])
+  const found = rows.findIndex((r) => r.id === chosen.id),
+    pos = found >= 0 ? found : Math.min(chosen.at, rows.length - 1),
+    i = rows[pos],
+    opened = params.item ? rows.findIndex((r) => r.id === params.item) : -1
+  if (opened >= 0 && params.item !== chosen.id) pick({ id: params.item, at: opened })
+  else if (found >= 0 && found !== chosen.at) pick({ id: chosen.id, at: found })
+  useEffect(() => {
+    line(judge ? rows.map((r) => r.id) : [])
+    return () => line([])
+  }, [judge, rows, line])
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (
-        !judge ||
-        !i ||
-        e.ctrlKey ||
-        e.altKey ||
-        e.metaKey ||
-        document.querySelector('dialog[open]') ||
-        (e.target as Element).matches('input:not([type=checkbox]),textarea,select')
-      )
-        return
+      if (!judge || !i || typing(e) || document.querySelector('dialog[open]')) return
       const k = e.key.toLowerCase()
       if (['j', 'k'].includes(k)) {
         const next = Math.max(0, Math.min(rows.length - 1, pos + (k === 'j' ? 1 : -1)))
-        pick(next)
+        pick({ id: rows[next].id, at: next })
         document.getElementById('row' + next)?.scrollIntoView({ block: 'center' })
       }
-      if (write && keys[k] && allowed(i, keys[k])) {
+      const control = (e.target as Element).closest('a,button,input,summary')
+      if (k === 'o' || (k === 'enter' && !control)) {
+        e.preventDefault()
+        change({ item: i.id })
+      }
+      if (write && judgingKeys[k] && allowed(i, judgingKeys[k])) {
         // Otherwise the letter would also land in the field the dialog opens on.
         e.preventDefault()
-        set({ i, what: keys[k] })
+        set({ i, what: judgingKeys[k] })
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [judge, i, pos, rows, write])
+  })
   const selected = rows.filter((i) => ids.includes(i.id))
+  const filtered = ['q', 'state', 'kind', 'branding', 'profile_id', 'mine', 'added'].some((k) => params[k])
   return (
     <div className="stack">
+      {judge && !!rows.length && (
+        <p className="keys">
+          <kbd>J</kbd> <kbd>K</kbd> move, <kbd>Enter</kbd> open
+          {write && (
+            <>
+              , <kbd>L</kbd> link, <kbd>S</kbd> seal, <kbd>R</kbd> rule out
+            </>
+          )}
+        </p>
+      )}
       {due && write && !!rows.length && (
         <div className="row">
           <label>
@@ -136,8 +166,8 @@ function Queue({ rows, judge, due }: { rows: Row[]; judge: boolean; due: boolean
           className={'panel queue ' + (judge && pos === n ? 'selected' : '')}
           aria-current={judge && pos === n ? 'true' : undefined}
           id={'row' + n}
-          onFocus={() => pick(n)}
-          onClick={() => pick(n)}
+          onFocus={() => pick({ id: r.id, at: n })}
+          onClick={() => pick({ id: r.id, at: n })}
         >
           <div className="line">
             {due && write && (
@@ -155,18 +185,33 @@ function Queue({ rows, judge, due }: { rows: Row[]; judge: boolean; due: boolean
       ))}
       {action && <Decide i={action.i} action={action.what} close={() => set(undefined)} />}
       {!rows.length &&
-        (params.q || due || params.state || params.kind ? (
-          <Empty clear={() => change({ q: '', expiring: '', state: '', kind: '' })}>
-            {due && !params.q ? 'Nothing is due for deletion' : 'No results'}
+        (filtered || due ? (
+          <Empty clear={() => change(none)}>
+            {due && !filtered ? 'Nothing is due for deletion' : 'No results'}
           </Empty>
         ) : (
-          <Empty>{judge ? 'No possibles waiting' : 'No evidence yet. Add it on a profile.'}</Empty>
+          <Empty>{judge ? 'No possibles waiting' : 'No evidence yet'}</Empty>
         ))}
     </div>
   )
 }
+const none = {
+  q: '',
+  expiring: '',
+  state: '',
+  kind: '',
+  branding: '',
+  profile_id: '',
+  mine: '',
+  added: '',
+  from: '',
+  to: '',
+}
+const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10)
 export function Evidence() {
   const { params, change } = useParamsState(),
+    { write } = useSession(),
+    intake = useIntake(),
     judge = params.tab !== 'all',
     due = !!params.expiring
   const path =
@@ -174,41 +219,110 @@ export function Evidence() {
     new URLSearchParams(
       filled({
         state: judge || due ? 'POSSIBLE' : params.state,
-        kind: judge ? '' : params.kind,
+        kind: params.kind,
+        profile_id: params.profile_id,
+        mine: params.mine,
+        branding: judge ? '' : params.branding,
+        added_from: judge
+          ? ''
+          : params.added === 'between'
+            ? params.from
+            : params.added && ago(+params.added),
+        added_to: !judge && params.added === 'between' ? params.to : '',
         expiring: due ? 'true' : '',
         q: judge ? '' : params.q,
       }),
     )
   return (
     <>
-      <Heading>Evidence</Heading>
+      <Heading
+        actions={
+          write && (
+            <button className="primary" onClick={() => intake({})}>
+              Add evidence
+            </button>
+          )
+        }
+      >
+        Evidence
+      </Heading>
       <Tabs
         current={judge ? 'judge' : 'all'}
         items={{ judge: 'To judge', all: 'All' }}
-        on={(tab) => change({ tab, q: '', state: '', kind: '' })}
+        on={(tab) => change({ ...none, tab, profile_id: params.profile_id, expiring: params.expiring })}
       />
       <div className="stack">
-        <div className="row">
+        {judge && <p className="muted">{uncounted}</p>}
+        <div className="row narrowed">
+          {!judge && (
+            <SearchBox label="Search evidence" value={params.q || ''} on={(q) => change({ q }, true)} />
+          )}
+          {(['state', 'kind'] as const).map(
+            (k) =>
+              !(k === 'state' && (due || judge)) && (
+                <select
+                  key={k}
+                  className="auto"
+                  aria-label={k === 'state' ? 'State' : 'Kind'}
+                  value={params[k] || ''}
+                  onChange={(e) => change({ [k]: e.target.value })}
+                >
+                  <option value="">{k === 'state' ? 'All states' : 'All kinds'}</option>
+                  <Options group={k} />
+                </select>
+              ),
+          )}
           {!judge && (
             <>
-              <SearchBox label="Search evidence" value={params.q || ''} on={(q) => change({ q }, true)} />
-              {(['state', 'kind'] as const).map(
-                (k) =>
-                  !(due && k === 'state') && (
-                    <select
-                      key={k}
-                      className="auto"
-                      aria-label={k === 'state' ? 'State' : 'Kind'}
+              <select
+                className="auto"
+                aria-label="Branding"
+                value={params.branding || ''}
+                onChange={(e) => change({ branding: e.target.value })}
+              >
+                <BrandFilter />
+              </select>
+              <select
+                className="auto"
+                aria-label="Added"
+                value={params.added || ''}
+                onChange={(e) => change({ added: e.target.value, from: '', to: '' })}
+              >
+                <option value="">Added any time</option>
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="between">Between two days</option>
+              </select>
+              {params.added === 'between' &&
+                ['from', 'to'].map((k) => (
+                  <label key={k} className="inline">
+                    {k === 'from' ? 'From' : 'To'}
+                    <input
+                      type="date"
                       value={params[k] || ''}
                       onChange={(e) => change({ [k]: e.target.value })}
-                    >
-                      <option value="">{k === 'state' ? 'All states' : 'All kinds'}</option>
-                      <Options group={k} />
-                    </select>
-                  ),
-              )}
+                    />
+                  </label>
+                ))}
             </>
           )}
+          <span className="whose-evidence">
+            <ProfileSelect
+              key={params.profile_id || ''}
+              label="Profile"
+              empty="All profiles"
+              initial={params.profile_id ? { id: params.profile_id, name: 'This profile' } : null}
+              on={(profile_id) => change({ profile_id })}
+            />
+          </span>
+          <label>
+            <input
+              type="checkbox"
+              checked={!!params.mine}
+              onChange={() => change({ mine: params.mine ? '' : 'true' })}
+            />
+            Added by me
+          </label>
           <label>
             <input type="checkbox" checked={due} onChange={() => change({ expiring: due ? '' : 'true' })} />
             Due for deletion

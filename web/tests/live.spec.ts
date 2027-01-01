@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import { btn } from './helpers'
+import { btn, link, picture } from './helpers'
 import type * as T from '../contract/types'
 // Against a real server, never the mock. CORREL8_LIVE is its address, CORREL8_LIVE_PEOPLE a file with the accounts:
 // { lead, second, amber, green, viewer: { email, password, otpauth } }, made with `correl8 create-user`.
@@ -73,8 +73,7 @@ async function signIn(browser: Browser, who: Who) {
     await btn(p, 'Sign in').click()
     await expect(p.getByRole('alert').or(p.locator('h1:not(:text("Sign in"))'))).toBeVisible()
     if (await p.getByRole('alert').count()) continue
-    if (await p.getByLabel('Current password').count()) {
-      await p.getByLabel('Current password').fill(password)
+    if (await p.getByLabel('New password', { exact: true }).count()) {
       await p.getByLabel('New password', { exact: true }).fill(chosen)
       await btn(p, 'Change password').click()
     }
@@ -198,18 +197,18 @@ test('drop a file, watch it being read, and link it', async ({ browser }) => {
   await expect(card).toContainText('receipt.txt')
   await expect(card).not.toContainText('Reading...', { timeout: 30_000 })
   await expect(card).toContainText('Contact ' + jabber)
-  await btn(p, 'receipt.txt').click()
+  await link(p, 'receipt.txt').click()
   const drawer = p.getByRole('dialog', { name: 'receipt.txt' })
-  await expect(drawer).toContainText('Is this about this actor? ○○○ Not judged')
+  await expect(drawer).toContainText('Is this about ' + actor + '? ○○○ Not judged')
   await drawer
     .locator('.line', { hasText: 'Email address' })
-    .getByRole('button', { name: 'Add to profile' })
+    .getByRole('button', { name: 'Add to ' + actor })
     .click()
   await expect(drawer.locator('.line', { hasText: 'Email address' })).toContainText('On this profile')
   await btn(drawer, 'Check the file').click()
   await expect(drawer).toContainText('The file matches its hash')
   await btn(drawer, 'Link').click()
-  await p.getByLabel('Is this about this actor?').selectOption('HIGH')
+  await p.getByLabel('Is this about ' + actor + '?').selectOption('HIGH')
   await p.getByLabel('Why?').fill('It holds the contact address')
   await dialog(p).getByRole('button', { name: 'Link' }).click()
   await expect(drawer).toContainText('●●● High')
@@ -283,7 +282,7 @@ test('a chat is read, its speakers are named, and a picture shows', async ({ bro
   await p.locator('select[name=provenance_class]').selectOption('OPEN_GROUP')
   await btn(p, 'Add possible').click()
   await expect(p.locator('.tray .item')).not.toContainText('Reading...', { timeout: 30_000 })
-  await btn(p, 'talk.json').click()
+  await link(p, 'talk.json').click()
   const drawer = p.getByRole('dialog', { name: 'talk.json' })
   await expect(drawer.locator('.speaker')).toHaveCount(2)
   const who = drawer.getByLabel('Who is ' + actor)
@@ -312,6 +311,35 @@ test('a chat is read, its speakers are named, and a picture shows', async ({ bro
   await expect(card).toBeVisible()
   await expect(card).not.toContainText('Reading...', { timeout: 30_000 })
 })
+test('branding goes in together, is linked once read, and its kind can change', async ({ browser }) => {
+  const p = await signIn(browser, 'lead')
+  await p.goto(groupUrl + '?tab=branding')
+  await expect(p.getByText('No pictures yet')).toBeVisible()
+  const shade = 20 + Math.floor(Math.random() * 180)
+  await p
+    .getByLabel('Browse pictures')
+    .setInputFiles([picture('face.png', 120, 120, shade), picture('header.png', 600, 120, shade + 1)])
+  await expect(p.getByRole('dialog').getByRole('combobox', { name: 'Kind' }).nth(0)).toHaveValue('AVATAR')
+  await expect(p.getByRole('dialog').getByRole('combobox', { name: 'Kind' }).nth(1)).toHaveValue('BANNER')
+  await p.getByLabel('Linked', { exact: true }).check()
+  await p.getByLabel('How sure are you?').selectOption('MODERATE')
+  await p.getByLabel('Why?').fill('Both are on the page of the crew')
+  await btn(p, 'Add 2 pictures').click()
+  await expect(p.getByRole('dialog')).toHaveCount(0, { timeout: 60_000 })
+  await expect(btn(p, 'Branding 2')).toBeVisible()
+  const face = p.locator('.of-avatar .asset')
+  await expect(face).toContainText('Linked')
+  await expect
+    .poll(() => face.locator('img').first().evaluate((i: HTMLImageElement) => i.naturalWidth))
+    .toBeGreaterThan(0)
+  await btn(p, 'face').click()
+  await btn(dialog(p), 'Change branding').click()
+  await p.getByLabel('What does it show?').selectOption('LOGO')
+  await btn(p, 'Save').click()
+  await expect(p.getByRole('dialog')).toHaveCount(1)
+  await p.keyboard.press('Escape')
+  await expect(p.locator('.of-logo .asset')).toContainText('face')
+})
 test('a dump keeps what matches, and a link stays text', async ({ browser }) => {
   const p = await signIn(browser, 'lead')
   await p.goto(actorUrl)
@@ -327,7 +355,7 @@ test('a dump keeps what matches, and a link stays text', async ({ browser }) => 
   const card = p.locator('.tray .item', { hasText: 'Dump' }).filter({ hasNotText: 'Dump match' })
   await expect(card).toBeVisible()
   await expect(card).not.toContainText('Reading...', { timeout: 30_000 })
-  await card.getByRole('button', { name: 'members.csv' }).click()
+  await card.getByRole('link', { name: 'members.csv' }).click()
   await expect(dialog(p)).toContainText('3 rows read, 1 kept')
   await expect(dialog(p)).toContainText('Searched for')
   await expect(dialog(p)).not.toContainText('somebody.else')
@@ -341,7 +369,7 @@ test('a dump keeps what matches, and a link stays text', async ({ browser }) => 
   await p.getByLabel('Address').fill('http://board.example.test/thread/8')
   await p.getByLabel('Title').fill('Sale thread')
   await btn(p, 'Add possible').click()
-  await btn(p, 'Sale thread').click()
+  await link(p, 'Sale thread').click()
   await expect(dialog(p)).toContainText('hxxp://board[.]example[.]test/thread/8')
   await expect(p.locator('a[href^="http"]')).toHaveCount(0)
 })
@@ -353,7 +381,7 @@ test('seal an item, for good', async ({ browser }) => {
   await p.getByLabel('Why?').fill('The offer itself')
   await dialog(p).getByRole('button', { name: 'Seal' }).click()
   await expect(p.getByRole('dialog')).toHaveCount(0)
-  await btn(p, 'receipt.txt').click()
+  await link(p, 'receipt.txt').click()
   await expect(dialog(p)).toContainText('Sealed, locked until')
   await expect(btn(dialog(p), 'Edit')).toHaveCount(0)
   await p.keyboard.press('Escape')
@@ -374,7 +402,7 @@ test('say why sections were not assessed, and review the accounts', async ({ bro
     await btn(panel.locator('.gate', { hasText: name }), 'Not assessed, because...').click()
     await p.getByLabel('Why was it not assessed?').fill('Too little material so far')
     await btn(p, 'Mark not assessed').click()
-    await expect(panel.locator('.gatesdone')).toContainText('✓ ' + name)
+    await expect(panel.locator('.gatesdone')).toContainText(name + ': not assessed')
     expect(n).toBeLessThan(4)
   }
   await expect(panel).toContainText('Ready to submit')
@@ -517,7 +545,7 @@ test('an event with a profile and a plain name', async ({ browser }) => {
 test('somebody with less clearance sees less, and is told only what they may know', async ({ browser }) => {
   const p = await signIn(browser, 'lead')
   await p.goto(actorUrl + '?tab=evidence')
-  await btn(p, 'Sale thread').first().click()
+  await link(p, 'Sale thread').first().click()
   await btn(dialog(p), 'Edit').click()
   await p.locator('dialog select[name=classification]').selectOption('RED')
   await btn(p, 'Save item').click()

@@ -1,22 +1,35 @@
-import { useState } from 'react'
+import { useState, type DragEvent, type FormEvent } from 'react'
 import type * as T from '../contract/types'
 import {
   Action,
+  announce,
   Choice,
   Confidence,
   Confirm,
   date,
+  Dialog,
   Empty,
   Form,
   ItemLink,
+  ItemTitle,
+  keep,
+  KindIcon,
   Options,
   Panel,
   Popup,
+  type Problem,
+  ProblemNote,
+  problemOf,
+  reasons,
+  refresh,
   request,
+  short,
   TlpChip,
   useSession,
+  Why,
 } from './core'
-import { usable } from './Items'
+import { useIntake } from './Intake'
+import { dragged, excerpt, possible, Shot, usable } from './Items'
 const levels = ['LOW', 'MODERATE', 'HIGH']
 type Grade = Pick<T.Claim, 'confidence' | 'reliability' | 'credibility' | 'rationale'> & {
   basis?: T.Basis | null
@@ -28,7 +41,7 @@ export function GradeForm({
   done,
 }: {
   now: Grade
-  cap?: Pick<T.Claim, 'cap' | 'cap_reasons'>
+  cap?: Pick<T.Claim, 'cap' | 'cap_reasons' | 'to_raise'>
   path: string
   done: () => void
 }) {
@@ -64,6 +77,14 @@ export function GradeForm({
           {cap.cap_reasons.map((s) => (
             <p key={s}>{s}</p>
           ))}
+          {!!cap.to_raise.length && (
+            <>
+              <strong>What would raise it</strong>
+              {cap.to_raise.map((s) => (
+                <p key={s}>{s}</p>
+              ))}
+            </>
+          )}
         </div>
       )}
       <div className="grid">
@@ -128,12 +149,218 @@ function Edit({ c }: { c: T.Claim }) {
     </Popup>
   )
 }
-// The grade, and everything behind it.
-export function ClaimGrade({ c, write = false }: { c: T.Claim; write?: boolean }) {
-  const { label, user, reviewer } = useSession(),
-    root = '/claims/' + c.id
+// Chosen from what the profile holds, several at once. What nobody has judged yet is judged here, each by itself.
+function Attach({
+  c,
+  p,
+  items,
+  first,
+  close,
+}: {
+  c: T.Claim
+  p: T.ProfileRef
+  items: T.ItemCard[]
+  first?: string
+  close: () => void
+}) {
+  const { label } = useSession(),
+    intake = useIntake(),
+    free = items
+      .filter((i) => (usable(i) || possible(i)) && !c.items.some((x) => x.id === i.id))
+      .sort((x, y) => y.created_at.localeCompare(x.created_at)),
+    ready = free.filter(usable),
+    [chosen, choose] = useState(() =>
+      first ? [first] : free.length === 1 && ready.length ? [ready[0].id] : [],
+    ),
+    [q, find] = useState(''),
+    [errors, fail] = useState<Record<string, Problem>>({}),
+    [busy, work] = useState(false),
+    words = q.trim().toLowerCase(),
+    match = (i: T.ItemCard) =>
+      chosen.includes(i.id) || !words || (i.title + ' ' + i.excerpt).toLowerCase().includes(words),
+    judged = free.filter((i) => possible(i) && chosen.includes(i.id))
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    e.stopPropagation()
+    const v = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>,
+      left: Record<string, Problem> = {}
+    work(true)
+    for (const id of chosen) {
+      const i = free.find((x) => x.id === id)
+      if (!i) continue
+      try {
+        if (possible(i)) {
+          const reason = v['reason ' + id]
+          await request('/items/' + id + '/state', {
+            state: 'LINKED',
+            relevance: v['relevance ' + id],
+            reason,
+          })
+          keep(reasons('Link', p.id), reason, 3)
+        }
+        await request('/claims/' + c.id + '/items/' + id, { role: v.role, note: v.note }, 'PUT')
+      } catch (x) {
+        left[id] = problemOf(x)
+      }
+    }
+    fail(left)
+    choose(Object.keys(left))
+    await refresh()
+    work(false)
+    if (Object.keys(left).length) return
+    announce('Attached to ' + short(c.label))
+    close()
+  }
+  const add = () => {
+    close()
+    intake({ claim: c, profile: p })
+  }
+  if (!free.length)
+    return (
+      <>
+        <p>
+          {items.length
+            ? 'Everything on this profile is attached already.'
+            : 'Nothing has been added to this profile yet.'}
+        </p>
+        <button className="primary" onClick={add}>
+          Add evidence
+        </button>
+      </>
+    )
+  const row = (i: T.ItemCard) => {
+    const on = chosen.includes(i.id)
+    return (
+      <li key={i.id} className={on ? 'on' : ''}>
+        <label>
+          <input
+            type="checkbox"
+            checked={on}
+            disabled={i.processing === 'PENDING'}
+            onChange={() => choose(on ? chosen.filter((x) => x !== i.id) : [...chosen, i.id])}
+          />
+          <span>
+            <strong>
+              <ItemTitle title={i.title} />
+            </strong>
+            <span className="row metadata">
+              <KindIcon kind={i.kind} branding={i.branding} />
+              <small>{date(i.occurred_at ?? i.created_at)}</small>
+              {i.state === 'SEALED' && <small>{label('state', i.state)}</small>}
+              {i.processing === 'PENDING' && <small>Reading...</small>}
+            </span>
+            {i.excerpt && <span className={on ? 'pre' : 'one'}>{excerpt(i)}</span>}
+          </span>
+          {i.has_image && (
+            <span className={on ? 'plate' : 'thumb'}>
+              <Shot i={i} />
+            </span>
+          )}
+        </label>
+        {on && possible(i) && (
+          <div className="grid">
+            <label>
+              <span>
+                Is this about <bdi>{short(p.display_name)}</bdi>?
+              </span>
+              <select name={'relevance ' + i.id} required defaultValue="">
+                <option value="">Choose confidence</option>
+                <Options group="confidence" />
+              </select>
+            </label>
+            <Why name={'reason ' + i.id} from={reasons('Link', p.id)} />
+          </div>
+        )}
+        <ProblemNote error={errors[i.id]} />
+      </li>
+    )
+  }
   return (
-    <Popup title={c.label} label={<Confidence value={c.confidence} />}>
+    <form onSubmit={(e) => void save(e)} className="stack">
+      <fieldset disabled={busy} className="stack">
+        <legend className="hidden">Evidence</legend>
+        {free.length > 5 && (
+          <input
+            type="search"
+            aria-label="Search evidence"
+            placeholder="Search evidence"
+            value={q}
+            onChange={(e) => find(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.preventDefault()
+            }}
+          />
+        )}
+        <div className="attach" role="group" aria-label="Evidence to attach">
+          {[ready, free.filter(possible)].map((rows, n) => {
+            const shown = rows.filter(match)
+            return (
+              shown.length > 0 && (
+                <div key={n}>
+                  {(n > 0 || ready.length < free.length) && (
+                    <h3>{n ? 'Possible, not accepted yet' : 'Linked or sealed'}</h3>
+                  )}
+                  <ul>{shown.map(row)}</ul>
+                </div>
+              )
+            )
+          })}
+          {!free.some(match) && <Empty clear={() => find('')}>No results</Empty>}
+        </div>
+        <div className="grid">
+          <label>
+            Role
+            <select name="role">
+              <option value="SUPPORTS">Supports</option>
+              <option value="CONTRADICTS">Contradicts</option>
+            </select>
+          </label>
+          <label>
+            Note
+            <input name="note" />
+          </label>
+        </div>
+        <div className="row">
+          <button className="primary" disabled={!chosen.length} aria-busy={busy}>
+            {judged.length ? 'Accept and attach' : 'Attach evidence'}
+          </button>
+          <button type="button" onClick={add}>
+            New file, text or link
+          </button>
+        </div>
+      </fieldset>
+    </form>
+  )
+}
+function Support({ c, p, items }: { c: T.Claim; p: T.ProfileRef; items: T.ItemCard[] }) {
+  return (
+    <Popup roomy title={'Evidence for ' + short(c.label)} label="Add support">
+      {(close) => <Attach c={c} p={p} items={items} close={close} />}
+    </Popup>
+  )
+}
+// The grade, and everything behind it.
+export function ClaimGrade({
+  c,
+  write = false,
+  p,
+  items,
+  label: words,
+  step,
+}: {
+  c: T.Claim
+  write?: boolean
+  p?: T.ProfileRef
+  items?: T.ItemCard[]
+  label?: string
+  step?: string
+}) {
+  const { label, user, reviewer } = useSession(),
+    root = '/claims/' + c.id,
+    // The form below says both beside the choice they limit.
+    said = write && c.cap !== 'HIGH'
+  return (
+    <Popup title={c.label} step={step} label={words ?? <Confidence value={c.confidence} />}>
       {(close) => (
         <>
           <p className="pre">{c.value}</p>
@@ -170,6 +397,7 @@ export function ClaimGrade({ c, write = false }: { c: T.Claim; write?: boolean }
                   </div>
                 ))}
                 {!rows.length && <p>Nothing supports this yet</p>}
+                {role === 'SUPPORTS' && write && p && items && <Support c={c} p={p} items={items} />}
               </div>
             ) : null
           })}
@@ -180,7 +408,7 @@ export function ClaimGrade({ c, write = false }: { c: T.Claim; write?: boolean }
               <p>{c.contradiction_note}</p>
             </div>
           )}
-          {!!c.cap_reasons.length && (
+          {!said && !!c.cap_reasons.length && (
             <div>
               <h3>What is holding it here</h3>
               {c.cap_reasons.map((s) => (
@@ -188,7 +416,7 @@ export function ClaimGrade({ c, write = false }: { c: T.Claim; write?: boolean }
               ))}
             </div>
           )}
-          {!!c.to_raise.length && (
+          {!said && !!c.to_raise.length && (
             <div>
               <h3>What would raise it</h3>
               {c.to_raise.map((s) => (
@@ -224,27 +452,78 @@ export function ClaimRow({
   a,
   items = [],
   write = false,
+  first = false,
 }: {
   c: T.Claim
   a: T.ProfileRef
   items?: T.ItemCard[]
   write?: boolean
+  first?: boolean
 }) {
   const { label } = useSession(),
     root = '/claims/' + c.id,
-    available = items.filter((i) => usable(i) && !c.items.some((x) => x.id === i.id))
+    intake = useIntake(),
+    [over, hover] = useState(false),
+    [card, take] = useState<string>(),
+    supported = c.items.some((i) => i.role === 'SUPPORTS' && ['LINKED', 'SEALED'].includes(i.state))
+  function drop(e: DragEvent) {
+    e.preventDefault()
+    hover(false)
+    const files = [...e.dataTransfer.files],
+      text = e.dataTransfer.getData('text'),
+      id = e.dataTransfer.getData(dragged)
+    if (items.some((i) => i.id === id)) take(id)
+    else if (files.length || text) intake({ files, text: files.length ? '' : text, claim: c, profile: a })
+  }
   return (
-    <article className="claim">
+    // Evidence that is dropped here is asked about, accepted and attached in one go.
+    <article
+      className={over ? 'claim drag' : 'claim'}
+      data-takes={write || undefined}
+      onDragOver={
+        write
+          ? (e) => {
+              e.preventDefault()
+              e.dataTransfer.dropEffect = 'copy'
+              hover(true)
+            }
+          : undefined
+      }
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hover(false)
+      }}
+      onDrop={write ? drop : undefined}
+    >
       <div className="between">
         <strong>{c.label}</strong>
-        <ClaimGrade c={c} write={write} />
+        <ClaimGrade c={c} write={write} p={a} items={items} step={first ? 'claims_graded' : undefined} />
       </div>
       <p className="pre">{c.value}</p>
+      {(['SUPPORTS', 'CONTRADICTS'] as const).map((role) => {
+        const rows = c.items.filter((i) => i.role === role)
+        return (
+          rows.length > 0 && (
+            <div className="rests" key={role}>
+              {role === 'SUPPORTS' ? 'Rests on' : 'Contradicted by'}{' '}
+              {rows.slice(0, 3).map((i) => (
+                <span key={i.id}>
+                  <ItemLink i={i} /> ({label('state', i.state)})
+                </span>
+              ))}
+              {rows.length > 3 && <span>and {rows.length - 3} more</span>}
+            </div>
+          )
+        )
+      })}
+      {card && (
+        <Dialog roomy title={'Evidence for ' + short(c.label)} close={() => take(undefined)}>
+          <Attach c={c} p={a} items={items} first={card} close={() => take(undefined)} />
+        </Dialog>
+      )}
       <div className="row">
         {a.classification !== c.classification && <TlpChip value={c.classification} />}
         {c.stance && <span className="chip">{label('stance', c.stance)}</span>}
-        {!c.items.some((i) => i.role === 'SUPPORTS' && ['LINKED', 'SEALED'].includes(i.state)) &&
-          !c.hidden_items && <small>Nothing supports this yet</small>}
+        {!supported && !c.hidden_items && <small>Nothing supports this yet</small>}
         {c.has_open_contradiction && <small className="due">Contradicted</small>}
         {c.stale && <small className="due">Stale</small>}
         {c.may_raise && <small>Could be raised</small>}
@@ -255,45 +534,11 @@ export function ClaimRow({
         )}
         {write && (
           <>
-            <Popup title={'Evidence for ' + c.label} label="Add support">
-              {(close) =>
-                available.length ? (
-                  <Form
-                    label="Attach evidence"
-                    save={(v) => request(root + '/items/' + v.item, { role: v.role, note: v.note }, 'PUT')}
-                    done={close}
-                  >
-                    <label>
-                      Evidence
-                      <select name="item" required>
-                        {available.length > 1 && <option value="">Choose evidence</option>}
-                        {available.map((i) => (
-                          <option key={i.id} value={i.id}>
-                            {i.title}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      Role
-                      <select name="role">
-                        <option value="SUPPORTS">Supports</option>
-                        <option value="CONTRADICTS">Contradicts</option>
-                      </select>
-                    </label>
-                    <label>
-                      Note
-                      <input name="note" />
-                    </label>
-                  </Form>
-                ) : (
-                  <p>Link or seal another item first.</p>
-                )
-              }
-            </Popup>
+            <Support c={c} p={a} items={items} />
+            {supported && !c.confidence && <ClaimGrade c={c} write p={a} items={items} label="Grade" />}
             {c.stale && <Action doIt={() => request(root + '/current', {})}>Mark current</Action>}
             {c.has_open_contradiction && (
-              <Popup title="Contradiction" label="Address contradiction">
+              <Popup title="Contradiction" label="Address contradiction" step="contradictions">
                 {(close) => (
                   <Form label="Save note" done={close} save={(v) => request(root, v, 'PATCH')}>
                     <label>
@@ -310,69 +555,90 @@ export function ClaimRow({
     </article>
   )
 }
+function AddClaim({ p }: { p: T.ProfileCard }) {
+  const { user, meta } = useSession(),
+    [section, set] = useState('OVERVIEW')
+  return (
+    <Form
+      label="Add claim"
+      save={(v) => request('/profiles/' + p.id + '/claims', { ...v, key_judgement: !!v.key_judgement })}
+    >
+      <div className="grid">
+        <label>
+          Label
+          <input required name="label" maxLength={120} placeholder="Role" />
+        </label>
+        <label>
+          Value
+          <input required name="value" placeholder="Sells panel access" />
+        </label>
+      </div>
+      <div className="row">
+        <label>
+          Section
+          <select name="section" value={section} onChange={(e) => set(e.target.value)}>
+            <Options
+              group="section"
+              values={Object.keys(meta.labels.section).filter(
+                (s) =>
+                  !['BEHAVIOUR', 'IDEOLOGY', 'IDENTITY'].includes(s) ||
+                  user.sections.some((mine) => mine === s),
+              )}
+            />
+          </select>
+        </label>
+        {section === 'IDEOLOGY' && (
+          <Choice group="stance" title="Stance" values={['STATED', 'INFERRED']} initial="STATED" />
+        )}
+        <label>
+          <input type="checkbox" name="key_judgement" />
+          Key judgement
+        </label>
+      </div>
+    </Form>
+  )
+}
 export function Claims({ a }: { a: T.ProfilePage }) {
   const p = a.profile,
-    { label, user, meta } = useSession(),
-    [section, set] = useState('OVERVIEW'),
-    groups = Map.groupBy(a.claims, (c) => (c.key_judgement ? 'key' : c.section)) as Map<string, T.Claim[]>
+    { label, meta } = useSession(),
+    [adding, add] = useState(false),
+    groups = Map.groupBy(a.claims, (c) => (c.key_judgement ? 'key' : c.section)) as Map<string, T.Claim[]>,
+    order = ['key', ...Object.keys(meta.labels.section)],
+    ungraded = order.flatMap((k) => groups.get(k) ?? []).find((c) => !c.confidence)
   return (
     <>
-      {['key', ...Object.keys(meta.labels.section)].map(
+      {p.can_write ? (
+        a.claims.length && !adding ? (
+          <button onClick={() => add(true)}>Add claim</button>
+        ) : (
+          <Panel
+            title="Add claim"
+            action={a.claims.length > 0 && <button onClick={() => add(false)}>Close</button>}
+          >
+            <div className="pad">
+              <AddClaim p={p} />
+            </div>
+          </Panel>
+        )
+      ) : (
+        !a.claims.length && <Empty>No claims yet</Empty>
+      )}
+      {order.map(
         (k) =>
           groups.has(k) && (
             <Panel key={k} title={k === 'key' ? 'Key judgements' : label('section', k)}>
               {groups.get(k)!.map((c) => (
-                <ClaimRow key={c.id} c={c} a={p} items={a.items} write={p.can_write} />
+                <ClaimRow
+                  key={c.id}
+                  c={c}
+                  a={p}
+                  items={a.items}
+                  write={p.can_write}
+                  first={c === ungraded}
+                />
               ))}
             </Panel>
           ),
-      )}
-      {p.can_write ? (
-        <Panel title="Add claim">
-          <div className="pad">
-            <Form
-              label="Add claim"
-              save={(v) =>
-                request('/profiles/' + p.id + '/claims', { ...v, key_judgement: !!v.key_judgement })
-              }
-            >
-              <div className="grid">
-                <label>
-                  Label
-                  <input required name="label" maxLength={120} />
-                </label>
-                <label>
-                  Value
-                  <input required name="value" />
-                </label>
-              </div>
-              <div className="row">
-                <label>
-                  Section
-                  <select name="section" value={section} onChange={(e) => set(e.target.value)}>
-                    <Options
-                      group="section"
-                      values={Object.keys(meta.labels.section).filter(
-                        (s) =>
-                          !['BEHAVIOUR', 'IDEOLOGY', 'IDENTITY'].includes(s) ||
-                          user.sections.some((mine) => mine === s),
-                      )}
-                    />
-                  </select>
-                </label>
-                {section === 'IDEOLOGY' && (
-                  <Choice group="stance" title="Stance" values={['STATED', 'INFERRED']} initial="STATED" />
-                )}
-                <label>
-                  <input type="checkbox" name="key_judgement" />
-                  Key judgement
-                </label>
-              </div>
-            </Form>
-          </div>
-        </Panel>
-      ) : (
-        !a.claims.length && <Empty>No claims yet</Empty>
       )}
     </>
   )

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { btn, login, open } from './helpers'
+import { btn, link, login, open } from './helpers'
 test('slow, failed, retried, empty and concealed responses', async ({ page: p }) => {
   await login(p)
   let release!: () => void
@@ -58,7 +58,8 @@ test('recovery code and mandatory password change', async ({ page: p }) => {
   await p.getByLabel('Password').fill('DEMO ONLY')
   await p.getByLabel('Recovery code').fill('DEMO-RECOVERY')
   await btn(p, 'Sign in').click()
-  await p.getByLabel('Current password').fill('DEMO ONLY')
+  // It was typed a moment ago, so it is not asked for again.
+  await expect(p.getByLabel('Current password')).toHaveCount(0)
   await p.getByLabel('New password', { exact: true }).fill('DEMO ONLY NEW')
   await btn(p, 'Change password').click()
   await expect(p.locator('h1')).toHaveText('Home')
@@ -66,7 +67,7 @@ test('recovery code and mandatory password change', async ({ page: p }) => {
 test('drawer survives reload, shows defanged text and returns keyboard focus', async ({ page: p }) => {
   await login(p)
   await open(p, 'bit_forge')
-  await btn(p, 'Forum announcement').click()
+  await link(p, 'Forum announcement').click()
   await expect(p).toHaveURL(/item=/)
   await p.reload()
   await expect(p.getByRole('dialog')).toContainText('hxxps://board[.]example/thread/8')
@@ -125,11 +126,11 @@ test('policy validation and one-time credentials', async ({ page: p }) => {
 test('sealing locks an item and removes state actions', async ({ page: p }) => {
   await login(p)
   await open(p, 'bit_forge')
-  await btn(p, 'desk_02.webp').click()
+  await link(p, 'desk_02.webp').click()
   const drawer = p.getByRole('dialog', { name: 'desk_02.webp' })
   await drawer.getByRole('button', { name: 'Seal' }).click()
   const decision = p.getByRole('dialog', { name: 'Seal', exact: true })
-  await decision.getByLabel('Is this about this actor?').selectOption('MODERATE')
+  await decision.getByLabel('Is this about bit_forge?').selectOption('MODERATE')
   await decision.getByLabel('Why?').fill('Documented original image')
   await decision.getByRole('button', { name: 'Seal' }).click()
   await expect(drawer).toContainText('Sealed, locked until')

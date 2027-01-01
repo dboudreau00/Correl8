@@ -42,7 +42,7 @@ test('what is missing comes first, and the panel leaves the page in view', async
     .click()
   await p.getByLabel('Why was it not assessed?').fill('Only three short messages')
   await btn(p, 'Mark not assessed').click()
-  await expect(panel.locator('.gatesdone')).toContainText('✓ Typing signature')
+  await expect(panel.locator('.gatesdone')).toContainText('Typing signature: not assessed')
   await btn(p, 'Writing').click()
   await expect(p.locator('.skipped')).toContainText('Only three short messages')
 })
@@ -89,7 +89,8 @@ test('closing the code question leaves the form and says why nothing happened', 
 test('reading is polled until it ends, and a failure ends it too', async ({ page: p }) => {
   await login(p)
   await open(p, 'glass_finch')
-  const item = /\/api\/v1\/items\/[0-9a-f-]{36}$/
+  // Waiting is not opening: only the state of the reading is asked for, which the ledger does not record.
+  const item = /\/api\/v1\/items\/[0-9a-f-]{36}\/processing$/
   let asked = 0
   p.on('request', (r) => {
     if (r.method() === 'GET' && item.test(r.url())) asked++
@@ -128,9 +129,10 @@ test('several files go in together, and a refused one does not send the others t
   await p.getByLabel('Browse files').setInputFiles([file('b.txt'), file('a.txt'), file('c.txt')])
   await btn(p, 'Add 3 possibles').click()
   await expect(p.getByRole('alert')).toContainText('Already on this profile')
-  await expect(p.getByRole('dialog').locator('li')).toHaveText(['a.txt', 'c.txt'])
+  await expect(p.getByRole('dialog').locator('li')).toHaveCount(1)
+  await expect(p.getByRole('dialog').getByRole('status')).toHaveText('2 saved, 1 left')
   await p.keyboard.press('Escape')
-  await expect(p.locator('.tray .item')).toHaveCount(2)
+  await expect(p.locator('.tray .item')).toHaveCount(3)
 })
 test('the lists ask once, and typing asks once', async ({ page: p }) => {
   await login(p)

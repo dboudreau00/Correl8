@@ -18,6 +18,7 @@ import {
   Popup,
   ProfileLink,
   ProfileSelect,
+  refresh,
   request,
   StateChip,
   Table,
@@ -26,6 +27,7 @@ import {
   useAction,
   useSession,
 } from './core'
+import { CreateProfile } from './Registry'
 function dates(from: string | null, to: string | null) {
   return from || to ? (from ? date(from) : 'Unknown') + ' to ' + (to ? date(to) : 'present') : 'No dates'
 }
@@ -304,6 +306,38 @@ function AddTie({ p }: { p: T.ProfileCard }) {
     </Popup>
   )
 }
+// A name that turns out to have a profile, or gets one. The tie keeps its claim and its evidence.
+function Connect({ r, close }: { r: T.Relationship; close: () => void }) {
+  const [making, make] = useState(false),
+    kind = r.other.kind ?? undefined,
+    join = (other_id: string) => request('/relationships/' + r.id, { other_id }, 'PATCH')
+  return (
+    <>
+      <Form label="Connect" done={close} save={(v) => join(v.other_id)}>
+        <p>
+          Which profile is <code>{r.other.name}</code>?
+        </p>
+        <label>
+          Profile
+          <ProfileSelect label="Profile" name="other_id" kind={kind} required />
+        </label>
+      </Form>
+      <button onClick={() => make(true)}>New {kind === 'GROUP' ? 'group' : 'actor'}</button>
+      {making && (
+        <CreateProfile
+          kind={kind ?? 'INDIVIDUAL'}
+          name={r.other.name}
+          close={() => make(false)}
+          created={async (p) => {
+            await join(p.id)
+            close()
+            await refresh()
+          }}
+        />
+      )}
+    </>
+  )
+}
 function EditTie({ r }: { r: T.Relationship }) {
   const path = '/relationships/' + r.id
   return (
@@ -341,6 +375,11 @@ function EditTie({ r }: { r: T.Relationship }) {
           </Form>
         )}
       </Popup>
+      {!r.other.id && (
+        <Popup label="Connect to a profile" title="Connect to a profile">
+          {(close) => <Connect r={r} close={close} />}
+        </Popup>
+      )}
       <Confirm label="Remove" title="Remove tie" doIt={() => request(path, undefined, 'DELETE')}>
         The tie to <code>{r.other.name}</code> goes, and its claim is withdrawn. If it has only ended, give
         it an end date instead.
@@ -350,18 +389,34 @@ function EditTie({ r }: { r: T.Relationship }) {
 }
 function Import({ p }: { p: T.ProfileCard }) {
   const [source, set] = useState('ROSTER'),
+    [text, write] = useState(''),
     { meta, label } = useSession(),
     nav = useNavigate()
+  async function start(body: Record<string, string>) {
+    const batch = await request<T.ImportBatch>('/profiles/' + p.id + '/imports', body)
+    nav('/imports/' + batch.id)
+  }
   return (
-    <Popup label="Import" title="Import group map" primary>
+    <Popup label="Import" title="Import group map" primary step="groups">
       {(close) => (
         <Form
           label="Review import"
           done={close}
-          save={async (v) => {
-            const batch = await request<T.ImportBatch>('/profiles/' + p.id + '/imports', filled(v))
-            nav('/imports/' + batch.id)
-          }}
+          save={(v) => start(filled(v))}
+          after={(e) =>
+            source === 'ROSTER' &&
+            p.kind === 'GROUP' &&
+            /no names were found/i.test(e.message) && (
+              <Action
+                doIt={async () => {
+                  await start({ source: 'STAFF_LIST', text })
+                  close()
+                }}
+              >
+                Read it as a staff list
+              </Action>
+            )
+          }
         >
           <label>
             Source
@@ -387,6 +442,8 @@ function Import({ p }: { p: T.ProfileCard }) {
             <textarea
               name="text"
               rows={8}
+              value={text}
+              onChange={(e) => write(e.target.value)}
               required
               className="mono"
               placeholder={source === 'ROSTER' ? 'name,role,jabber' : undefined}

@@ -39,6 +39,7 @@ code, `POST /auth/confirm`, then repeat the request.
 | GET | `/profiles/{id}` | | `ProfilePage` |
 | PATCH | `/profiles/{id}` | any of `display_name, summary, subject_basis, status, roles, languages, tags, classification, visibility, owner_id, avatar_item_id, first_seen, last_seen` | 204 |
 | GET | `/profiles/{id}/avatar` | | image |
+| GET | `/profiles/{id}/branding` | | `Branding`: avatars, logos, banners, thread designs, advertisements and sites, with look-alikes |
 | GET | `/profiles/{id}/timeline` | | `TimelineEntry[]`, newest first |
 | GET | `/profiles/{id}/network` | `depth` 1 or 2 | `Network` |
 | GET | `/profiles/{id}/history` | `limit, offset` | `Page<LedgerRow>` |
@@ -63,14 +64,16 @@ code, `POST /auth/confirm`, then repeat the request.
 
 | Method | Path | Body or query | Returns |
 |---|---|---|---|
-| GET | `/items` | `state, kind, profile_id, q, mine, expiring` | `Page<ItemCard & {profile}>` |
-| POST | `/profiles/{id}/items/upload` | multipart: `file, kind` (`IMAGE, CHAT, DUMP, FILE`)`, title?, description?, occurred_at?, source_url?, classification?, provenance_class?, authority?, password?` | `ItemCard`, `processing: "PENDING"`. 451 `declaration_needed`. 409 when the profile already has the file |
-| POST | `/profiles/{id}/items/text` | `{title, body, occurred_at?, written_by_subject?, provenance_class?}` | `ItemCard` |
-| POST | `/profiles/{id}/items/link` | `{url, title?, note?}` | `ItemCard` |
+| GET | `/items` | `state, kind, profile_id, q, mine, expiring, added_from, added_to, branding` (a `BrandingKind`, or `any`) | `Page<ItemCard & {profile}>` |
+| POST | `/profiles/{id}/items/upload` | multipart: `file, kind` (`IMAGE, CHAT, DUMP, FILE`)`, title?, description?, occurred_at?, source_url?, classification?, provenance_class?, authority?, password?, branding?` (`BrandingKind`, for an `IMAGE` only) | `ItemCard`, `processing: "PENDING"`. 451 `declaration_needed`. 409 with `existing` when the profile already has the file |
+| POST | `/profiles/{id}/items/text` | `{title?, body, occurred_at?, written_by_subject?, provenance_class?, source_url?}` | `ItemCard`. No title: the first line, at most 80 characters |
+| POST | `/profiles/{id}/items/link` | `{url, title?, note?, force?}` | `ItemCard`. 409 with `existing` when the profile has that address, unless `force` |
 | GET | `/items/{id}` | | `ItemDetail`. Poll every 2 s while `processing` is `PENDING` |
-| PATCH | `/items/{id}` | `{title?, description?, pinned?, occurred_at?, classification?, written_by_subject?}` | sealed items accept `pinned` only |
+| PATCH | `/items/{id}` | `{title?, description?, pinned?, occurred_at?, classification?, written_by_subject?, branding?, kind?, provenance_class?, authority?, source_url?}` | sealed items accept `pinned` and `branding` only. `branding: null` takes a picture off the Branding tab. A new `kind` has the file read again |
+| GET | `/items/{id}/processing` | | `{processing, processing_note}`. For polling: it is not recorded as opening the item |
+| POST | `/items/{id}/move` | `{profile_id, reason}` | `{item: ItemCard, lowered: string[], identifiers_removed: string[]}`. It arrives as a possible, because it has to be judged for the new profile. The old profile loses the identifiers read from it. Not for sealed items |
 | POST | `/items/{id}/state` | `{state: "LINKED" \| "RULED_OUT" \| "POSSIBLE", relevance?, reason}` | `{item: ItemCard, lowered: string[]}`: labels of claims that dropped |
-| POST | `/items/{id}/seal` | `{days?, relevance?, reason?, accept_third_party_data?}` | `ItemCard`. A dump needs the last flag |
+| POST | `/items/{id}/seal` | `{days?, relevance?, reason?, accept_third_party_data?}` | `ItemCard`. 409 `third_party_data` without the last flag for a dump, and for any file that is an archive, was a dump or has not been read |
 | POST | `/items/{id}/retention` | `{until, reason}` | |
 | POST | `/items/purge` ⟲ | `{ids, reason}` | `{purged: number, refused: {id, why}[]}` |
 | POST | `/items/{id}/verify` | | `{matches: boolean}` |
@@ -93,7 +96,7 @@ code, `POST /auth/confirm`, then repeat the request.
 | POST | `/claims/{id}/current` | | `Claim`. Clears `stale` |
 | POST | `/claims/{id}/withdraw` | `{reason}` | 204 |
 | POST | `/profiles/{id}/relationships` | `{type, direction, other_id?, other_name?, role?, valid_from?, valid_to?, item_ids?}` | `Relationship` with its own ungraded claim |
-| PATCH, DELETE | `/relationships/{id}` | `{role?, valid_from?, valid_to?, suggested?: false}` | `suggested: false` accepts a suggestion |
+| PATCH, DELETE | `/relationships/{id}` | `{role?, valid_from?, valid_to?, suggested?: false, other_id?}` | `suggested: false` accepts a suggestion. `other_id` joins an end that is only a name to its profile |
 | POST | `/profiles/{id}/imports` | `{source, item_id?, text?, person?}` | `ImportBatch` |
 | GET | `/imports/{id}` | | `ImportBatch` |
 | PUT | `/imports/{id}/decisions` | `{parties?: {id, decision, profile_id?}[], ties?: {id, decision}[]}` | `ImportBatch` |
@@ -134,6 +137,11 @@ code, `POST /auth/confirm`, then repeat the request.
 | GET | `/versions/{id}` | | `VersionDetail` |
 | POST | `/versions/{id}/review` ⟲ | `{decision, note}` | `Version` |
 | POST | `/versions/{id}/reports` | `{type, include: ("BEHAVIOUR" \| "IDEOLOGY")[], include_reason?}` | `ReportRow` |
+| GET | `/versions/{id}/report-options` | | `ReportOptions` |
+| POST | `/versions/{id}/reports/custom` | `CustomReport` | `ReportRow`. 400 with `reasons`, 409 when the version is out of date |
+| POST | `/profiles/{id}/versions/working` | | `Version`, for a custom report from unfinished work. It is watermarked |
+| GET, POST | `/report-templates` | `{name, parts, recipient, introduction, appendix_kinds, shared, share_words?}` | `ReportTemplate[]`, `ReportTemplate`. 400 when a shared one has a recipient or an introduction without `share_words: true` |
+| DELETE | `/report-templates/{id}` | | 204 |
 | POST | `/profiles/{id}/reports/working` | | `ReportRow`, watermarked |
 | GET | `/reports` | `profile_id, type, superseded, q` | `Page<ReportRow>` |
 | GET | `/reports/{id}/download` | | the file |

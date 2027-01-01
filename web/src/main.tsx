@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useMemo, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Route, Routes, useNavigate, useLocation } from 'react-router'
 import { QueryClientProvider, useQuery } from '@tanstack/react-query'
@@ -19,6 +19,8 @@ import {
   request,
   TlpChip,
   ItemTitle,
+  plain,
+  refresh,
   useData,
   useDebounce,
   useParamsState,
@@ -26,24 +28,40 @@ import {
   urlFor,
   ProfileLink,
   ItemLink,
-  age,
   date,
   Identifier,
   KindIcon,
   type Slot,
   failure,
+  kept,
+  type Next,
+  Age,
+  useTitle,
   type Problem,
 } from './core'
 import './style.css'
 import { Registry, CreateProfile } from './Registry'
 import { Profile } from './Profile'
-import { excerpt, ItemDrawer } from './Items'
+import { Intake, useIntake } from './Intake'
+import { excerpt, ItemDrawer, Line, uncounted, Undoing } from './Items'
 import { Events, EventPage, NewEvent, Evidence } from './Queues'
 import { Reports, Review } from './Reports'
+import { ReportBuilder } from './ReportBuilder'
 import { ImportPage } from './Groups'
 import { ComparePage } from './Analysis'
 import { Users, Activity, Settings } from './Admin'
 import { Password, Theme } from './Account'
+// A file that misses its place must never take the page away. What can take it says so after this.
+for (const name of ['dragover', 'drop'] as const)
+  window.addEventListener(
+    name,
+    (e) => {
+      if (!e.dataTransfer?.types.includes('Files')) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'none'
+    },
+    true,
+  )
 // Words that start with a letter, two at most: "Ana Moss (demo)" is AM.
 const initials = (name: string) =>
   (name.match(/(?<=^|\s)\p{L}/gu) ?? ['?']).slice(0, 2).join('').toUpperCase()
@@ -60,6 +78,7 @@ function Logo() {
   )
 }
 function Credentials({ recover, email }: { recover: boolean; email?: string }) {
+  const [shown, show] = useState(false)
   return (
     <>
       <label>
@@ -75,8 +94,16 @@ function Credentials({ recover, email }: { recover: boolean; email?: string }) {
       </label>
       <label>
         Password
-        <input type="password" name="password" autoComplete="current-password" required />
+        <input
+          type={shown ? 'text' : 'password'}
+          name="password"
+          autoComplete="current-password"
+          required
+        />
       </label>
+      <button type="button" className="text" onClick={() => show(!shown)}>
+        {shown ? 'Hide password' : 'Show password'}
+      </button>
       <label>
         {recover ? 'Recovery code' : 'Code'}
         <input
@@ -86,20 +113,28 @@ function Credentials({ recover, email }: { recover: boolean; email?: string }) {
           inputMode={recover ? 'text' : 'numeric'}
           pattern={recover ? undefined : '[0-9]{6}'}
           autoComplete="one-time-code"
+          aria-describedby="code-help"
         />
       </label>
+      <small id="code-help">
+        {recover
+          ? 'One of the codes you were given with your account'
+          : '6 digits from your authenticator app'}
+      </small>
     </>
   )
 }
 function Login({ forced = false }: { forced?: boolean }) {
   const [change, set] = useState(forced || sessionStorage.change === 'true'),
     [recover, toggle] = useState(false),
+    // Typed a moment ago, so the change does not ask for it again. It is never kept anywhere else.
+    [typed, type] = useState<string>(),
     nav = useNavigate()
+  useTitle(change ? 'Choose a new password' : 'Sign in')
   const finish = () => {
     cache.clear()
-    sessionStorage.removeItem('change')
     const dest = sessionStorage.returnTo
-    sessionStorage.removeItem('returnTo')
+    sessionStorage.clear()
     nav(dest?.startsWith('/') && !dest.startsWith('//') ? dest : '/', { replace: true })
   }
   return (
@@ -109,11 +144,12 @@ function Login({ forced = false }: { forced?: boolean }) {
         <h1>{change ? 'Choose a new password' : 'Sign in'}</h1>
         {change ? (
           <>
-            <Password done={finish} />
+            <Password done={finish} current={typed} />
             <button
               className="text"
               onClick={() => {
                 sessionStorage.removeItem('change')
+                type(undefined)
                 set(false)
               }}
             >
@@ -127,8 +163,10 @@ function Login({ forced = false }: { forced?: boolean }) {
               quiet
               save={async (v) => {
                 const me = await request<T.Me>('/auth/sign-in', v)
-                if (me.user.must_change_password) set(true)
-                else finish()
+                if (me.user.must_change_password) {
+                  type(v.password)
+                  set(true)
+                } else finish()
               }}
             >
               <Credentials recover={recover} />
@@ -223,7 +261,6 @@ function Results({
   close?: () => void
 }) {
   const r = useHits(q),
-    nav = useNavigate(),
     { write } = useSession(),
     { change } = useParamsState()
   const long = isPaste(q)
@@ -244,18 +281,24 @@ function Results({
     return { id: 'hit' + i, selected: i === active }
   }
   function option(content: Slot, to?: string, click?: () => void) {
-    const i = n++
-    return (
+    const i = n++,
+      shared = {
+        id: full ? undefined : 'hit' + i,
+        role: full ? undefined : 'option',
+        'aria-selected': full ? undefined : i === active,
+        className: 'hit',
+      }
+    return to ? (
+      <Link key={i} {...shared} to={to} onClick={(e) => plain(e) && close?.()}>
+        {content}
+      </Link>
+    ) : (
       <button
         key={i}
-        id={full ? undefined : 'hit' + i}
-        role={full ? undefined : 'option'}
-        aria-selected={full ? undefined : i === active}
-        className="hit"
+        {...shared}
         onClick={() => {
           close?.()
-          if (to) nav(to)
-          else click?.()
+          click?.()
         }}
       >
         {content}
@@ -354,6 +397,28 @@ function Results({
   )
 }
 
+const opened = () => kept<T.ProfileRef>('opened')
+function Recent({ active, close }: { active: number; close: () => void }) {
+  return (
+    <div role="group" aria-label="Recently opened">
+      <h3 aria-hidden="true">Recently opened</h3>
+      {opened().map((p, i) => (
+        <Link
+          key={p.id}
+          id={'hit' + i}
+          role="option"
+          aria-selected={i === active}
+          className="hit"
+          to={urlFor(p)}
+          onClick={(e) => plain(e) && close()}
+        >
+          <code>{p.display_name}</code>
+          <TlpChip value={p.classification} />
+        </Link>
+      ))}
+    </div>
+  )
+}
 function useQueryIds(q: string, long: boolean) {
   return useQuery<T.IdentifierHit[], Problem>({
     queryKey: ['identifiers', q],
@@ -367,7 +432,9 @@ function Search() {
     [active, pick] = useState(-1),
     ref = useRef<HTMLInputElement>(null),
     s = useDebounce(q.trim()),
-    show = open && s.length >= 2
+    recent = !q && open && opened().length > 0,
+    show = (open && s.length >= 2) || recent,
+    { params, change } = useParamsState()
   function input(v: string) {
     set(v)
     toggle(true)
@@ -375,7 +442,25 @@ function Search() {
   }
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
-      if (document.querySelector('dialog[open]')) return
+      const over = [...document.querySelectorAll('dialog[open]')]
+      // From an item that stands open, searching on means leaving it.
+      if (
+        over.length === 1 &&
+        over[0].matches('.drawer') &&
+        params.item &&
+        e.key === 'k' &&
+        (e.ctrlKey || e.metaKey)
+      ) {
+        e.preventDefault()
+        change({ item: '' })
+        const wait = (n: number) =>
+          setTimeout(() => {
+            if (document.querySelector('dialog[open]') && n) wait(n - 1)
+            else ref.current?.focus()
+          }, 20)
+        return void wait(25)
+      }
+      if (over.length) return
       if (
         (e.key === '/' && !(e.target as Element).matches('input,textarea,select,[contenteditable]')) ||
         (e.key === 'k' && (e.ctrlKey || e.metaKey))
@@ -387,8 +472,21 @@ function Search() {
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
-  }, [])
+  })
+  const stale = q.trim() !== s.trim()
   const nav = useNavigate()
+  // A whole name goes to its profile, if there is one of that name. Anything else goes to the results.
+  async function submit() {
+    const name = q.trim(),
+      path = '/search?q=' + encodeURIComponent(name),
+      hits = await cache
+        .fetchQuery<T.SearchHits>({ queryKey: [path], queryFn: () => request(path), staleTime: 5000 })
+        .catch(() => undefined),
+      same = hits?.profiles.filter((p) => p.display_name.toLowerCase() === name.toLowerCase()) ?? []
+    nav(same.length === 1 ? urlFor(same[0]) : path)
+    if (same.length === 1) set('')
+    toggle(false)
+  }
   const [compact, size] = useState(innerWidth < 850)
   useEffect(() => {
     function resize() {
@@ -433,6 +531,8 @@ function Search() {
           if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
             e.preventDefault()
             toggle(true)
+            // The list still answers the words before these. A key pressed now is not meant for it.
+            if (stale) return
             const n = document.querySelectorAll('#hits [role=option]').length
             if (n) {
               const i = e.key === 'ArrowUp' ? (Math.max(active, 0) + n - 1) % n : (active + 1) % n
@@ -441,12 +541,10 @@ function Search() {
             }
           }
           if (e.key === 'Enter' && q.trim().length >= 2) {
-            if (active >= 0 && show) document.getElementById('hit' + active)?.click()
-            else if (!isPaste(q)) {
-              nav('/search?q=' + encodeURIComponent(q.trim()))
-              toggle(false)
-            }
-          }
+            if (active >= 0 && show && !stale) document.getElementById('hit' + active)?.click()
+            else if (!isPaste(q)) void submit()
+          } else if (e.key === 'Enter' && recent && active >= 0)
+            document.getElementById('hit' + active)?.click()
         }}
       />
       <kbd>Ctrl K</kbd>
@@ -458,24 +556,52 @@ function Search() {
           aria-label="Results"
           onMouseDown={(e) => e.preventDefault()}
         >
-          <Results
-            q={s}
-            active={active}
-            close={() => {
-              set('')
-              toggle(false)
-            }}
-          />
+          {recent ? (
+            <Recent active={active} close={() => toggle(false)} />
+          ) : (
+            <Results
+              q={s}
+              active={active}
+              close={() => {
+                set('')
+                toggle(false)
+              }}
+            />
+          )}
         </div>
       )}
     </div>
   )
 }
+// Somebody has to put this on record before the first file, and nothing else on a new installation says so.
+function Closed() {
+  const { admin } = useSession()
+  return (
+    <div className="warning before closed">
+      {admin
+        ? 'Files are refused until two things are on record: the prohibited content policy and the person responsible.'
+        : 'Files are refused until an administrator completes the declarations. Text and links work.'}{' '}
+      {admin && <Link to="/settings?tab=declarations">Open Declarations</Link>}
+    </div>
+  )
+}
 function Home() {
-  const { write } = useSession()
+  const { write, meta } = useSession(),
+    intake = useIntake()
   return (
     <>
-      <Heading>Home</Heading>
+      <Heading
+        actions={
+          write && (
+            <button className="primary" onClick={() => intake({})}>
+              Add evidence
+            </button>
+          )
+        }
+      >
+        Home
+      </Heading>
+      {!meta.files_accepted && write && <Closed />}
       <Data<T.Home> path="/home">
         {(h) => {
           const known = new Map([...h.recent, ...h.reopened].map((p) => [p.id, p]))
@@ -489,6 +615,7 @@ function Home() {
                   </Link>
                 }
               >
+                {path === '/evidence' && <p className="sub">{uncounted}</p>}
                 {rows.map((i) => (
                   <div className="line inbox" key={i.id}>
                     <div>
@@ -497,7 +624,7 @@ function Home() {
                         <KindIcon kind={i.kind} />
                         {known.has(i.profile_id) && <code>{known.get(i.profile_id)?.display_name}</code>}
                         <small className={path === '/evidence' ? '' : 'due'}>
-                          {path === '/evidence' ? age(i.created_at) : date(i.retention_until)}
+                          {path === '/evidence' ? <Age at={i.created_at} /> : date(i.retention_until)}
                         </small>
                       </div>
                     </div>
@@ -516,7 +643,9 @@ function Home() {
                       <Link to={urlFor(p) + '?tab=evidence&tray=open'}>Possibles {p.possibles}</Link>
                     )}
                     <TlpChip value={p.classification} />
-                    <small className="end">{age(p.updated_at)}</small>
+                    <small className="end">
+                      <Age at={p.updated_at} />
+                    </small>
                   </div>
                 ))}
               </Panel>
@@ -592,14 +721,71 @@ function Home() {
     </>
   )
 }
+function Alerts() {
+  const { me } = useSession()
+  // Following an alert is reading it.
+  const read = (a: T.Alert) => {
+    if (!a.read)
+      void request('/alerts/read', { ids: [a.id] })
+        .then(refresh)
+        .catch(() => {})
+  }
+  return (
+    <>
+      {me.counts.alerts > 0 && (
+        <Action doIt={() => request('/alerts/read', { all: true })}>Mark all as read</Action>
+      )}
+      <Data<T.Page<T.Alert>> path="/alerts">
+        {(p) =>
+          p.rows.length ? (
+            p.rows.map((a) => (
+              <div
+                className={a.read ? 'alert' : 'alert unread'}
+                key={a.id}
+                onClickCapture={(e) => {
+                  if ((e.target as Element).closest('a')) read(a)
+                }}
+              >
+                <p>{a.message}</p>
+                <div className="between">
+                  <span className="row">
+                    {a.profile && <ProfileLink p={a.profile} />}
+                    {a.profile && a.other && (
+                      <Link to={'/compare?a=' + a.profile.id + '&b=' + a.other.id}>Compare</Link>
+                    )}
+                    {a.item_id && (
+                      <Link to={(a.profile ? urlFor(a.profile) : '/evidence') + '?item=' + a.item_id}>
+                        Open evidence
+                      </Link>
+                    )}
+                  </span>
+                  <small>
+                    {!a.read && 'Unread · '}
+                    <Age at={a.at} />
+                  </small>
+                </div>
+              </div>
+            ))
+          ) : (
+            <Empty>No alerts</Empty>
+          )
+        }
+      </Data>
+    </>
+  )
+}
 function Frame() {
   const { me, user, meta, admin, reviewer, write, label } = useSession(),
     [mini, set] = useState(localStorage.mini === 'true'),
     [panel, show] = useState(''),
     { params, change } = useParamsState(),
-    loc = useLocation()
+    loc = useLocation(),
+    [ids, line] = useState<string[]>([]),
+    queue = useMemo(() => ({ ids, set: line }), [ids])
   const editing = loc.pathname.match(/^\/(actors|groups)\/([^/]+)$/)
   const profile = useData<T.ProfilePage>('/profiles/' + editing?.[2], !!editing)
+  const at = editing ? profile.data?.profile : undefined,
+    here = at?.can_write && !at.merged_into ? at : undefined
   useEffect(() => {
     show('')
   }, [loc])
@@ -636,7 +822,7 @@ function Frame() {
   function pop(n: string) {
     show(panel === n ? '' : n)
   }
-  return (
+  const page = (
     <div
       className={mini ? 'frame mini' : 'frame'}
       onKeyDown={(e) => {
@@ -665,13 +851,11 @@ function Frame() {
             </button>
             {panel === 'new' && (
               <div className="float stack">
-                {['Actor', 'Group', 'Event', ...(profile.data?.profile.can_write ? ['Evidence'] : [])].map(
-                  (s) => (
-                    <button key={s} onClick={() => change({ new: s.toLowerCase() })}>
-                      {s}
-                    </button>
-                  ),
-                )}
+                {['Evidence', 'Actor', 'Group', 'Event'].map((s) => (
+                  <button key={s} onClick={() => change({ new: s.toLowerCase() })}>
+                    {s}
+                  </button>
+                ))}
               </div>
             )}
           </div>
@@ -710,6 +894,15 @@ function Frame() {
               >
                 Sign out
               </Action>
+              <small>
+                Correl8 {meta.version}, AGPL-3.0.{' '}
+                <a href={meta.source_url} target="_blank" rel="noreferrer">
+                  Source
+                </a>{' '}
+                <a href="/licences.txt" target="_blank">
+                  Licences
+                </a>
+              </small>
             </div>
           )}
         </div>
@@ -738,29 +931,7 @@ function Frame() {
       )}
       {panel === 'alerts' && (
         <Dialog drawer title="Alerts" close={() => show('')}>
-          {me.counts.alerts > 0 && (
-            <Action doIt={() => request('/alerts/read', { all: true })}>Mark all as read</Action>
-          )}
-          <Data<T.Page<T.Alert>> path="/alerts">
-            {(p) =>
-              p.rows.length ? (
-                p.rows.map((a) => (
-                  <div className={a.read ? 'alert' : 'alert unread'} key={a.id}>
-                    <p>{a.message}</p>
-                    <div className="between">
-                      {a.profile ? <ProfileLink p={a.profile} /> : <span />}
-                      <small>
-                        {!a.read && 'Unread · '}
-                        {age(a.at)}
-                      </small>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <Empty>No alerts</Empty>
-              )
-            }
-          </Data>
+          <Alerts />
         </Dialog>
       )}
       <main id="main" tabIndex={-1}>
@@ -790,6 +961,7 @@ function Frame() {
           <Route path="/compare" element={<ComparePage />} />
           {admin && <Route path="/users" element={<Users />} />}
           {reviewer && <Route path="/activity" element={<Activity />} />}
+          <Route path="/versions/:id/report" element={<ReportBuilder />} />
           <Route path="/settings" element={<Settings />} />
           <Route
             path="*"
@@ -800,13 +972,19 @@ function Frame() {
       {write && ['actor', 'group'].includes(params.new) && (
         <CreateProfile kind={params.new === 'actor' ? 'INDIVIDUAL' : 'GROUP'} />
       )}
-      {params.item && <ItemDrawer key={params.item} id={params.item} />}
+      {params.item && <ItemDrawer id={params.item} />}
       {write && params.new === 'event' && <NewEvent />}
 
+      <Undoing />
       <ConfirmCode />
       <SignInAgain />
       <small className="version">v{meta.version}</small>
     </div>
+  )
+  return (
+    <Line.Provider value={queue}>
+      <Intake here={here}>{page}</Intake>
+    </Line.Provider>
   )
 }
 function Portal() {
@@ -824,18 +1002,32 @@ function Portal() {
     </Data>
   )
 }
+type Notice = { id: number; text: string; next?: Next }
 function App() {
-  const [msg, set] = useState('')
+  const [notices, set] = useState<Notice[]>([]),
+    nav = useNavigate(),
+    drop = (id: number) => set((now) => now.filter((n) => n.id !== id))
   useEffect(() => {
-    let t: number
+    let last = 0
+    const timers = new Set<number>()
     function listen(e: Event) {
-      set((e as CustomEvent).detail)
-      clearTimeout(t)
-      t = window.setTimeout(() => set(''), 3500)
+      const id = ++last,
+        detail: Omit<Notice, 'id'> = (e as CustomEvent).detail
+      // The same item can be waited for in two places on a page. It is said once.
+      set((now) => [...now.filter((n) => n.text !== detail.text), { ...detail, id }].slice(-3))
+      // One that offers a way back stays long enough to take it.
+      const t = window.setTimeout(
+        () => {
+          timers.delete(t)
+          drop(id)
+        },
+        detail.next ? 9000 : 3500,
+      )
+      timers.add(t)
     }
     window.addEventListener('notice', listen)
     return () => {
-      clearTimeout(t)
+      timers.forEach((t) => clearTimeout(t))
       window.removeEventListener('notice', listen)
     }
   }, [])
@@ -845,8 +1037,23 @@ function App() {
         <Route path="/sign-in" element={<Login />} />
         <Route path="*" element={<Portal />} />
       </Routes>
-      <div aria-live="polite" className={msg ? 'notice' : ''}>
-        {msg}
+      <div aria-live="polite" className="notices">
+        {notices.map((n) => (
+          <div key={n.id} className="notice">
+            <span>{n.text}</span>
+            {n.next && (
+              <button
+                onClick={() => {
+                  drop(n.id)
+                  if (n.next!.to) nav(n.next!.to)
+                  n.next!.run?.()
+                }}
+              >
+                {n.next.label}
+              </button>
+            )}
+          </div>
+        ))}
       </div>
     </>
   )

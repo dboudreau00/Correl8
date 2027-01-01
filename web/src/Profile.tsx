@@ -32,11 +32,16 @@ import {
   useParamsState,
   useSession,
   type Slot,
-  age,
+  Age,
+  keep,
+  short,
+  useTitle,
 } from './core'
-import { bad, EvidenceTab, excerpt, hashError, Tray } from './Items'
+import { useIntake } from './Intake'
+import { bad, branded, EvidenceTab, excerpt, hashError, Tray } from './Items'
+import { BrandingCard, BrandingTab } from './Branding'
 import { Claims } from './Claims'
-import { Gates, later, ReportActions, ProfileReports } from './Reports'
+import { Gates, later, notAssessed, ReportActions, ProfileReports, Submit } from './Reports'
 import { Groups } from './Groups'
 import { Writing, Behaviour, Ideology, Attribution } from './Analysis'
 type Props = { a: T.ProfilePage }
@@ -167,7 +172,8 @@ function Timeline({ a }: Props) {
                         )}
                         {r.confidence && (
                           <span>
-                            {r.kind === 'EVIDENCE' && 'Is this about this actor? '}
+                            {r.kind === 'EVIDENCE' &&
+                              'Is this about ' + short(a.profile.display_name) + '? '}
                             <Confidence value={r.confidence} />
                           </span>
                         )}
@@ -188,11 +194,11 @@ function Timeline({ a }: Props) {
     </div>
   )
 }
-function AddAccount({ a }: Props) {
+function AddAccount({ a, step }: Props & { step?: string }) {
   const { meta } = useSession()
   return (
     a.profile.can_write && (
-      <Popup title="Add identifier" label="Add">
+      <Popup title="Add identifier" label="Add" step={step}>
         {(close) => (
           <Form
             label="Add identifier"
@@ -318,11 +324,24 @@ function Accounts({ a }: Props) {
     { label } = useSession()
   return (
     <div className="stack">
+      <div className="row">
+        {p.can_write && (
+          <Action
+            step="accounts_reviewed"
+            doIt={() => request('/profiles/' + p.id + '/accounts/reviewed', {})}
+          >
+            Mark accounts as reviewed
+          </Action>
+        )}
+        <small>
+          {p.accounts_reviewed_at ? 'Reviewed ' + date(p.accounts_reviewed_at) : 'Not reviewed yet'}
+        </small>
+      </div>
       {[true, false].map((strong) => (
         <Panel
           title={strong ? 'Strong identifiers' : 'Weak identifiers'}
           key={String(strong)}
-          action={strong && <AddAccount a={a} />}
+          action={strong && <AddAccount a={a} step="primary_identifier" />}
         >
           {a.accounts
             .filter((x) => x.strong === strong)
@@ -351,16 +370,6 @@ function Accounts({ a }: Props) {
         </Panel>
       ))}
       <Names a={a} />
-      <div className="row">
-        {p.can_write && (
-          <Action doIt={() => request('/profiles/' + p.id + '/accounts/reviewed', {})}>
-            Mark accounts as reviewed
-          </Action>
-        )}
-        <small>
-          {p.accounts_reviewed_at ? 'Reviewed ' + date(p.accounts_reviewed_at) : 'Not reviewed yet'}
-        </small>
-      </div>
     </div>
   )
 }
@@ -370,6 +379,7 @@ function Side({ a }: Props) {
     root = '/profiles/' + p.id
   return (
     <div className="stack">
+      <BrandingCard a={a} />
       <Panel title="Identifiers" action={<AddAccount a={a} />}>
         {a.accounts.length ? (
           a.accounts.map((x) => (
@@ -473,7 +483,7 @@ function Side({ a }: Props) {
                 <div className="line" key={n.id}>
                   <p className="pre">{n.body}</p>
                   <small>
-                    {n.by.name} · {age(n.at)}
+                    {n.by.name} · <Age at={n.at} />
                   </small>
                   {p.can_write && (
                     <span className="end">
@@ -685,6 +695,8 @@ function Access({ a }: Props) {
     </Popup>
   )
 }
+// What a tab keeps in the address, taken out when another one is opened.
+const left = { state: '', kind: '', branding: '', q: '' }
 const sections: Partial<Record<T.ProfileTab, T.Assessment['section']>> = {
   groups: 'GROUPS',
   writing: 'STYLE',
@@ -696,10 +708,25 @@ function Completion({ a }: Props) {
     missing = a.gates.filter((g) => !g.ok),
     ready = missing.every(later),
     { change } = useParamsState()
+  // To the place itself: the tab, what belongs in it, and the button that is the next step.
   function jump(g: T.Gate) {
-    change({ tab: g.tab, tray: '' })
+    change({
+      ...left,
+      tab: g.tab,
+      tray: '',
+      state: g.key === 'sealed_exhibit' ? 'LINKED' : g.key === 'exhibits_verified' ? 'ALL' : '',
+    })
     toggle(false)
     window.scrollTo(0, 0)
+    let tries = 20
+    const look = () => {
+      const next = document.querySelector<HTMLElement>('main [data-step="' + g.key + '"]')
+      if (next) {
+        next.scrollIntoView({ block: 'center' })
+        next.focus({ preventScroll: true })
+      } else if (tries--) setTimeout(look, 50)
+    }
+    setTimeout(look)
   }
   return (
     <footer className="complete">
@@ -708,6 +735,7 @@ function Completion({ a }: Props) {
           {ready ? 'Ready to submit' : 'To complete · ' + a.profile.completeness + '%'}{' '}
           {expanded ? '▾' : '▴'}
         </button>
+        {ready && <Submit a={a} label="Submit this profile" primary />}
         {!expanded && (
           <div className="row nowrap rail">
             {missing.map((g) => (
@@ -720,6 +748,7 @@ function Completion({ a }: Props) {
       </div>
       {expanded && (
         <Gates
+          skipped={notAssessed(a)}
           gates={a.gates}
           name={(g) => (
             <button className="text" onClick={() => jump(g)}>
@@ -761,6 +790,7 @@ function Completion({ a }: Props) {
 }
 function Workspace({ a }: Props) {
   const { params, change } = useParamsState(),
+    intake = useIntake(),
     tab = params.tab || 'overview',
     p = a.profile,
     { label } = useSession(),
@@ -773,6 +803,11 @@ function Workspace({ a }: Props) {
     window.addEventListener('scroll', handler)
     return () => window.removeEventListener('scroll', handler)
   }, [])
+  useTitle(p.display_name)
+  useEffect(() => {
+    const { id, kind, display_name, classification } = p
+    keep<T.ProfileRef>('opened', { id, kind, display_name, classification }, 8, (x, y) => x.id === y.id)
+  }, [p])
   if (p.merged_into)
     return (
       <Panel title="Merged profile">
@@ -788,6 +823,7 @@ function Workspace({ a }: Props) {
   )
   const tabs: Record<T.ProfileTab, string> = {
     overview: 'Overview',
+    branding: 'Branding ' + a.items.filter(branded).length,
     timeline: 'Timeline',
     evidence: 'Evidence ' + a.items.length,
     accounts: 'Accounts ' + a.accounts.length,
@@ -801,6 +837,7 @@ function Workspace({ a }: Props) {
   }
   const views: Record<string, Slot> = {
     overview: <Overview a={a} />,
+    branding: <BrandingTab a={a} />,
     accounts: <Accounts a={a} />,
     timeline: <Timeline a={a} />,
     evidence: <EvidenceTab a={a} />,
@@ -838,7 +875,7 @@ function Workspace({ a }: Props) {
               </code>
               {a.aliases.length > 3 && ' · '}
               {a.aliases.length > 3 && (
-                <button className="text" onClick={() => change({ tab: 'accounts' })}>
+                <button className="text" onClick={() => change({ ...left, tab: 'accounts' })}>
                   +{a.aliases.length - 3}
                 </button>
               )}
@@ -850,18 +887,21 @@ function Workspace({ a }: Props) {
             <span>
               Attribution <Confidence value={p.attribution} />
             </span>
-            <small>Last seen {p.last_seen ? age(p.last_seen) : 'unknown'}</small>
+            <small>Last seen {p.last_seen ? <Age at={p.last_seen} /> : 'unknown'}</small>
           </div>
           <div className="row profileactions">
             {p.can_write && (
               <>
-                <button className="primary" onClick={() => change({ new: 'evidence' })}>
+                <button className="primary" onClick={() => intake({})}>
                   + Add evidence
                 </button>
                 <Edit a={a} />
               </>
             )}
             {p.can_manage && <Access a={a} />}
+            <Link className="button" to={'/compare?a=' + p.id}>
+              Compare
+            </Link>
             <ReportActions a={a} />
           </div>
         </div>
@@ -869,7 +909,7 @@ function Workspace({ a }: Props) {
           items={tabs}
           current={tab}
           on={(k) => {
-            change({ tab: k, tray: '' })
+            change({ ...left, tab: k, tray: '' })
             window.scrollTo(0, 0)
           }}
         />
@@ -916,7 +956,7 @@ function Workspace({ a }: Props) {
       <button className="traytab" onClick={() => change({ tray: params.tray ? '' : 'open' })}>
         {params.tray ? 'Back to profile' : 'Possibles ' + p.possibles}
       </button>
-      <div className={'workspacebody ' + (params.tray || params.new === 'evidence' ? 'trayopen' : '')}>
+      <div className={'workspacebody ' + (params.tray ? 'trayopen' : '')}>
         <div className="stack">
           {skipped && (
             <div className="skipped">

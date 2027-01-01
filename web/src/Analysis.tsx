@@ -28,7 +28,7 @@ import {
   useSession,
 } from './core'
 import { ClaimGrade, ClaimRow } from './Claims'
-import { usable } from './Items'
+import { Shot, usable } from './Items'
 type Props = { a: T.ProfilePage }
 const locked = (
   <div className="warning">
@@ -116,7 +116,9 @@ export function Writing({ a }: Props) {
             title="Typing signature"
             action={
               a.profile.can_write && (
-                <Action doIt={() => request(root + '/fingerprint', {})}>Run signature</Action>
+                <Action step="typing_signature" doIt={() => request(root + '/fingerprint', {})}>
+                  Run signature
+                </Action>
               )
             }
           >
@@ -211,6 +213,41 @@ export function Writing({ a }: Props) {
     </Data>
   )
 }
+function SharedBranding({ c }: { c: T.Compare }) {
+  const { label } = useSession()
+  const shot = (i: T.ItemCard, whose: T.ProfileRef) => (
+    <figure>
+      <span className="plate">
+        <Shot i={i} alt={i.title} />
+      </span>
+      <figcaption>
+        <ItemLink i={i} />
+        <small>
+          {[i.branding && label('branding', i.branding), date(i.occurred_at ?? i.captured_at)]
+            .filter(Boolean)
+            .join(' · ')}{' '}
+          · <bdi>{whose.display_name}</bdi>
+        </small>
+      </figcaption>
+    </figure>
+  )
+  return (
+    <Panel title="Shared branding">
+      <div className="pad stack">
+        {c.shared_branding.map((x) => (
+          <div className="pair" key={x.a.id + x.b.id}>
+            {shot(x.a, c.a)}
+            <div>
+              <strong>{x.same_file ? 'Same file' : 'Look alike'}</strong>
+              <small>Suggested</small>
+            </div>
+            {shot(x.b, c.b)}
+          </div>
+        ))}
+      </div>
+    </Panel>
+  )
+}
 function Comparison({ c, a, b }: { c: T.Compare; a: T.ProfilePage; b: T.ProfilePage }) {
   const nav = useNavigate(),
     [result, set] = useState(c.style),
@@ -301,6 +338,7 @@ function Comparison({ c, a, b }: { c: T.Compare; a: T.ProfilePage; b: T.ProfileP
           {c.previous_merge.by.name}, {date(c.previous_merge.at)})
         </p>
       )}
+      {!!c.shared_branding.length && <SharedBranding c={c} />}
       <div className="compare">
         {side(a)}
         <Panel title="Shared">
@@ -319,6 +357,10 @@ function Comparison({ c, a, b }: { c: T.Compare; a: T.ProfilePage; b: T.ProfileP
             <h3>Sources</h3>
             {c.shared_sources.length
               ? c.shared_sources.map((x) => <ItemLink key={x.a.id} i={x.a} />)
+              : 'None'}
+            <h3>Branding</h3>
+            {c.shared_branding.length
+              ? c.shared_branding.length + (c.shared_branding.length === 1 ? ' pair' : ' pairs')
               : 'None'}
             <h3>Groups</h3>
             {c.shared_groups.map((g) => g.name).join(', ') || 'None'}
@@ -378,7 +420,7 @@ export function Behaviour({ a }: Props) {
       <div className="between">
         <strong>Observations, not a diagnosis</strong>
         {a.profile.can_write && (
-          <Popup title="Add indicator" label="Add indicator">
+          <Popup title="Add indicator" label="Add indicator" step="behaviour">
             {(close) =>
               items.length ? (
                 <Form
@@ -519,7 +561,7 @@ export function Ideology({ a }: Props) {
         title="Motivations"
         action={
           a.profile.can_write && (
-            <Popup label="Add motivation" title="Add motivation">
+            <Popup label="Add motivation" title="Add motivation" step="ideology">
               {(close) => (
                 <Form
                   label="Add motivation"
@@ -707,7 +749,7 @@ export function Attribution({ a }: Props) {
         title="Hypotheses"
         action={
           p.can_write && (
-            <Popup label="Add hypothesis" title="Add hypothesis">
+            <Popup label="Add hypothesis" title="Add hypothesis" step="hypotheses">
               {(close) => (
                 <Form
                   label="Add hypothesis"

@@ -6,6 +6,7 @@ import {
   useRef,
   type ReactNode,
   type FormEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { keepPreviousData, QueryClient, useQuery } from '@tanstack/react-query'
@@ -107,8 +108,37 @@ export async function request<X = unknown>(
   }
   throw error
 }
+export const problemOf = (e: unknown): Problem =>
+  e && typeof e === 'object' && 'message' in e
+    ? { ...failure('Try again.'), ...e, message: String(e.message) }
+    : failure('Try again.')
 export const refresh = () => cache.invalidateQueries()
-export const announce = (s: string) => window.dispatchEvent(new CustomEvent('notice', { detail: s }))
+export type Next = { label: string; to?: string; run?: () => void }
+export const announce = (text: string, next?: Next) =>
+  window.dispatchEvent(new CustomEvent('notice', { detail: { text, next } }))
+// Kept for this browser session only, and cleared when somebody signs in or out.
+export function kept<X>(key: string): X[] {
+  try {
+    return JSON.parse(sessionStorage.getItem(key) ?? '[]')
+  } catch {
+    return []
+  }
+}
+export const keep = <X,>(key: string, x: X, max: number, same = (a: X, b: X) => a === b) =>
+  sessionStorage.setItem(key, JSON.stringify([x, ...kept<X>(key).filter((y) => !same(x, y))].slice(0, max)))
+// What the server just said about an item, put in every list that shows it before those are asked for again.
+// Without it the next key in a queue could act on the item that was judged a moment ago.
+export function learned(item: T.ItemCard) {
+  const swap = (i: T.ItemCard) => (i.id === item.id ? { ...i, ...item } : i)
+  cache.setQueriesData<unknown>({}, (d: unknown) => {
+    if (!d || typeof d !== 'object') return d
+    if ('rows' in d && Array.isArray(d.rows)) return { ...d, rows: d.rows.map(swap) }
+    if ('items' in d && Array.isArray(d.items) && 'profile' in d) return { ...d, items: d.items.map(swap) }
+    return 'id' in d && d.id === item.id ? { ...d, ...item } : d
+  })
+}
+export const short = (name: string, n = 60) =>
+  Array.from(name).length > n ? Array.from(name).slice(0, n).join('') + '…' : name
 export function useAction() {
   const [error, set] = useState<Problem>(),
     [busy, setBusy] = useState(false)
@@ -120,11 +150,7 @@ export function useAction() {
       await fn()
       if (invalidate) await refresh()
     } catch (e) {
-      set(
-        e && typeof e === 'object' && 'message' in e
-          ? { ...failure('Try again.'), ...e, message: String(e.message) }
-          : failure('Try again.'),
-      )
+      set(problemOf(e))
     } finally {
       setBusy(false)
     }
@@ -142,9 +168,18 @@ export function ProblemNote({ error, retry }: { error?: Problem | null; retry?: 
           ))}
         </ul>
       )}
+      {error.existing && (
+        <p>
+          <ItemLink i={error.existing} /> <Existing state={error.existing.state} />
+        </p>
+      )}
       {retry && <button onClick={retry}>Try again</button>}
     </div>
   ) : null
+}
+function Existing({ state }: { state: T.ItemState }) {
+  const { label } = useSession()
+  return <small>{label('state', state)}</small>
 }
 export function Form({
   children,
@@ -195,17 +230,21 @@ export function Action({
   doIt,
   disabled,
   primary = false,
+  step,
 }: {
   children: Slot
   doIt: () => Promise<unknown>
   disabled?: boolean
   primary?: boolean
+  step?: string
 }) {
   const a = useAction()
   return (
     <>
       <button
+        type="button"
         className={primary ? 'primary' : ''}
+        data-step={step}
         disabled={disabled || a.busy}
         onClick={() => a.run(doIt)}
       >
@@ -336,18 +375,45 @@ export function useSession() {
     label: (k: string, v: string) => meta.labels[k]?.[v] ?? v,
   }
 }
+// Something open over the page is the only thing in the address that Back takes off again, so opening it adds a step and
+// closing it goes back over that step. Tabs and filters change the address where it stands.
+const over = (p: URLSearchParams) => ['item', 'new'].map((k) => p.get(k)).join(' ')
+let leaving = false
+window.addEventListener('popstate', () => (leaving = false))
 export function useParamsState() {
-  const [p, set] = useSearchParams()
+  const [p] = useSearchParams(),
+    nav = useNavigate(),
+    { state } = useLocation(),
+    depth: number = state?.over ?? 0
   return {
     params: Object.fromEntries(p),
     change: (v: Values, replace = false) => {
+      // A second Escape while the first is on its way would leave the page.
+      if (leaving) return
       const q = new URLSearchParams(p)
       for (const [k, x] of Object.entries(v))
         if (x) q.set(k, x)
         else q.delete(k)
-      set(q, { replace, preventScrollReset: true })
+      const shut = over(q) === ' ',
+        rest = Object.keys(v).every((k) => ['item', 'new', 'identifier'].includes(k))
+      if (shut && depth && rest) {
+        leaving = true
+        nav(-depth)
+        return
+      }
+      const opens = !replace && !shut && over(q) !== over(p) && (over(p) === ' ' || depth > 0)
+      nav('?' + q, {
+        replace: !opens,
+        state: shut ? null : opens ? { over: depth + 1 } : state,
+        preventScrollReset: true,
+      })
     },
   }
+}
+export function useTitle(title: string) {
+  useEffect(() => {
+    document.title = title + ', Correl8'
+  }, [title])
 }
 export const urlFor = (p: T.ProfileRef) => (p.kind === 'GROUP' ? '/groups/' : '/actors/') + p.id
 export function useDebounce(s: string) {
@@ -369,16 +435,19 @@ export function age(s: string) {
   const d = Math.floor((Date.now() - Date.parse(s)) / 86400000)
   return d > 0 ? d + 'd ago' : 'Today'
 }
+export const Age = ({ at }: { at: string }) => <span title={stamp(at)}>{age(at)}</span>
 export function Dialog({
   title,
   close,
   children,
   drawer = false,
+  roomy = false,
 }: {
   title: string
   close: () => void
   children: Slot
   drawer?: boolean
+  roomy?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null),
     open = useRef(false)
@@ -399,7 +468,7 @@ export function Dialog({
   return (
     <dialog
       aria-label={title}
-      className={drawer ? 'drawer' : ''}
+      className={drawer ? 'drawer' : roomy ? 'roomy' : ''}
       ref={ref}
       onClose={(e) => {
         if (open.current && e.target === ref.current) close()
@@ -425,21 +494,25 @@ export function Popup({
   children,
   primary = false,
   drawer = false,
+  roomy = false,
+  step,
 }: {
   label: Slot
   title: string
   children: (close: () => void) => Slot
   primary?: boolean
   drawer?: boolean
+  roomy?: boolean
+  step?: string
 }) {
   const [open, set] = useState(false)
   return (
     <>
-      <button className={primary ? 'primary' : ''} onClick={() => set(true)}>
+      <button type="button" className={primary ? 'primary' : ''} data-step={step} onClick={() => set(true)}>
         {label}
       </button>
       {open && (
-        <Dialog drawer={drawer} title={title} close={() => set(false)}>
+        <Dialog drawer={drawer} roomy={roomy} title={title} close={() => set(false)}>
           {children(() => set(false))}
         </Dialog>
       )}
@@ -454,9 +527,19 @@ export function Empty({ children, clear }: { children: Slot; clear?: () => void 
     </div>
   )
 }
-export function Panel({ title, action, children }: { title: Slot; action?: Slot; children?: Slot }) {
+export function Panel({
+  title,
+  action,
+  children,
+  look = '',
+}: {
+  title: Slot
+  action?: Slot
+  children?: Slot
+  look?: string
+}) {
   return (
-    <section className="panel">
+    <section className={('panel ' + look).trim()}>
       <div className="between panelhead">
         <h2>{title}</h2>
         {action}
@@ -465,10 +548,20 @@ export function Panel({ title, action, children }: { title: Slot; action?: Slot;
     </section>
   )
 }
+// The browser tab carries the words of the heading, without the controls that stand in it.
 export function Heading({ children, actions }: { children: Slot; actions?: Slot }) {
+  const ref = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    const words = [...ref.current!.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE)
+    document.title =
+      words
+        .map((n) => n.textContent)
+        .join('')
+        .trim() + ', Correl8'
+  })
   return (
     <div className="between heading">
-      <h1>{children}</h1>
+      <h1 ref={ref}>{children}</h1>
       <div className="row">{actions}</div>
     </div>
   )
@@ -632,17 +725,71 @@ export function Identifier({
 export function ItemTitle({ title }: { title: string }) {
   return /^[^\s]+\.[a-z0-9]{1,8}$/i.test(title) ? <code>{title}</code> : <bdi>{title}</bdi>
 }
+export const plain = (e: ReactMouseEvent) =>
+  e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
 export function ItemLink({ i }: { i: Pick<T.ItemCard, 'id' | 'title'> }) {
-  const { search } = useLocation(),
-    nav = useNavigate(),
-    q = new URLSearchParams(search)
-  q.set('item', i.id)
+  const { change, params } = useParamsState()
   return (
-    <button className="text item-title" onClick={() => nav('?' + q)}>
+    <Link
+      className="text item-title"
+      to={'?' + new URLSearchParams({ ...params, item: i.id })}
+      onClick={(e) => {
+        if (!plain(e)) return
+        e.preventDefault()
+        change({ item: i.id })
+      }}
+    >
       <ItemTitle title={i.title} />
-    </button>
+    </Link>
   )
 }
+// One line in a person's own words. Their last ones are a click away, and stay theirs to change.
+export function Why({
+  label = 'Why?',
+  name = 'reason',
+  from,
+}: {
+  label?: string
+  name?: string
+  from?: string
+}) {
+  const [text, set] = useState(''),
+    [past] = useState(() => (from ? kept<string>(from) : [])),
+    ref = useRef<HTMLInputElement>(null)
+  return (
+    <div className="why">
+      <label>
+        {label}
+        <input
+          ref={ref}
+          name={name}
+          required
+          pattern=".*\S.*"
+          value={text}
+          onChange={(e) => set(e.target.value)}
+        />
+      </label>
+      {!!past.length && (
+        <div className="row" role="group" aria-label="Used before">
+          {past.map((r) => (
+            <button
+              key={r}
+              type="button"
+              title={r}
+              onClick={() => {
+                set(r)
+                ref.current?.focus()
+              }}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+export const reasons = (what: string, profile: string) => 'why ' + what + ' ' + profile
 const paths: Record<string, string> = {
   Home: 'M3 10 12 3l9 7v11h-6v-7H9v7H3Z',
   Actors: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2',
@@ -687,12 +834,13 @@ export function Icon({ name }: { name: string }) {
     </svg>
   )
 }
-export function KindIcon({ kind }: { kind: T.ItemKind }) {
+// A branding picture says what it shows, which tells more than that it is a picture.
+export function KindIcon({ kind, branding }: { kind: T.ItemKind; branding?: T.BrandingKind | null }) {
   const { label } = useSession()
   return (
     <span className="kind">
       <Icon name={kind} />
-      {label('kind', kind)}
+      {branding ? label('branding', branding) : label('kind', kind)}
     </span>
   )
 }
@@ -806,7 +954,12 @@ export function PersonSelect(p: Field) {
   const r = useData<T.PersonRef[]>('/people')
   return <Picker {...p} rows={r.data ?? []} failed={r.error} />
 }
-export function ProfileSelect({ kind, exclude, ...p }: Field & { kind?: T.ProfileKind; exclude?: string }) {
+export function ProfileSelect({
+  kind,
+  exclude,
+  choose,
+  ...p
+}: Field & { kind?: T.ProfileKind; exclude?: string; choose?: (p?: T.ProfileRef) => void }) {
   const [q, find] = useState(''),
     wanted = useDebounce(q.trim()),
     path = '/profiles?' + new URLSearchParams({ sort: 'name', limit: '200', ...(kind && { kind }) })
@@ -831,7 +984,15 @@ export function ProfileSelect({ kind, exclude, ...p }: Field & { kind?: T.Profil
           onChange={(e) => find(e.target.value)}
         />
       )}
-      <Picker {...p} rows={rows} failed={r.error} />
+      <Picker
+        {...p}
+        rows={rows}
+        failed={r.error}
+        on={(id) => {
+          p.on?.(id)
+          choose?.(r.data?.rows.find((x) => x.id === id))
+        }}
+      />
     </>
   )
 }

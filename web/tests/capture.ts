@@ -90,6 +90,7 @@ try {
   await capture('review', '/versions/' + home.reviews[0].id)
   await capture('compare', '/compare?a=' + actor.split('/').pop() + '&b=' + other.split('/').pop())
   await capture('group', group + '?tab=groups')
+  await capture('branding', group + '?tab=branding')
   for (const tab of [
     'overview',
     'evidence',

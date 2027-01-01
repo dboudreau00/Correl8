@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { btn, find, login, open } from './helpers'
+import { btn, find, link, login, open } from './helpers'
 test('hostile names, large profiles and empty records', async ({ page: p }) => {
   await login(p)
   await p.goto('/actors')
@@ -32,7 +32,7 @@ test('merged, purged, failed hash and partial clearance', async ({ page: p }) =>
   await p.locator('main a').click()
   await expect(p.getByText(/and 2 items you cannot open/)).toBeVisible()
   await open(p, 'purged_record', 'evidence')
-  await btn(p, 'expired.txt').click()
+  await link(p, 'expired.txt').click()
   await expect(p.getByRole('dialog')).toContainText('demo-sha256')
   await expect(p.getByRole('dialog')).toContainText('Deleted')
   await open(p, 'hash_check')

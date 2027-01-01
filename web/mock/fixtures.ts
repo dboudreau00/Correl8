@@ -9,7 +9,7 @@ export const meta: T.Meta = {
   policy: {
     version: '1.2',
     possible_days: 90,
-    sealed_days: 365,
+    sealed_days: 365, report_days: 1825,
     stale_claim_days: 180,
     minimum_words: 1000,
     sufficient_words: 5000,
@@ -17,6 +17,7 @@ export const meta: T.Meta = {
   max_upload_bytes: 33554432,
   files_accepted: true,
   link_capture: false,
+  source_url: 'https://github.com/dboudreau00/Correl8',
 }
 const roles: T.Role[] = ['ADMIN', 'ANALYST', 'REVIEWER', 'VIEWER', 'ANALYST', 'ADMIN']
 export const users: T.UserRow[] = roles.map((role, i) => ({
@@ -273,6 +274,7 @@ export function item(
     relevance_reason: possible ? '' : 'Handle matches the roster.',
     classification: a.profile.classification,
     pinned: false,
+    branding: null,
     processing: 'DONE',
     processing_note: '',
     has_image: kind === 'IMAGE',
@@ -318,6 +320,7 @@ export function item(
   details.set(c.id, d)
   return c
 }
+export const demo = { forge, port, lathe, frost: pages[6], loom: groups[0], orbit: groups[1], relay: groups[3] }
 const sealed = item(
   forge,
   'Intake roster',
@@ -539,13 +542,16 @@ port.versions.push(version(port, person(users[1])))
 port.profile.work_state = 'IN_REVIEW'
 export const alerts: T.Alert[] = [
   'Role dropped to moderate.',
-  'A shared identifier was found.',
+  'loom.07@example.test is held by bit_forge and by bit_lathe.',
   'A version is ready for review.',
+  'loom.07@example.test, held by bit_lathe, is mentioned in Forum announcement on bit_forge.',
 ].map((message, i) => ({
   id: id(),
   kind: 'PROFILE',
   message,
   profile: ref(i === 2 ? port.profile : forge.profile),
+  other: i === 1 ? ref(lathe.profile) : null,
+  item_id: i === 3 ? forge.items.find((x) => x.kind === 'LINK')!.id : null,
   read: false,
   at: time(-i),
 }))

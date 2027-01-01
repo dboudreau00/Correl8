@@ -28,15 +28,18 @@ import {
 } from './core'
 import { ClaimRow } from './Claims'
 import { bad } from './Items'
+import { CustomReport, WorkingCopy } from './ReportBuilder'
 // The review comes after submitting, so it is the one thing that cannot be finished before it.
 export const later = (g: T.Gate) => g.key === 'reviewed'
 export function Gates({
   gates,
   children,
+  skipped = [],
   name = (g) => <strong>{g.label}</strong>,
 }: {
   gates: T.Gate[]
   children?: (g: T.Gate) => Slot
+  skipped?: string[]
   name?: (g: T.Gate) => Slot
 }) {
   const done = gates.filter((g) => g.ok)
@@ -56,14 +59,18 @@ export function Gates({
         <p className="gatesdone">
           <span>Done</span>
           {done.map((g) => (
-            <span key={g.key}>✓ {g.label}</span>
+            <span key={g.key}>{skipped.includes(g.key) ? `${g.label}: not assessed` : `✓ ${g.label}`}</span>
           ))}
         </p>
       )}
     </div>
   )
 }
-function Submit({ a }: { a: T.ProfilePage }) {
+// The sections somebody said were not assessed, by the requirement each of them answers.
+const sectionGate = { GROUPS: 'groups', STYLE: 'typing_signature', BEHAVIOUR: 'behaviour', IDEOLOGY: 'ideology' }
+export const notAssessed = (a: T.ProfilePage) =>
+  a.assessments.filter((s) => !s.assessed).map((s) => sectionGate[s.section])
+export function Submit({ a, label: words = 'Submit', primary }: { a: T.ProfilePage; label?: string; primary?: boolean }) {
   const [purpose, set] = useState('ACTOR'),
     [identity, include] = useState(false),
     root = '/profiles/' + a.profile.id,
@@ -71,7 +78,7 @@ function Submit({ a }: { a: T.ProfilePage }) {
     { label } = useSession()
   return (
     a.profile.can_write && (
-      <Popup label="Submit" title="Submit">
+      <Popup label={words} title="Submit" primary={primary}>
         {(close) => (
           <>
             <label>
@@ -106,13 +113,31 @@ function Submit({ a }: { a: T.ProfilePage }) {
                     nav('/versions/' + version.id)
                   }}
                 >
-                  <Gates gates={gates}>
+                  <Gates
+                    gates={gates}
+                    skipped={notAssessed(a)}
+                    name={(g) => (
+                      <button
+                        type="button"
+                        className="text"
+                        onClick={() => {
+                          close()
+                          nav(urlFor(a.profile) + '?tab=' + g.tab + (g.key === 'sealed_exhibit' ? '&state=LINKED' : ''))
+                        }}
+                      >
+                        {g.label}
+                      </button>
+                    )}
+                  >
                     {(g) =>
                       g.can_override && (
-                        <label>
-                          {later(g) ? 'To go without a reviewer, say why' : 'Override reason'}
-                          <input name={g.key} required={!later(g)} />
-                        </label>
+                        <details>
+                          <summary>{later(g) ? 'Go without a reviewer, because...' : 'Submit without this, because...'}</summary>
+                          <label>
+                            Why
+                            <input name={g.key} />
+                          </label>
+                        </details>
                       )
                     }
                   </Gates>
@@ -131,8 +156,9 @@ function Submit({ a }: { a: T.ProfilePage }) {
 function Generate({ v, close }: { v: T.VersionDetail; close: () => void }) {
   const { user, label } = useSession(),
     [include, set] = useState<string[]>([]),
-    nav = useNavigate()
-  return v.can_report.length ? (
+    nav = useNavigate(),
+    types = v.can_report.filter((t) => t !== 'CUSTOM') // put together on a page of its own
+  return types.length ? (
     <Form
       label="Create report"
       done={close}
@@ -149,8 +175,8 @@ function Generate({ v, close }: { v: T.VersionDetail; close: () => void }) {
         title="Type"
         group="report"
         name="type"
-        values={v.can_report}
-        initial={v.can_report.length === 1 ? v.can_report[0] : undefined}
+        values={types}
+        initial={types.length === 1 ? types[0] : undefined}
       />
       <div>
         Classification <TlpChip value={v.classification} />
@@ -199,6 +225,7 @@ export function ReportActions({ a }: { a: T.ProfilePage }) {
                     <Data<T.VersionDetail> path={'/versions/' + version.id}>
                       {(v) => <Generate v={v} close={close} />}
                     </Data>
+                    <CustomReport a={a} />
                     <hr />
                   </>
                 ) : (
@@ -206,15 +233,18 @@ export function ReportActions({ a }: { a: T.ProfilePage }) {
                 )}
                 <h3>Working copy</h3>
                 <p>The page as it stands, with a watermark.</p>
-                <Action
-                  doIt={async () => {
-                    await request('/profiles/' + a.profile.id + '/reports/working', {})
-                    close()
-                    nav(urlFor(a.profile) + '?tab=reports')
-                  }}
-                >
-                  Create working copy
-                </Action>
+                <div className="row">
+                  <Action
+                    doIt={async () => {
+                      await request('/profiles/' + a.profile.id + '/reports/working', {})
+                      close()
+                      nav(urlFor(a.profile) + '?tab=reports')
+                    }}
+                  >
+                    Create working copy
+                  </Action>
+                  <WorkingCopy p={a.profile}>Custom report{version && ' from it'}</WorkingCopy>
+                </div>
               </>
             )}
           </Popup>
@@ -272,7 +302,7 @@ export function ProfileReports({ a }: { a: T.ProfilePage }) {
       <Panel title="Versions" action={<Submit a={a} />}>
         <Versions rows={a.versions} none="No versions yet" />
       </Panel>
-      <Panel title="Reports">
+      <Panel title="Reports" action={a.profile.can_write && !bad(a) && <CustomReport a={a} />}>
         {a.reports.length ? <Files rows={a.reports} off={bad(a)} /> : <Empty>No reports yet</Empty>}
       </Panel>
     </div>
@@ -416,10 +446,13 @@ export function Review() {
               </>
             )}
             {write && !!v.can_report.length && (
-              <div>
+              <div className="row">
                 <Popup label="Report" title="Report" primary>
                   {(close) => <Generate v={v} close={close} />}
                 </Popup>
+                <Link className="button" to={'/versions/' + v.id + '/report'}>
+                  Custom report
+                </Link>
               </div>
             )}
           </div>

@@ -1,16 +1,31 @@
+import { useState } from 'react'
 import { Form, request } from './core'
-export function Password({ done }: { done: () => void }) {
+/** `current` is given when it was typed a moment ago, and is then not asked for again. */
+export function Password({ done, current }: { done: () => void; current?: string }) {
+  const [shown, show] = useState(false),
+    type = shown ? 'text' : 'password'
   return (
-    <Form label="Change password" save={(v) => request('/auth/password', v)} done={done}>
-      <label>
-        Current password
-        <input type="password" autoComplete="current-password" required name="current" />
-      </label>
+    <Form
+      label="Change password"
+      save={(v) => request('/auth/password', { current: current ?? v.current, new: v.new })}
+      done={done}
+    >
+      {current === undefined && (
+        <label>
+          Current password
+          <input type={type} autoComplete="current-password" required name="current" />
+        </label>
+      )}
       <label>
         New password
-        <input type="password" name="new" required minLength={12} autoComplete="new-password" />
+        <input type={type} name="new" required minLength={12} autoComplete="new-password" />
       </label>
-      <small>12 characters or more</small>
+      <div className="between">
+        <small>12 characters or more</small>
+        <button type="button" className="text" onClick={() => show(!shown)}>
+          {shown ? 'Hide password' : 'Show password'}
+        </button>
+      </div>
     </Form>
   )
 }

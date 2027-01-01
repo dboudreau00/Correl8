@@ -160,6 +160,15 @@ export const vocabulary: Pick<
       ACCEPT: 'Accept',
       IGNORE: 'Ignore',
     },
+    branding: {
+      AVATAR: 'Avatar',
+      LOGO: 'Logo',
+      BANNER: 'Banner',
+      THREAD: 'Thread design',
+      ADVERT: 'Advertisement',
+      SITE: 'Site',
+      OTHER: 'Other',
+    },
     gate: {
       subject_basis: 'Why this is a subject',
       classification: 'Classification and owner',

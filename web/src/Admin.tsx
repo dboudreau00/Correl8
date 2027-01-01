@@ -364,7 +364,14 @@ export function Settings() {
               {s.declarations.map((d) => (
                 <Panel
                   key={d.key}
-                  title={d.label}
+                  title={
+                    <>
+                      {d.label}{' '}
+                      {d.key !== 'LAWFUL_BASIS' && !d.value && (
+                        <small>Needed before files are accepted</small>
+                      )}
+                    </>
+                  }
                   action={
                     <Popup title={d.label} label="Declare">
                       {(close) => (
@@ -376,6 +383,7 @@ export function Settings() {
                           <label>
                             Declaration
                             <textarea required name="value" defaultValue={d.value || ''} />
+                            <small>{d.help}</small>
                           </label>
                         </Form>
                       )}

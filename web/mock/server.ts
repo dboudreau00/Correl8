@@ -22,8 +22,63 @@ import {
   version,
   tie,
 } from './fixtures.ts'
+import { addPicture, art, assets, size } from './branding.ts'
 import { comparison, style, calibration } from './style.ts'
+import { customReports } from './custom-report.ts'
 
+// What was uploaded, kept so that a file can be recognised, and read again as another kind.
+const files = new Map<string, { bytes: Buffer; type: string }>()
+const talks = new Map<string, { speaker_key: string; speaker: string; at: string | null; body: string }[]>()
+function readFile(i: T.ItemCard) {
+  const d = details.get(i.id)!,
+    file = files.get(i.id)
+  i.processing = 'PENDING'
+  i.has_image = false
+  d.chat = null
+  setTimeout(() => {
+    const fail = (why: string) => Object.assign(i, { processing: 'FAILED', processing_note: why })
+    if (i.kind === 'IMAGE' && file && !addPicture(i, file.bytes, file.type))
+      return fail('That is not a picture Correl8 can open (PNG, JPEG, WebP, GIF, BMP or TIFF).')
+    if (i.kind === 'CHAT' && file) {
+      let rows: { from?: string; text?: unknown; date_unixtime?: string }[] = []
+      try {
+        rows = JSON.parse(file.bytes.toString()).messages
+      } catch {
+        return fail('No messages were found.')
+      }
+      const names = [...new Set(rows.map((m) => m.from ?? 'Unknown'))]
+      talks.set(
+        i.id,
+        rows.map((m) => ({
+          speaker_key: String(names.indexOf(m.from ?? 'Unknown')),
+          speaker: m.from ?? 'Unknown',
+          at: m.date_unixtime ? new Date(Number(m.date_unixtime) * 1000).toISOString() : null,
+          body: String(m.text ?? ''),
+        })),
+      )
+      d.chat = {
+        kind: 'json',
+        messages: rows.length,
+        notes: [],
+        speakers: names.map((name, n) => ({
+          key: String(n),
+          name,
+          messages: rows.filter((m) => (m.from ?? 'Unknown') === name).length,
+          first_at: null,
+          last_at: null,
+          incidental: false,
+          profile: null,
+        })),
+      }
+    }
+    if (i.kind === 'FILE' && file && /json|text/.test(file.type)) {
+      d.text = file.bytes.toString().slice(0, 5000)
+      i.excerpt = d.text.slice(0, 240)
+    }
+    i.processing = 'DONE'
+    i.processing_note = 'Reading complete.'
+  }, 1400)
+}
 const downloads = new Map<string, string>()
 const seedProfile = pages.find((a) => a.profile.display_name === 'bit_forge')!
 const oldReport: T.ReportRow = {
@@ -94,6 +149,7 @@ function gates(a: T.ProfilePage, purpose: string) {
       ]
     : a.gates
 }
+const avatars = new Map<string, string>()
 const batches = new Map<string, T.ImportBatch>()
 const access = new Map<string, (T.PersonRef & { can_write: boolean })[]>()
 const recovery = ['DEMO-RECOVERY', 'DEMO-SECOND']
@@ -317,7 +373,20 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
     code: T.ApiError['error']['code'] = 'invalid',
     reasons: string[] = [],
     similar?: T.ProfileCard[],
-  ) => send({ error: { message, reasons, code, similar } } satisfies T.ApiError, status)
+    existing?: T.ItemCard,
+  ) =>
+    send(
+      {
+        error: {
+          message,
+          reasons,
+          code,
+          similar,
+          existing: existing && { id: existing.id, title: existing.title, state: existing.state },
+        },
+      } satisfies T.ApiError,
+      status,
+    )
   const absent = (what = 'That record') =>
     fail(what + ' does not exist, or you cannot open it.', 404, 'not_found')
   try {
@@ -391,6 +460,8 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
     const possible = items.filter(active).sort((a, b) => a.created_at.localeCompare(b.created_at)),
       due = possible.filter(expiring)
     const tasks = pages.flatMap((a) => a.tasks).filter((t) => !t.done_at && t.assignee?.id === user.id)
+    const custom = customReports({ path: path.split('/'), method, b, q, user, downloads })
+    if (custom) return send(custom.body, custom.status)
     const versions = pages.flatMap((a) => a.versions) as T.VersionDetail[]
     const reviews = versions.filter((v) => reviewer && v.state === 'IN_REVIEW' && v.author.id !== user.id)
     if (['auth/sign-in', 'auth/me'].includes(path))
@@ -559,8 +630,20 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       const p = a.profile
       if (!sub && method === 'PATCH') {
         Object.assign(p, b)
+        if (b.avatar_item_id) {
+          p.avatar = true
+          avatars.set(p.id, b.avatar_item_id)
+        }
         if (b.owner_id) p.owner = person(users.find((u) => u.id === b.owner_id)!)
         return send()
+      }
+      if (sub === 'branding') return send({ assets: assets(a, pages) } satisfies T.Branding)
+      if (sub === 'avatar') {
+        const own = art.get(avatars.get(p.id) ?? '')
+        if (!own) return absent()
+        res.writeHead(200, { 'Content-Type': own.type })
+        res.end(own.body)
+        return
       }
       if (sub === 'history') return page(ledger.filter((l) => l.profile?.id === key))
       if (sub === 'timeline') {
@@ -650,9 +733,25 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       if (sub === 'items' && post) {
         if (!accepted && b.file)
           return fail('An administrator must complete the declarations.', 451, 'declaration_needed')
-        const name = b.title || b.file?.name || 'Link'
-        if (b.file && a.items.some((i) => i.title === name))
-          return fail('Already on this profile.', 409, 'conflict')
+        if (b.branding && (b.kind !== 'IMAGE' || !meta.labels.branding[b.branding]))
+          return fail('Only a picture can be branding.')
+        if (b.kind === 'CHAT' && !b.provenance_class)
+          return fail('Say on what footing the chat was obtained.')
+        const bytes = b.file ? Buffer.from(await b.file.arrayBuffer()) : undefined,
+          line = String(b.body ?? '').trim().split('\n')[0].slice(0, 80),
+          name = b.title || b.file?.name || (b.url ? String(b.url).replace(/^https?:\/\//, '') : line),
+          same = a.items.find(
+            (i) => !i.purged_at && (bytes ? files.get(i.id)?.bytes.equals(bytes) : b.url && i.source_url === b.url),
+          )
+        if (same && !b.force)
+          return fail(
+            'Already on this profile' + (same.state === 'RULED_OUT' ? ', ruled out' : '') + '.',
+            409,
+            'conflict',
+            [],
+            undefined,
+            same,
+          )
         const i = item(
           a,
           name,
@@ -660,18 +759,20 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
           b.body || b.note || b.description || '',
         )
         d0(i).written_by_subject = !!b.written_by_subject
-        i.source_url = b.url || null
+        i.source_url = b.url || b.source_url || null
         i.created_by = person(user)
         const d = details.get(i.id)!
         d.provenance_class = b.provenance_class || null
         d.authority = b.authority || null
-        if (b.file) {
-          d.size = b.file.size
-          i.processing = 'PENDING'
-          setTimeout(() => {
-            i.processing = 'DONE'
-            i.processing_note = 'Reading complete.'
-          }, 1400)
+        i.occurred_at = b.occurred_at || null
+        d.description = b.description || ''
+        i.branding = b.branding || null
+        if (bytes) {
+          d.size = bytes.length
+          d.media_type = b.file.type || 'application/octet-stream'
+          d.filename = b.file.name
+          files.set(i.id, { bytes, type: d.media_type })
+          readFile(i)
         }
         return send(i)
       }
@@ -697,9 +798,50 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
           on_profile: h.profiles.some((p) => p.id === i.profile_id),
           also_on: h.profiles,
         }))
+        if (art.has(key)) d.image = { ...size(i), format: 'PNG', exif: {}, ocr_state: 'done' }
         return send({ ...d, ...i, can_write: write })
       }
+      if (sub === 'processing')
+        return send({ processing: i.processing, processing_note: i.processing_note })
       if (i.purged_at) return fail('It was deleted before.', 409, 'conflict')
+      if (sub === 'move') {
+        const target = pages.find((p) => p.profile.id === b.profile_id)
+        if (!target) return absent('That profile')
+        if (!b.reason?.trim()) return fail('Give a reason.')
+        if (i.state === 'SEALED')
+          return fail('Sealed evidence stays where it was sealed.', 409, 'conflict')
+        const own = files.get(i.id)?.bytes,
+          same = own && target.items.find((x) => files.get(x.id)?.bytes.equals(own))
+        if (same)
+          return fail('That profile already has it.', 409, 'conflict', [], undefined, same)
+        const lowered: string[] = []
+        for (const c of owner.claims) {
+          if (!c.items.some((x) => x.id === i.id)) continue
+          c.items = c.items.filter((x) => x.id !== i.id)
+          if (evaluate(owner, c)) lowered.push(c.label)
+        }
+        owner.items = owner.items.filter((x) => x !== i)
+        Object.assign(i, {
+          profile_id: target.profile.id,
+          state: 'POSSIBLE',
+          relevance: null,
+          relevance_reason: '',
+          retention_until: time(90),
+        })
+        d.profile_id = target.profile.id
+        d.profile = ref(target.profile)
+        d.custody.unshift({
+          ...ledger[0],
+          seq: ledger.length + 1,
+          at: time(),
+          label: 'Moved from ' + owner.profile.display_name,
+          actor: user.name,
+        })
+        target.items.unshift(i)
+        const gone = owner.accounts.filter((a) => a.item_id === i.id)
+        owner.accounts = owner.accounts.filter((a) => a.item_id !== i.id)
+        return send({ item: i, lowered, identifiers_removed: gone.map((a) => a.value) })
+      }
       if (sub === 'verify') return send({ matches: !i.integrity_failed })
       if (sub === 'retention') {
         i.retention_until = b.until
@@ -711,12 +853,21 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         return
       }
       if (sub === 'image') {
-        res.writeHead(200, { 'Content-Type': 'image/svg+xml' })
+        const own = art.get(key)
+        res.writeHead(200, { 'Content-Type': own?.type ?? 'image/svg+xml' })
         res.end(
+          own?.body ??
           '<svg viewBox="0 0 320 180" xmlns="http://www.w3.org/2000/svg"><rect width="320" height="180" fill="#999"/><rect x="50" y="24" width="220" height="132" fill="#333"/><text x="76" y="96" fill="white">Demo image · 02</text></svg>',
         )
         return
       }
+      const talk = talks.get(key)
+      if (sub === 'messages' && talk)
+        return page(
+          talk
+            .map((m, seq) => ({ ...m, seq, reply_to: null, incidental: false }))
+            .filter((m) => (!q.speaker || q.speaker === m.speaker_key) && has(m.body, q.q || '')),
+        )
       if (sub === 'messages')
         return page(
           ['Meet at noon.', 'Confirmed.', 'Wait for the roster.']
@@ -743,14 +894,23 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         return send()
       }
       if (!sub && method === 'PATCH') {
-        const { description, written_by_subject, ...rest } = b
-        if (i.state === 'SEALED' && Object.keys(b).some((k) => k !== 'pinned'))
+        const { description, written_by_subject, kind, provenance_class, authority, ...rest } = b
+        if (i.state === 'SEALED' && Object.keys(b).some((k) => !['pinned', 'branding'].includes(k)))
           return fail('Sealed evidence cannot be changed. It can still be pinned.', 409, 'conflict')
         Object.assign(i, rest)
         Object.assign(d, {
           ...(description !== undefined && { description }),
           ...(written_by_subject !== undefined && { written_by_subject }),
+          ...(provenance_class !== undefined && { provenance_class }),
+          ...(authority !== undefined && { authority }),
         })
+        if (kind && kind !== i.kind) {
+          if (kind === 'CHAT' && !d.provenance_class)
+            return fail('Say on what footing the chat was obtained.')
+          i.kind = kind
+          if (kind !== 'IMAGE') i.branding = null
+          readFile(i)
+        }
         return send(i)
       }
       if (sub === 'state' || sub === 'seal') {
@@ -761,6 +921,12 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
             'conflict',
           )
         if (!b.reason?.trim()) return fail('Give a reason.')
+        if (sub === 'seal' && !b.accept_third_party_data && /\.(zip|7z|rar)$/i.test(d.filename ?? ''))
+          return fail(
+            'This may hold other people\'s data, and sealed it cannot be deleted. Seal what you need from it instead, or confirm that you accept this.',
+            409,
+            'third_party_data',
+          )
         i.state = sub === 'seal' ? 'SEALED' : b.state
         i.relevance = b.relevance || null
         i.relevance_reason = b.reason
@@ -795,7 +961,11 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
             (i) =>
               (!q.state || i.state === q.state) &&
               (!q.kind || i.kind === q.kind) &&
+              (!q.branding || (q.branding === 'any' ? !!i.branding : i.branding === q.branding)) &&
               (!q.profile_id || i.profile_id === q.profile_id) &&
+              (!q.mine || i.created_by.id === user.id) &&
+              (!q.added_from || i.created_at.slice(0, 10) >= q.added_from) &&
+              (!q.added_to || i.created_at.slice(0, 10) <= q.added_to) &&
               (!q.expiring || expiring(i)) &&
               (q.state !== 'POSSIBLE' || !i.purged_at),
           )
@@ -1118,7 +1288,14 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         owner.relationships = owner.relationships.filter((t) => t !== r)
         return send()
       }
-      Object.assign(r, b)
+      const { other_id, ...rest } = b
+      if (other_id) {
+        const other = cards.find((c) => c.id === other_id)
+        if (!other) return absent('That profile')
+        if (r.other.id) return fail('That end has a profile already.', 409, 'conflict')
+        r.other = { id: other.id, name: other.display_name, kind: other.kind }
+      }
+      Object.assign(r, rest)
       return send(r)
     }
     if (area === 'aliases' || area === 'accounts' || area === 'notes') {
@@ -1145,8 +1322,10 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         .split(/\r?\n/)
         .filter((l) => l && !/^name,/i.test(l))
       if (!lines.length) return fail('Add a party to the roster.')
+      if (b.source === 'ROSTER' && lines.every((l) => / - /.test(l) && !l.includes(',')))
+        return fail('No names were found. A roster needs a name column; a staff list needs one person per line.')
       const parties = lines.map((line): T.ImportBatch['parties'][number] => {
-        const name = line.split(',')[0].trim(),
+        const name = line.split(b.source === 'STAFF_LIST' ? / - |,/ : ',')[0].trim(),
           found = identifiers(line),
           strong = found.find((f) => f.strong && f.profiles.length),
           match = strong?.profiles[0] || cards.find((p) => p.display_name === name)
@@ -1247,6 +1426,17 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         shared_aliases: x.aliases.filter((v) => y.aliases.includes(v)),
         similar_aliases: [],
         shared_sources: [],
+        shared_branding: assets(first, pages).flatMap(({ width, height, looks_like, ...one }) => {
+          void width
+          void height
+          return looks_like
+            .filter((l) => l.profile.id === y.id)
+            .map((l) => ({
+              a: one,
+              b: second.items.find((i) => i.id === l.item_id)!,
+              same_file: l.same_file,
+            }))
+        }),
         shared_groups: x.groups.filter((g) => y.groups.some((h) => h.id === g.id)),
         style: style(first).comparisons.find((c) => c.other.id === y.id) || null,
         previous_merge: x.merges.find((m) => m.loser.id === y.id) || null,
