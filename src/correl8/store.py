@@ -27,7 +27,7 @@ from minio.error import MinioException, S3Error
 from minio.retention import Retention
 from urllib3.exceptions import HTTPError
 
-from correl8 import crypto, outside
+from correl8 import crypto, keys, outside
 from correl8.config import settings
 from correl8.db import Conn, all_rows, one, transaction
 from correl8.errors import Refused
@@ -125,6 +125,9 @@ def put(conn: Conn, received: Received, *, where: str, media_type: str, filename
     """Encrypt, store, read back, and record. The caller still owns the local file."""
     if where in LOCKED and locked_until is None:
         raise ValueError("a locked bucket needs a lock date")
+    said = keys.wrong(conn)             # before a byte is stored: under a wrong key it would never open again
+    if said:
+        raise Refused(503, said, code="wrong_key")
     key = os.urandom(32)
     object_key = f"{dt.datetime.now(dt.UTC):%Y/%m}/{uuid.uuid4()}"
     with tempfile.TemporaryFile(prefix="c8-out-") as sealed:

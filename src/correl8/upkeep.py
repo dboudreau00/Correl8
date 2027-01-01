@@ -18,7 +18,6 @@ from correl8 import (
     accounts,
     alerts,
     claims,
-    crypto,
     events,
     jobs,
     ledger,
@@ -292,15 +291,17 @@ def _verified(conn: Conn) -> tuple[bool, str]:
 
 
 def _keys(conn: Conn) -> tuple[bool, str]:
+    from correl8 import keys
     s = settings()
-    # One stored file key for each key-encryption key in use: a wrong value shows here, not on the day a file is wanted.
-    for r in all_rows(conn, "SELECT DISTINCT ON (kek_id) kek_id, wrapped_key FROM blob WHERE deleted_at IS NULL ORDER BY kek_id"):
-        try:
-            crypto.unwrap(r["wrapped_key"], r["kek_id"], store._KEY_PURPOSE)
-        except crypto.Tampered:
-            return False, (f"Key {r['kek_id']} is missing or wrong, so files sealed under it cannot be opened. Restore it "
-                           "to CORREL8_KEK or CORREL8_KEK_RETIRED.")
-    return True, f"New files are sealed under key {s.kek_id}. Every key that stored files need is present."
+    said = keys.wrong(conn)             # compared with the check value the database keeps, not found out on the day a file is wanted
+    if said:
+        return False, said
+    away = keys.missing(conn)
+    if away:
+        return False, (f"Key {', '.join(sorted(away))} is missing, so {sum(away.values())} stored files under it cannot be opened. Restore it "
+                       "to CORREL8_KEK_RETIRED.")
+    return True, (f"New files are sealed under key {s.kek_id}, check value {keys.active_check()}. Every key that stored files need is present "
+                  "and is the one the database knows.")
 
 
 CHECKS = (("database", "Database", _database), ("storage", "Storage and object lock", _storage),

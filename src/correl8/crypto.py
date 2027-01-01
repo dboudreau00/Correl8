@@ -6,6 +6,8 @@ The file's key is stored beside its record, wrapped under the key-encryption key
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 import struct
 from collections.abc import Iterator
@@ -25,6 +27,12 @@ class Tampered(Exception):
     """Stored bytes that do not open, or do not match their recorded hash."""
 
 
+def check_value(key: bytes) -> str:
+    """What a key-encryption key is known by, for a label on its offline copy and for comparing: eight characters that say
+    nothing useful about the 32 bytes they come from. Never the key."""
+    return hmac.new(key, b"correl8/key-check/v1", hashlib.sha256).hexdigest()[:8]
+
+
 def wrap(secret: bytes, purpose: bytes) -> tuple[bytes, str]:
     s = settings()
     nonce = os.urandom(12)
@@ -37,7 +45,7 @@ def unwrap(blob: bytes, kek_id: str, purpose: bytes) -> bytes:
         raise Tampered(f"key {kek_id} is not in the key ring")
     try:
         return AESGCM(kek).decrypt(blob[:12], blob[12:], purpose)
-    except InvalidTag as exc:
+    except (InvalidTag, ValueError) as exc:          # a value too short to be a wrapped key is as unopenable as a wrong one
         raise Tampered("a stored key did not open under the key-encryption key") from exc
 
 
