@@ -134,9 +134,9 @@ def test_amounts_as_people_write_them(said, amount, asset):
 def test_a_hostile_paste_is_read_in_reasonable_time():
     import time
     start = time.perf_counter()
-    for text in ("111 " * 50_000, "1,111" * 40_000, "1" * 200_000, "Jan 1 " * 33_000, "2026-11-03 " * 18_000, "from " * 40_000):
-        payments._amount_in(text)
-        payments._time_in(text)
+    for sent in ("111 " * 50_000, "1,111" * 40_000, "1" * 200_000, "Jan 1 " * 33_000, "2026-11-03 " * 18_000, "from " * 40_000):
+        payments._amount_in(sent)
+        payments._time_in(sent)
     assert time.perf_counter() - start < 5
 
 

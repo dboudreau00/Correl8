@@ -93,7 +93,7 @@ function useIdentifiers(initial: string, given: { type: string; value: string }[
       {act.note}
       {hits.map((h) => (
         <div className="between" key={h.type + h.norm}>
-          <Identifier a={h} />
+          <Identifier a={{ ...h, strong: h.strong && holder(h).held_by === 'ACTOR' }} />
           {h.type !== 'TXID' && !h.type.startsWith('HASH_') && (
             <Whose
               label={'Whose is ' + short(h.value, 12) + '?'}
