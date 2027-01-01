@@ -1,6 +1,6 @@
 # Correl8 portal
 
-Run the commands in this directory. Use Node 24 and the checked-in lockfile. On a fresh checkout use `npm ci --ignore-scripts`.
+Run the commands in this directory. Use Node 26 and the checked-in lockfile. On a fresh checkout use `npm ci --ignore-scripts`.
 
 - `npm run dev` serves the portal and in-memory mock on [localhost](http://localhost:5173). Restart to restore fixtures.
 - `npm run dev -- --mode backend` proxies /api to localhost on port 8080, or to the address in `CORREL8_URL`.

@@ -21,8 +21,13 @@ from correl8.db import Conn, all_rows, one, transaction
 from correl8.errors import conflict
 from correl8.jsonutil import dumps
 
-#: A cell that begins like this, after any space, is a formula to a spreadsheet. The wide forms count too.
-_FORMULA = re.compile("^[\\s\x00-\x20]*[=+\\-@\uff1d\uff0b\uff0d\uff20]|^[\t\r\n]")
+#: What a spreadsheet passes over before it looks for a formula, and what begins one. The wide forms count too.
+_BLANK = "".join(c for c in map(chr, range(0x3001)) if c.isspace() or c < " ")
+_BEGINS = tuple("=+-@\uff1d\uff0b\uff0d\uff20")
+
+
+def _formula(text: str) -> bool:
+    return text.startswith(("\t", "\r", "\n")) or text.lstrip(_BLANK).startswith(_BEGINS)
 
 
 def cell(v) -> str:
@@ -38,7 +43,7 @@ def cell(v) -> str:
     if isinstance(v, list | tuple | set | frozenset):
         v = "; ".join(str(x) for x in v)
     text = str(v).replace("\x00", "")
-    return "'" + text if _FORMULA.match(text) else text
+    return "'" + text if _formula(text) else text
 
 
 def csv_bytes(header, rows) -> bytes:

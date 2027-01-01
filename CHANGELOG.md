@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1, 1 January 2027
+
+Maintenance. Nothing changes in how Correl8 is used, and there is no new migration.
+
+- The image runs on Python 3.15 and the portal is built with Node 26. Every change is now tested on Python 3.12, the oldest that is supported, and on the one in the image.
+- The portal's files are given out from a list made at the start, so no path on the disk is ever made from what a browser asks for. An address with a zero byte in it is answered
+  like any other unknown page.
+
+Update as usual: unpack the new version over the old folder (or `git pull`), then `./install.sh --update`.
+
 ## 0.4.0, 1 January 2027
 
 **If you connected firms with 0.3.0, update both sides and then renew each connection.** Five security reviews and three reviews by first-time users went into this version.

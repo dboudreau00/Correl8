@@ -264,7 +264,7 @@ sudo usermod -aG docker $USER      # then close the terminal and open a new one
 Take the newest version from the [Releases page](https://github.com/dboudreau00/Correl8/releases) and put its number in the first line:
 
 ```sh
-V=0.4.0
+V=0.4.1
 curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/correl8-$V.tar.gz
 curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/SHA256SUMS
 sha256sum -c SHA256SUMS && tar xzf correl8-$V.tar.gz && cd correl8 && ./install.sh
@@ -359,7 +359,7 @@ Run them with `docker compose exec app correl8 ...` in the install folder.
 
 ## Develop
 
-Python 3.12, FastAPI, Postgres 16, S3 with object lock, React and TypeScript. The identifier vocabulary is shared with [NocTORnal](https://github.com/dboudreau00/NocTORnal).
+Python 3.12 or later, FastAPI, Postgres 16, S3 with object lock, React and TypeScript. The identifier vocabulary is shared with [NocTORnal](https://github.com/dboudreau00/NocTORnal).
 
 ```sh
 sudo apt-get install -y libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core tesseract-ocr tesseract-ocr-rus
