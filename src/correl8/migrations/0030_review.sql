@@ -68,6 +68,47 @@ BEGIN
   END LOOP;
 END $$;
 
+-- An administrator's word that a firm is the one of a connection that ended, and came back with another key.
+ALTER TABLE partner ADD COLUMN follows uuid REFERENCES partner;
+-- The keys a firm signed with, and those it says were its own, so that nobody reads every statement again to know.
+CREATE TABLE partner_key (
+  partner_id  uuid NOT NULL REFERENCES partner,
+  fingerprint text NOT NULL CHECK (fingerprint ~ '^[0-9a-f]{64}$'),
+  used        boolean NOT NULL,                                  -- seen on a statement. Otherwise only said, which is worth less
+  at          timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (partner_id, fingerprint)
+);
+INSERT INTO partner_key (partner_id, fingerprint, used)
+  SELECT DISTINCT t.partner_id, encode(sha256(s.signed_by), 'hex'), true FROM share_state s JOIN share_thread t ON t.id = s.thread_id WHERE NOT s.ours;
+INSERT INTO partner_key (partner_id, fingerprint, used)
+  SELECT DISTINCT t.partner_id, w #>> '{}', false FROM share_state s JOIN share_thread t ON t.id = s.thread_id,
+         LATERAL jsonb_path_query(convert_from(s.body, 'UTF8')::jsonb, '$.was[*]') w
+   WHERE NOT s.ours AND jsonb_typeof(w) = 'string' AND w #>> '{}' ~ '^[0-9a-f]{64}$'
+  ON CONFLICT DO NOTHING;
+-- A key that was only said to be a firm's own no longer makes whoever turns up with it one source with that firm.
+ALTER TABLE share_source DISABLE TRIGGER USER;
+DELETE FROM share_source s WHERE NOT EXISTS (SELECT 1 FROM partner_key k WHERE k.used AND k.fingerprint = s.fingerprint)
+   AND NOT EXISTS (SELECT 1 FROM partner p WHERE encode(sha256(p.public_key), 'hex') = s.fingerprint);
+ALTER TABLE share_source ENABLE TRIGGER USER;
+-- Which kinds of entry were read when what waits was counted. An update that reads more counts once again.
+ALTER TABLE share_thread ADD COLUMN counted_for text NOT NULL DEFAULT '';
+
+-- Whether a claim rests on nothing but what a partner told us and nobody here has judged. One without any support is somebody's own word.
+CREATE FUNCTION only_told(claim uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT count(*) > 0 AND bool_and(i.state = 'POSSIBLE' AND EXISTS (SELECT 1 FROM share_receipt r WHERE r.item_id = i.id))
+    FROM claim_item ci JOIN item i ON i.id = ci.item_id WHERE ci.claim_id = claim AND ci.role = 'SUPPORTS'
+$$;
+-- As 0028 has it, except that a partner's own word, until it is judged, does not put an actor into a group that was chosen for that partner.
+CREATE OR REPLACE FUNCTION partner_may_get(firm uuid, page uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM partner WHERE id = firm AND everything)
+      OR EXISTS (SELECT 1 FROM partner_scope WHERE partner_id = firm AND profile_id = page)
+      OR EXISTS (SELECT 1 FROM partner_scope s JOIN relationship r ON r.target_id = s.profile_id AND r.source_id = page
+                               JOIN profile p ON p.id = r.source_id LEFT JOIN claim c ON c.id = r.claim_id
+                  WHERE s.partner_id = firm AND s.members AND p.kind = 'INDIVIDUAL' AND r.type IN ('MEMBER_OF', 'LEADS', 'AFFILIATE_OF')
+                    AND NOT r.suggested AND r.removed_at IS NULL AND c.withdrawn_at IS NULL AND NOT only_told(c.id)
+                    AND (r.valid_to IS NULL OR r.valid_to >= current_date))
+$$;
+
 -- Every rule names the schemas it reads. Without that, Postgres looks at the session's temporary tables first, and a temporary table called
 -- `installation`, or even `pg_roles`, would answer in place of the real one. A test lists any function that forgets it.
 DO $$

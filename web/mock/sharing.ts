@@ -41,6 +41,8 @@ const firm = (name: string, n: number, more: Partial<T.Partner> = {}): T.Partner
   fingerprint: hex(n),
   offered_fingerprint: null,
   token_hint: hex(n + 1).slice(0, 8),
+  mark: '',
+  follows: null,
   threads: 0,
   ...more,
 })
@@ -569,6 +571,7 @@ function partners([, one, step]: string[], get: boolean, b: Record<string, unkno
   if (step === 'confirm') Object.assign(p, { state: 'ACTIVE', confirmed_at: time(), last_ok_at: time() })
   else if (step === 'pause') p.state = 'PAUSED'
   else if (step === 'resume') p.state = 'ACTIVE'
+  else if (step === 'same') p.follows = String(b.partner_id)
   else if (step === 'end') Object.assign(p, { state: 'ENDED', ended_at: time(), token_hint: null })
   else if (!step) Object.assign(p, { ...(b.name !== undefined && { name: b.name }), ...('most' in b && { most }), ...('scope' in b && picked) })
   return send(p)

@@ -374,11 +374,11 @@ def _money(analyst, p: dict, e: dict) -> None:
 def _forums(analyst, p: dict, e: dict) -> None:
     """The forum gave the actor another user ID in the autumn. Two captures show it, and a signed message says that it is the same one."""
     a = _do(forums.add, analyst, p["actor"], forum="Example Forum", uid="48213", handle=_ACTOR, url="http://forum.example.test/members/48213",
-            seen_at=dt.datetime(2026, 9, 14, tzinfo=dt.UTC), joined_on=dt.date(2024, 2, 11), posts=318, rank="Seller", item_id=e["sale"])
+            seen_at=dt.datetime(2026, 9, 14, tzinfo=dt.UTC), joined_on=dt.date(2024, 2, 11), posts=318, rank="Seller", status="ACTIVE", item_id=e["sale"])
     a = _do(forums.see, analyst, a["id"], uid="90177", handle=_ACTOR, url="http://forum.example.test/members/90177",
-            seen_at=dt.datetime(2026, 10, 20, tzinfo=dt.UTC), joined_on=dt.date(2024, 2, 11), posts=21, rank="Seller", item_id=e["dispute"])
+            seen_at=dt.datetime(2026, 10, 20, tzinfo=dt.UTC), joined_on=dt.date(2024, 2, 11), posts=21, rank="Seller", status="ACTIVE", item_id=e["dispute"])
     [c] = a["changes"]
-    _do(forums.link, analyst, a["id"], before=c["before"], after=c["after"], basis=["SIGNED_KEY", "JOINED"], confidence="MODERATE",
+    _do(forums.link, analyst, a["id"], before=c["before"], after=c["after"], basis=["SIGNED_KEY", "JOINED"], confidence="MODERATE", item_id=e["dispute"],
         reason="A message under the new ID is signed with the key used in September.")
     _do(forums.remark, analyst, a["id"], "An administrator offered in public to change user IDs for a fee.")
 

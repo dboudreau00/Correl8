@@ -290,7 +290,7 @@ function EditForm({ p, close }: { p: T.Partner; close: () => void }) {
       label="Save"
       done={close}
       save={(v) =>
-        request('/partners/' + p.id, { name: v.name, most: v.most || null, ...chosen(scope) }, 'PATCH')
+        request('/partners/' + p.id, { name: v.name, most: v.most || null, ...chosen(scope), mark: p.mark }, 'PATCH')
       }
     >
       <label>
@@ -300,6 +300,37 @@ function EditForm({ p, close }: { p: T.Partner; close: () => void }) {
       <Choose value={scope} on={choose} />
       <MayLeave first={p.most} />
     </Form>
+  )
+}
+// A firm that lost its key comes back as a new connection. Only a person can say that it is the same one.
+function SameFirm({ p, ended }: { p: T.Partner; ended: T.Partner[] }) {
+  return (
+    <Popup label="Was here before" title={p.name + ' was connected before'}>
+      {(close) => (
+        <Form
+          label="They are the same firm"
+          done={close}
+          save={(v) => request('/partners/' + p.id + '/same', { partner_id: v.partner_id })}
+        >
+          <label>
+            The connection that ended
+            <select name="partner_id" required defaultValue="">
+              <option value="" disabled>
+                Choose
+              </option>
+              {ended.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.name}, ended {date(e.ended_at!)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="warning">
+            What was shared there goes on with {p.name}, and what the two said counts as one source. This cannot be undone.
+          </div>
+        </Form>
+      )}
+    </Popup>
   )
 }
 // Both have to say yes: the label, and the choice of profiles.
@@ -326,13 +357,15 @@ function May({ p }: { p: T.Partner }) {
     </div>
   )
 }
-function Buttons({ p, on, self }: { p: T.Partner; on: boolean; self: T.PartnerSelf }) {
+function Buttons({ p, on, self, rows }: { p: T.Partner; on: boolean; self: T.PartnerSelf; rows: T.Partner[] }) {
   const at = '/partners/' + p.id,
-    up = ['ACTIVE', 'PAUSED'].includes(p.state)
+    up = ['ACTIVE', 'PAUSED'].includes(p.state),
+    ended = rows.filter((e) => e.state === 'ENDED' && !rows.some((o) => o.follows === e.id))
   return (
     <div className="row">
       {on && (p.state === 'WAITING' || p.offered_fingerprint) && <Compare p={p} self={self} />}
       {p.state !== 'ENDED' && <Edit p={p} />}
+      {up && !p.follows && ended.length > 0 && <SameFirm p={p} ended={ended} />}
       {on && p.state === 'ACTIVE' && p.url && (
         <Action
           doIt={async () => {
@@ -403,7 +436,7 @@ function Firms({ rows, self }: { rows: T.Partner[]; self: T.PartnerSelf }) {
         <May p={p} />,
         p.last_ok_at ? <Age at={p.last_ok_at} /> : 'Never',
         p.state === 'INVITED' ? '' : p.calls === 'WE' ? 'We call them' : 'They call us',
-        <Buttons p={p} on={on} self={self} />,
+        <Buttons p={p} on={on} self={self} rows={rows} />,
       ])}
     />
   )

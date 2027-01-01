@@ -18,7 +18,7 @@ Most = Literal["CLEAR", "GREEN", "AMBER"] | None
 Key = Annotated[str, Field(min_length=1, max_length=400)]
 Keys = Annotated[list[Key], Field(min_length=1, max_length=2000)]
 #: The statement of theirs that was on the screen when somebody decided.
-Number = Annotated[int, Field(ge=1, lt=2**31)]
+Number = Annotated[int, Field(ge=1, lt=2**53)]
 
 
 # -- the console ----------------------------------------------------------------------------------------------
@@ -60,6 +60,11 @@ class PartnerChange(Body):
     most: Most = None
     everything: bool | None = None
     scope: Scope | None = None
+    mark: str | None = Field(None, max_length=64)           # of what the form showed when it was opened
+
+
+class Before(Body):
+    partner_id: UUID
 
 
 class Seen(Body):
@@ -104,6 +109,11 @@ def change(ctx: Fresh, id: UUID, body: PartnerChange):
 @router.post("/partners/{id}/confirm")
 def confirm(ctx: Fresh, id: UUID, body: Seen):
     return ok(partners.confirm(ctx.conn, ctx.user, id, body.fingerprint))
+
+
+@router.post("/partners/{id}/same")
+def same(ctx: Fresh, id: UUID, body: Before):
+    return ok(partners.same_firm(ctx.conn, ctx.user, id, body.partner_id))
 
 
 @router.post("/partners/{id}/pause")

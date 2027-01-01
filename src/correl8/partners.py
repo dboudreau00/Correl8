@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import binascii
 import datetime as dt
+import hashlib
 import json
 import logging
 import os
@@ -172,9 +173,12 @@ def our_url() -> str:
 
 
 def _firm(text: str) -> str:
-    text = " ".join((text or "").split())
+    from correl8 import shared_entries
+    text = " ".join(shared_entries.clean(text or "").split())
     if not 1 <= len(text) <= 120:
         raise invalid("Give the firm a name of up to 120 characters.")
+    if text.casefold() in ("us", "you", "we", "ours"):          # beside what they said it would read as our own
+        raise invalid("Call them something else: beside what they share, that word means this firm.")
     return text
 
 
@@ -240,8 +244,14 @@ def shown(row: dict, scope: list[dict] = ()) -> dict:
     return {"scope": list(scope), **{k: row[k] for k in ("id", "name", "their_name", "state", "we_invited", "url", "most", "everything", "expires_at", "created_at", "confirmed_at", "ended_at",
                                    "last_ok_at", "last_problem")},
             "fingerprint": fingerprint(row), "offered_fingerprint": fingerprint(row, "offered_key"), "token_hint": row["token_hint"],
-            "calls": "WE" if row["url"] else "THEY", "threads": row["threads"],
+            "mark": _mark(row, scope), "follows": row["follows"], "calls": "WE" if row["url"] else "THEY", "threads": row["threads"],
             "expired": row["state"] == "INVITED" and row["expires_at"] is not None and row["expires_at"] < dt.datetime.now(dt.UTC)}
+
+
+def _mark(row: dict, scope) -> str:
+    """Of what may leave for them, as this person was shown it."""
+    said = [row["name"], row["most"], row["everything"], sorted([str(s["profile"]["id"]), s["members"]] for s in scope)]
+    return hashlib.sha256(json.dumps(said).encode()).hexdigest()[:32]
 
 
 _ROWS = """SELECT p.*, left(encode(p.token_hash, 'hex'), 8) AS token_hint, (SELECT count(*) FROM share_thread t WHERE t.partner_id = p.id) AS threads
@@ -282,7 +292,7 @@ def _members(conn: Conn, user: User, group_ids: list) -> dict:
     return {r["id"]: r["n"] for r in all_rows(conn, f"""
         SELECT r.target_id AS id, count(DISTINCT p.id) AS n FROM relationship r JOIN profile p ON p.id = r.source_id LEFT JOIN claim c ON c.id = r.claim_id
          WHERE r.target_id = ANY(%(groups)s) AND p.kind = 'INDIVIDUAL' AND r.type IN ('MEMBER_OF', 'LEADS', 'AFFILIATE_OF') AND NOT r.suggested AND r.removed_at IS NULL
-           AND c.withdrawn_at IS NULL AND (r.valid_to IS NULL OR r.valid_to >= current_date) AND {access.VISIBLE} GROUP BY 1""",
+           AND c.withdrawn_at IS NULL AND NOT only_told(c.id) AND (r.valid_to IS NULL OR r.valid_to >= current_date) AND {access.VISIBLE} GROUP BY 1""",
         access.params(user, groups=group_ids))} if group_ids else {}
 
 
@@ -486,6 +496,8 @@ def confirm(conn: Conn, user: User, partner_id, seen: str) -> dict:
 def change(conn: Conn, user: User, partner_id, changes: dict) -> dict:
     """`changes` holds only what was sent: `most` as None is a limit too, and means nothing. `scope` is the whole choice as this person sees it."""
     row = _load(conn, user, partner_id)
+    if changes.get("mark") and changes["mark"] != _mark(row, _scope(conn, user, [row["id"]])[row["id"]]):
+        raise conflict("Somebody changed this connection while you had it open, so nothing was saved. Open it again.")
     new = ({"name": _firm(changes["name"])} if "name" in changes else {}) | ({"most": _most(changes["most"])} if "most" in changes else {}) \
         | ({"everything": bool(changes["everything"])} if "everything" in changes else {})
     new = {k: v for k, v in new.items() if v != row[k]}
@@ -494,6 +506,27 @@ def change(conn: Conn, user: User, partner_id, changes: dict) -> dict:
         ledger.record(conn, user, "PARTNER_CHANGED", "partner", row["id"], name=row["name"], was={k: row[k] for k in new}, now=new)
     if "scope" in changes:
         choose(conn, user, row["id"], changes["scope"], new.get("name", row["name"]))
+    return _again(conn, user, row["id"])
+
+
+def same_firm(conn: Conn, user: User, partner_id, before_id) -> dict:
+    """An administrator says that this is the firm of a connection that ended, which signs with another key now. What was shared there goes on here, and what began
+    with either key is one source. It cannot be read off the keys: somebody who only claims to be that firm would look the same."""
+    row = _load(conn, user, partner_id)
+    before = one(conn, "SELECT * FROM partner WHERE id = %s FOR UPDATE", (before_id,))
+    if before is None or before["id"] == row["id"]:
+        raise not_found("That connection")
+    if row["state"] not in ("ACTIVE", "PAUSED"):
+        raise conflict("Compare the fingerprint and confirm this connection first.")
+    if before["state"] != "ENDED":
+        raise conflict(f"The connection with {before['name']} has not ended. Two that are up are two firms.")
+    if row["follows"] or value(conn, "SELECT 1 FROM partner WHERE follows = %s", (before["id"],)):
+        raise conflict("One of the two was joined to another connection already.")
+    conn.execute("UPDATE partner SET follows = %s WHERE id = %s", (before["id"], row["id"]))
+    moved = conn.execute("UPDATE share_thread SET partner_id = %s WHERE partner_id = %s", (row["id"], before["id"])).rowcount
+    ledger.record(conn, user, "PARTNER_SAME_FIRM", "partner", row["id"], name=row["name"], before=str(before["id"]), before_name=before["name"],
+                  fingerprint=fingerprint(row), was=fingerprint(before), shares=moved)
+    alerts.tell_admins(conn, "SHARING", f"{user.name} said that {row['name']} is the firm of the connection with {before['name']} that ended. What was shared there goes on.")
     return _again(conn, user, row["id"])
 
 
@@ -574,7 +607,8 @@ def code_of(body: bytes) -> list[str]:
     """The reasons in an unsealed refusal, if it is one of Correl8's. They are words for a person and decide nothing."""
     try:
         said = json.loads(body[:20_000])["error"]["message"]
-        return [str(said)[:300]]
+        from correl8 import shared_entries
+        return [f"Whoever answered says: “{' '.join(shared_entries.clean(str(said)).split())[:300]}”"]
     except (ValueError, KeyError, TypeError, RecursionError):
         return []
 

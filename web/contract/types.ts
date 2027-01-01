@@ -533,6 +533,8 @@ export interface Partner {
   fingerprint: string | null;             // of the key their statements are signed with. WAITING: compare it with them, then confirm
   offered_fingerprint: string | null;     // they sign with a new key. Nothing is accepted until somebody has compared and confirmed it
   token_hint: string | null; threads: number;
+  mark: string;                           // of what this shows. Sent back with a change, which is refused if somebody changed it since
+  follows: string | null;                 // the connection that ended and was the same firm, as an administrator said
 }
 export interface Partners { self: PartnerSelf; partners: Partner[] }
 /** Shown once. The two go to the other firm by two different ways. */

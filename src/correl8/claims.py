@@ -123,7 +123,7 @@ NAMES = """(a.strong AND NOT EXISTS (SELECT 1 FROM item ai WHERE ai.id = a.item_
               OR ai.state = 'POSSIBLE' AND EXISTS (SELECT 1 FROM share_receipt ar WHERE ar.item_id = ai.id))))"""
 #: Whether an explanation `h` was tested: something was held against it. A sentence alone was only thought of.
 TESTED = """(h.removed_at IS NULL AND EXISTS (SELECT 1 FROM hypothesis_item hi JOIN item ti ON ti.id = hi.item_id
-              WHERE hi.hypothesis_id = h.id AND ti.state IN ('LINKED', 'SEALED')))"""
+              WHERE hi.hypothesis_id = h.id AND hi.stance <> 'NOT_APPLICABLE' AND ti.state IN ('LINKED', 'SEALED')))"""
 #: What makes two excerpts different: the words and the time. One remark in three captures is one remark.
 REMARK = r"(lower(regexp_replace(btrim(x.quote), '\s+', ' ', 'g')), x.said_at)"
 

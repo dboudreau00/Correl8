@@ -30,7 +30,7 @@ KINDS = ("alias", "id", "forum", "status", "summary", "role", "language", "claim
 MOST, PICTURE = 2000, 3 * 1024 * 1024
 #: What makes an entry say something else than before, beside its key: only what taking it would change on an entry that is there already. A grade, a
 #: stance or a role in a group does not. Two firms that use the same words say the same, and adding theirs again would only double it.
-_MEANS = {"id": ("held_by", "holder"), "status": ("value",), "summary": ("value",)}
+_MEANS = {"id": ("held_by", "holder"), "status": ("value",), "summary": ("value",), "forum": ("joined_on", "key_fpr")}
 #: Removed from words that arrive: control characters, and what takes no place on a screen. The two joiners stay: Persian and several
 #: Indian scripts are written with them.
 _UNSEEN = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f"
@@ -221,9 +221,10 @@ def _read(raw: dict, kind: str) -> dict:
         return out
     if kind == "forum":
         from correl8 import forums
-        out = {"forum": text(raw.get("forum"), 100, need=True), "uid": text(raw.get("uid"), 200), "handle": text(raw.get("handle"), 200), "url": text(raw.get("url"), 2000),
+        out = {"forum": text(raw.get("forum"), 100, need=True), "uid": " ".join(text(raw.get("uid"), 200).split()),
+               "handle": " ".join(text(raw.get("handle"), 200).split()), "url": text(raw.get("url"), 2000),
                "seen_on": _day(raw.get("seen_on"), need=True), "status": _choice(raw.get("status"), LABELS["forum_status"]), "joined_on": _day(raw.get("joined_on")),
-               "key_fpr": text(raw.get("key_fpr"), 64)}
+               "key_fpr": text(raw.get("key_fpr"), 64), **({"sources": _grade(raw)["sources"]} if "sources" in raw else {})}
         if not forums.key(out["forum"]) or not (out["uid"] or out["handle"] or out["url"]) or out["handle"] and not handle(out["handle"]) \
                 or out["url"] and not re.match(r"https?://[^\s/]", out["url"]) or out["key_fpr"] and make("PGP_FPR", out["key_fpr"]) is None:
             raise Unreadable("forum")
@@ -392,7 +393,7 @@ def of_profile(conn: Conn, user: User, p: dict) -> list[dict]:
     rests = _rests(conn, "forum_sighting", "id", [s["id"] for _, s in seen])
     for forum, s in seen:
         add({"type": "forum", "forum": forum, "uid": s["uid"], "handle": s["handle"], "url": s["url"], "seen_on": _iso(s["seen_at"]), "status": s["status"],
-             "joined_on": _iso(s["joined_on"]), "key_fpr": s["key_fpr"]}, s["classification"], rests.get(s["id"]), is_=s["id"])
+             "joined_on": _iso(s["joined_on"]), "key_fpr": s["key_fpr"], "sources": _sources(rests.get(s["id"])) if s["counts"] else 0}, s["classification"], rests.get(s["id"]), is_=s["id"])
     ties = groups.for_profile(conn, user, pid)
     of_ties = {t["claim"]["id"] for t in ties if t["claim"]} | {r["claim_id"] for r in all_rows(
         conn, "SELECT r.claim_id FROM relationship r JOIN claim c ON c.id = r.claim_id WHERE c.profile_id = %s", (pid,))}

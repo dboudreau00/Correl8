@@ -206,6 +206,7 @@ Off until a master administrator allows it: then `Me.sharing` is true. What a pa
 | POST | `/partners/join` ⟲ | `{invitation, secret, name?, most, everything?, scope?}` | `Partner`. Calls the other firm before it answers |
 | PATCH | `/partners/{id}` ⟲ | `{name?, most?, everything?, scope?}`, `most: null` for nothing, `scope` as the whole choice | `Partner`. What is chosen and this administrator may not open stays |
 | POST | `/partners/{id}/confirm` ⟲ | `{fingerprint}`, the one that was compared | `Partner`. 409 when it changed meanwhile |
+| POST | `/partners/{id}/same` ⟲ | `{partner_id}`, of a connection that ended | `Partner`. An administrator says that the two are one firm. What was shared there goes on here |
 | POST | `/partners/{id}/pause`, `/resume` ⟲ | | `Partner` |
 | POST | `/partners/{id}/renew` ⟲ | | `NewConnection`. The old token and secret stop at once |
 | POST | `/partners/{id}/end` ⟲ | `{reason}` | `Partner`. Token and secret are destroyed |
