@@ -171,7 +171,7 @@ export function Trash({ profile }: { profile?: string }) {
       </div>
       {t.rows.length ? (
         t.rows.map((x) => (
-          <div className="panel" key={x.id}>
+          <div className="panel queue" key={x.id}>
             <div className="between">
               <strong>
                 <ItemTitle title={x.title} />

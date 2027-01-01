@@ -44,6 +44,8 @@ recorded in the ledger and known again if uploaded.
 - **Repair** writes the same bytes back under the same key in the unlocked bucket, after checking SHA-256 and BLAKE3 against the record. No row of `blob`
   changes. A damaged copy in the locked bucket is not repaired here: it cannot be deleted there, and putting it back belongs to restore from backup.
 - **Custody rows of a report the reader may not open are absent,** and every custody record says who made it, so a partial record cannot pass for a whole one.
+- **A dead reader is known by a lock.** A worker holds a session advisory lock on its job for as long as it lives. A job marked as running whose lock is
+  free lost its worker: the next worker takes it at once, and the page that waits says that nothing reads it.
 
 ## What could go wrong, and how it is refused
 
@@ -59,6 +61,15 @@ recorded in the ledger and known again if uploaded.
 | Repair used to swap a file | Both recorded hashes must match, administrators only, `ITEM_FILE_RESTORED` with the hash |
 | A custody record naming a closed report | Rows are filtered by the reader's clearance and sections, as the report list is |
 | Case reference or officer's name above a reader's clearance | They are fields of the profile and follow its label and visibility |
+
+## Known limits
+
+- A key the database has not met is proven on the oldest file key and the oldest sign-in secret stored under its name. An install whose very
+  first file was taken in under a wrong key has to be put right by hand.
+- A role that dumps the database and is neither the owner nor `BYPASSRLS` does not see what is in the trash, and `pg_dump` refuses to run as it.
+- A profile merged or split while one of its items is in the trash leaves that item where it was. It is still purged on its date.
+- The custody of an exhibit names a report as "Included in" only for an evidence pack, which carries the file. Every other report is "Cited in".
+- While no worker runs, an item whose reader died says so to whoever looks at it. It is read again only when a worker is back.
 
 ## Not done
 

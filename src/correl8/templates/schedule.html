@@ -13,7 +13,7 @@
   {% if p.legal_basis %}<dt>Legal basis</dt><dd class="pre">{{ p.legal_basis }}</dd>{% endif %}
   <dt>Items</dt><dd>{{ rows | length }}: everything held on this subject that the maker of this schedule may open, used or not</dd>
 </dl>
-<table>
+<table style="table-layout:fixed">
   <thead><tr><th style="width:9mm">No.</th><th style="width:62mm">Item</th><th style="width:24mm">State</th><th>Reason</th><th style="width:30mm">Taken in</th><th style="width:40mm">File</th><th style="width:70mm">SHA-256</th></tr></thead>
   {% for r in rows %}<tr><td>{{ r.n }}</td>
     <td><b>{{ r.title }}</b>{% if r.ref %}<br><span class="small">Exhibit reference {{ r.ref }}</span>{% endif %}<br><span class="small">{{ r.kind }}{% if r.when %}, dated {{ r.when }}{% endif %}{% if r.source %}, {{ r.source }}{% endif %}</span></td>

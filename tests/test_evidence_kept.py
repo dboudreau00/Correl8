@@ -132,6 +132,7 @@ def test_what_a_report_a_version_or_a_claim_rests_on_cannot_be_deleted_by_anybod
 
     why = {x["id"]: x["why"] for x in trash(b, linked["id"], lone["id"])["refused"]}
     assert "Actor profile of version 1 cites it" in why[str(linked["id"])] and "A finished report is permanent" in why[str(linked["id"])]
+    assert why[str(linked["id"])].count("permanent") == 1, "said once, however many reports cite it"
     assert "Version 1 of this profile cites it" in why[str(lone["id"])]
     boss = admin(tx)
     assert trash(boss, linked["id"])["trashed"] == 0, "an administrator cannot either"
@@ -313,7 +314,8 @@ def test_a_job_whose_worker_died_is_taken_again_at_once_and_the_item_says_so(tx,
         job = one(conn, """UPDATE job SET state = 'RUNNING', started_at = now(), attempts = 1
                             WHERE kind = 'read_item' AND payload->>'item_id' = %s RETURNING id""", (card["id"],))
         stamp = value(conn, "SELECT clock_timestamp()")
-    assert "being read now" in error(b.post(f"/items/{card['id']}/search-again"), 409)["message"]
+    assert b.get(f"/items/{card['id']}/processing").json() == {"processing": "PENDING", "processing_note": items.READER_GONE}
+    assert read(b, card["id"])["processing_note"] == items.READER_GONE, "the page that waits says that nothing reads"
     taken = []
     with monkeypatch.context() as m:             # a worker whose reader only notes what it was given, so the item can be looked at
         m.setitem(jobs._handlers, "read_item", (taken.append, None))
@@ -337,6 +339,8 @@ def test_a_job_that_a_living_worker_holds_is_left_alone(tx, desk, connect):
                                   AND payload->>'item_id' = %s RETURNING id, pg_advisory_lock({jobs._HELD}) IS NOT NULL AS held""", (card["id"],)).fetchone()
         mine = lambda moved: [j["state"] for j in moved if j["payload"]["item_id"] == card["id"]]  # noqa: E731
         assert mine(jobs._recover(jobs._holder())) == []
+        assert b.get(f"/items/{card['id']}/processing").json()["processing_note"] == "", "a worker holds it: it is being read"
+        assert "being read now" in error(b.post(f"/items/{card['id']}/search-again"), 409)["message"]
         with tx() as conn:
             assert value(conn, "SELECT state FROM job WHERE id = %s", (job["id"],)) == "RUNNING"
     assert mine(jobs._recover(jobs._holder())) == ["QUEUED"], "the connection closed, as when a worker is killed"

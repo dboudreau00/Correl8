@@ -23,9 +23,9 @@
   {% if blob.deleted_at %}<dt>File</dt><dd>{{ "Deleted. The title, the hash and this history are kept." if i.purged_at else "The original was deleted when its time was up. The hash, the listing and what matched are kept." }}</dd>{% endif %}
 </dl>
 <h2>What was done with it</h2>
-<table>
-  <thead><tr><th style="width:13mm">Row</th><th style="width:34mm">Time (UTC)</th><th style="width:34mm">By</th><th style="width:52mm">What</th><th>Detail</th><th style="width:74mm">Row hash</th></tr></thead>
-  {% for r in rows %}<tr><td>{{ r.seq }}</td><td class="nowrap">{{ r.at | time }}</td><td>{{ r.actor }}</td><td>{{ r.label }}</td><td>{{ r.said }}</td><td class="mono">{{ r.hash }}</td></tr>{% endfor %}
+<table style="table-layout:fixed">
+  <thead><tr><th style="width:12mm">Row</th><th style="width:36mm">Time (UTC)</th><th style="width:30mm">By</th><th style="width:50mm">What</th><th>Detail</th><th style="width:76mm">Row hash</th></tr></thead>
+  {% for r in rows %}<tr><td>{{ r.seq }}</td><td>{{ r.at | time }}</td><td>{{ r.actor }}</td><td>{{ r.label }}</td><td class="small">{{ r.said }}</td><td class="mono">{{ r.hash }}</td></tr>{% endfor %}
 </table>
 <p class="note">{{ total }} rows, taken from the ledger of this Correl8. Each row's hash covers the row before it, so a row cannot be changed or taken out without the ones after it
 failing to match.{% if head %} The ledger stood at row {{ head.seq }}, hash <span class="mono">{{ head.hash.hex() }}</span>, when this record was made.{% endif %}{% if anchor %} Row {{ anchor.seq }}

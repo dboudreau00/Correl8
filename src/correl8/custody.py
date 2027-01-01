@@ -46,7 +46,9 @@ def _worded(conn: Conn, user: User, rows: list[dict], carriers: dict) -> list[di
         shaped["report"] = carrier and {"id": carrier["id"], "type": carrier["type"], "version": carrier["number"]}
         if carrier:
             what = f"{LABELS['report_type'].get(carrier['type'], 'Report')} of version {carrier['number']}"
-            shaped["label"] = f"Included in: {what}" if raw["action"] == "REPORT_MADE" else f"Downloaded: {what}"
+            # A pack carries the file itself. Any other report names it, counts it or prints its hash.
+            made = "Included in" if carrier["type"] == "EVIDENCE_PACK" else "Cited in"
+            shaped["label"] = f"{made}: {what}" if raw["action"] == "REPORT_MADE" else f"Downloaded: {what}"
             shaped["detail"] = {k: raw["detail"][k] for k in ("sha256", "superseded") if raw["detail"].get(k)}
     return out
 
@@ -93,7 +95,7 @@ def receipt(conn: Conn, item: dict, blob: dict) -> str:
 def _plainly(said) -> str:
     if isinstance(said, dict):
         return "(" + ", ".join(f"{k} {_plainly(v)}" for k, v in said.items()) + ")"
-    return "nothing" if said is None else str(said)
+    return "nothing" if said is None else ("yes" if said else "no") if isinstance(said, bool) else str(said)
 
 
 def _said(row: dict) -> str:

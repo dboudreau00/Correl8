@@ -811,11 +811,25 @@ def search_again(conn: Conn, user: User, item_id, password: str | None = None) -
 
 
 def _being_read(conn: Conn, item: dict) -> bool:
-    """Whether a job for the reading this item waits for is queued, or has run for less than ten minutes. Past that, or with
-    no job at all, a person may ask for it again: the worker may be gone, and nothing reads a file that long."""
+    """Whether a job for the reading this item waits for is queued, or is running with a worker behind it for less than ten
+    minutes. Past that, with no job at all, or with its worker gone, a person may ask for it again."""
     return value(conn, f"""SELECT 1 FROM job WHERE kind = 'read_item' AND payload->>'item_id' = %s AND payload->>'reading' = %s
                               AND (state = 'QUEUED' OR state = 'RUNNING' AND started_at > now() - interval '{jobs.LONG}') LIMIT 1""",
-                 (str(item["id"]), item["derived"].get("reading") or "")) is not None
+                 (str(item["id"]), item["derived"].get("reading") or "")) is not None and not _reader_gone(conn, item)
+
+
+#: Said of a file whose reader died, until a worker takes the job again and says so itself.
+READER_GONE = "The reader has stopped. The file is read again as soon as a worker runs. Tell an administrator if this stays."
+
+
+def _reader_gone(conn: Conn, item: dict) -> bool:
+    """Whether the job that reads this item is marked as running and no worker holds it: the lock a worker keeps on its job is
+    free. Asked by the page that waits, so that "Reading..." does not stand there when nothing reads."""
+    if item["processing"] != "PENDING":
+        return False
+    return bool(value(conn, f"""SELECT pg_try_advisory_xact_lock({jobs._HELD}) FROM job WHERE kind = 'read_item' AND state = 'RUNNING'
+                                  AND payload->>'item_id' = %s AND payload->>'reading' = %s LIMIT 1""",
+                      (str(item["id"]), item["derived"].get("reading") or "")))
 
 
 _LOST_SOON = dt.timedelta(days=7)
@@ -1408,7 +1422,7 @@ def trash_days(conn: Conn) -> int:
     return policy.current(conn)["content"]["retention"].get("trash_days", policy.TRASH_DAYS)
 
 
-_HELD_BY = {"report": "{} cites it. A finished report is permanent, so what it cites is kept.",
+_HELD_BY = {"report": "{} cites it.",
             "version": "Version {} of this profile cites it.",
             "claim": "The claim “{}” lists it. Take it off the claim first.",
             "indicator": "The behaviour indicator “{}” quotes it. Remove the indicator first.",
@@ -1468,7 +1482,9 @@ def _purgeable(conn: Conn, user: User | None, item: dict) -> list[dict]:
         if value(conn, f"SELECT 1 FROM item i WHERE i.id = %s AND {RESTED_ON}", (item["id"],)):
             raise conflict("Something rests on it, so it is kept.")
     else:
-        _refuse_while(held(conn, user, item), _HELD_BY, "It is kept, because something rests on it.")
+        rests = held(conn, user, item)
+        _refuse_while(rests, _HELD_BY, "It is kept, because something rests on it." + (
+            " A finished report is permanent, so what it cites is kept for good." if any(r["what"] == "report" for r in rests) else ""))
     return blobs
 
 
@@ -1838,7 +1854,7 @@ def _found(conn: Conn, user: User, item: dict) -> list[dict]:
 def processing(conn: Conn, user: User, item_id) -> dict:
     """How far the reader is. Nothing of the evidence is in it, so asking is not put on record as opening the item."""
     item = open_item(conn, user, item_id)
-    return {"processing": item["processing"], "processing_note": item["derived"].get("note", "")}
+    return {"processing": item["processing"], "processing_note": READER_GONE if _reader_gone(conn, item) else item["derived"].get("note", "")}
 
 
 def detail(conn: Conn, user: User, item_id) -> dict:
@@ -1859,7 +1875,8 @@ def detail(conn: Conn, user: User, item_id) -> dict:
     taken_in = custody.intake(conn, item["id"])
     received_as = taken_in and taken_in["detail"].get("name_received")
     return {
-        **card, "profile": views.refs(conn, user, [item["profile_id"]])[item["profile_id"]],
+        **card, **({"processing_note": READER_GONE} if _reader_gone(conn, item) else {}),
+        "profile": views.refs(conn, user, [item["profile_id"]])[item["profile_id"]],
         "description": item["description"], "text": item["text_body"][:SHOWN_TEXT], "text_truncated": len(item["text_body"]) > SHOWN_TEXT,
         "sha256": intake["sha256"], "blake3": intake["blake3"], "size": intake["size"], "media_type": intake["media_type"],
         "filename": intake["filename"], "name_received": received_as if received_as != intake["filename"] else None,

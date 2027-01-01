@@ -51,7 +51,7 @@ def test_the_custody_of_an_exhibit_follows_it_into_every_report_and_pack_and_to_
     d = Browser(u).get(f"/items/{exhibit['id']}").json()
     assert set(d["custody"][0]) == contract("CustodyRow") and d["custody_total"] == len(d["custody"]) and d["custody_first"] == []
     went = [(r["label"], r["actor"], r["report"]["id"]) for r in reversed(d["custody"]) if r["report"]]
-    assert went == [("Included in: Actor profile of version 1", u.name, report["id"]), ("Included in: Evidence pack of version 1", u.name, pack["id"]),
+    assert went == [("Cited in: Actor profile of version 1", u.name, report["id"]), ("Included in: Evidence pack of version 1", u.name, pack["id"]),
                     ("Downloaded: Evidence pack of version 1", "Ada Reviewer", pack["id"]), ("Downloaded: Actor profile of version 1", u.name, report["id"])]
     with tx() as conn:
         hashes = {r["seq"]: bytes(r["hash"]).hex() for r in all_rows(conn, "SELECT seq, hash FROM ledger WHERE seq = ANY(%s)", ([r["seq"] for r in d["custody"]],))}
