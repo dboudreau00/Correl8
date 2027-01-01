@@ -1,7 +1,7 @@
 """Connections to other firms that run their own Correl8: invitations, the secret both sides hold, and the calls between them.
 
 A firm does not share until its master administrator allows it. Until then nothing here starts, no call is made, and the address a partner
-would call answers as if it were not there. Each connection then starts with nothing allowed to leave, until an administrator says what may.
+would call answers as if it were not there. Each connection then carries only the profiles and groups that were chosen for it, up to the label that was set for it. Both start empty.
 
 An invitation (where we are, our key's fingerprint and an access token) and a shared secret go to the other firm by two
 different ways. The token says which connection a call belongs to. The secret is never sent: each call and each answer is
@@ -29,7 +29,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from correl8 import access, alerts, capture, crypto, ledger, security, signing
+from correl8 import access, alerts, capture, crypto, ledger, security, signing, views
 from correl8.accounts import User
 from correl8.config import settings
 from correl8.db import Conn, all_rows, one, transaction, value
@@ -45,6 +45,7 @@ LASTS = dt.timedelta(days=7)
 #: How far two clocks may be apart, and so how long the number of a call is remembered.
 SKEW = 300
 SHARED = ("CLEAR", "GREEN", "AMBER")
+MOST_CHOSEN = 500
 _MAGIC, _INVITE, _PURPOSE = b"C8P1", "correl8-invite-1.", b"correl8/partner/v1"
 STATES = {"INVITED": "Waiting for them to join", "WAITING": "Waiting to be confirmed", "ACTIVE": "Connected", "PAUSED": "Paused", "ENDED": "Ended"}
 
@@ -222,9 +223,9 @@ def fingerprint(row: dict, column: str = "public_key") -> str | None:
     return signing.fingerprint(bytes(row[column])) if row[column] else None
 
 
-def shown(row: dict) -> dict:
-    """Partner, for an administrator."""
-    return {**{k: row[k] for k in ("id", "name", "their_name", "state", "we_invited", "url", "most", "expires_at", "created_at", "confirmed_at", "ended_at",
+def shown(row: dict, scope: list[dict] = ()) -> dict:
+    """Partner, for an administrator. `scope` is as far as that person may open it."""
+    return {"scope": list(scope), **{k: row[k] for k in ("id", "name", "their_name", "state", "we_invited", "url", "most", "everything", "expires_at", "created_at", "confirmed_at", "ended_at",
                                    "last_ok_at", "last_problem")},
             "fingerprint": fingerprint(row), "offered_fingerprint": fingerprint(row, "offered_key"), "token_hint": row["token_hint"],
             "calls": "WE" if row["url"] else "THEY", "threads": row["threads"],
@@ -237,12 +238,58 @@ _ROWS = """SELECT p.*, left(encode(p.token_hash, 'hex'), 8) AS token_hint, (SELE
 
 def listing(conn: Conn, user: User) -> list[dict]:
     access.need_admin(user)
-    return [shown(r) for r in all_rows(conn, _ROWS + " ORDER BY p.state = 'ENDED', lower(p.name), p.created_at")]
+    rows = all_rows(conn, _ROWS + " ORDER BY p.state = 'ENDED', lower(p.name), p.created_at")
+    scope = _scope(conn, user, [r["id"] for r in rows])
+    return [shown(r, scope[r["id"]]) for r in rows]
 
 
-def for_sharing(conn: Conn, user: User) -> list[dict]:
-    """Those a person here may share with now: a name and a limit, and nothing of how we are connected."""
-    return all_rows(conn, "SELECT id, name, most FROM partner WHERE state = 'ACTIVE' AND sharing_allowed() ORDER BY lower(name), id")
+def for_sharing(conn: Conn, user: User, profile_id=None) -> list[dict]:
+    """Those a person here may share with now: a name, a limit and whether this profile was chosen for them. Nothing of how we are connected."""
+    return all_rows(conn, """SELECT id, name, most, partner_may_get(id, %s) AS covers FROM partner WHERE state = 'ACTIVE' AND sharing_allowed()
+                              ORDER BY lower(name), id""", (profile_id,))
+
+
+# -- what is chosen for them -----------------------------------------------------------------------------------
+
+def _scope(conn: Conn, user: User, partner_ids: list) -> dict:
+    """{partner id: [{profile, members}]}. A profile this reader may not open is absent, and nothing says so."""
+    rows = all_rows(conn, """SELECT s.partner_id, s.profile_id, s.members FROM partner_scope s JOIN profile p ON p.id = s.profile_id
+                              WHERE s.partner_id = ANY(%s) ORDER BY lower(p.display_name), p.id""", (list(partner_ids),))
+    refs = views.refs(conn, user, [r["profile_id"] for r in rows])
+    out: dict = {i: [] for i in partner_ids}
+    for r in rows:
+        if r["profile_id"] in refs:
+            out[r["partner_id"]].append({"profile": refs[r["profile_id"]], "members": r["members"]})
+    return out
+
+
+def covers(conn: Conn, partner_id, profile_id) -> bool:
+    """Whether this profile was chosen for this partner, by itself, as a member of a chosen group, or with every other."""
+    return bool(value(conn, "SELECT partner_may_get(%s, %s)", (partner_id, profile_id)))
+
+
+def choose(conn: Conn, user: User, partner_id, scope: list[dict], name: str) -> None:
+    """The choice as it should now be: [{profile_id, members}]. What is chosen and this person may not open stays as it is."""
+    wanted = {str(s["profile_id"]): bool(s.get("members")) for s in scope}
+    if len(wanted) > MOST_CHOSEN:
+        raise invalid(f"Choose up to {MOST_CHOSEN} profiles for one firm.", ["A group can stand for all of its members."])
+    had = {str(s["profile"]["id"]): s["members"] for s in _scope(conn, user, [partner_id])[partner_id]}
+    for pid in sorted(wanted):
+        if wanted[pid] == had.get(pid):
+            continue
+        p = access.open_profile(conn, user, pid)
+        if p["merged_into_id"]:
+            raise conflict(f"{p['display_name']} was merged into another profile. Choose the one it became.")
+        if wanted[pid] and p["kind"] != "GROUP":
+            raise invalid(f"{p['display_name']} is an actor and has no members. Choose the group.")
+        conn.execute("""INSERT INTO partner_scope (partner_id, profile_id, members, added_by) VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (partner_id, profile_id) DO UPDATE SET members = EXCLUDED.members, added_by = EXCLUDED.added_by, added_at = now()""",
+                     (partner_id, pid, wanted[pid], user.id))
+    for pid in sorted(set(had) - set(wanted)):
+        conn.execute("DELETE FROM partner_scope WHERE partner_id = %s AND profile_id = %s", (partner_id, pid))
+    # One row in the history of each profile, and no names among the details of the connection, which more people may read.
+    for pid in sorted(k for k in set(had) | set(wanted) if had.get(k) != wanted.get(k)):
+        ledger.record(conn, user, "PARTNER_SCOPE", "partner", partner_id, pid, name=name, chosen=pid in wanted, **({"members": wanted[pid]} if pid in wanted else {}))
 
 
 def _load(conn: Conn, user: User, partner_id) -> dict:
@@ -253,8 +300,8 @@ def _load(conn: Conn, user: User, partner_id) -> dict:
     return row
 
 
-def _again(conn: Conn, partner_id) -> dict:
-    return shown(one(conn, _ROWS + " WHERE p.id = %s", (partner_id,)))
+def _again(conn: Conn, user: User, partner_id) -> dict:
+    return shown(one(conn, _ROWS + " WHERE p.id = %s", (partner_id,)), _scope(conn, user, [partner_id])[partner_id])
 
 
 # -- connecting ------------------------------------------------------------------------------------------------
@@ -278,8 +325,8 @@ def _need_reachable() -> None:
                         "Or put Correl8 behind an HTTPS reverse proxy: ./install.sh --configure."])
 
 
-def invite(conn: Conn, user: User, *, name: str, most: str | None = None) -> dict:
-    """{partner, invitation, secret}: the one time both are shown."""
+def invite(conn: Conn, user: User, *, name: str, most: str | None = None, everything: bool = False, scope: list[dict] = ()) -> dict:
+    """{partner, invitation, secret}: the one time both are shown. What may be sent with this key is chosen here: `scope`, or expressly everything."""
     _may(user)
     need_allowed(conn)
     name, most = _firm(name), _most(most)
@@ -287,12 +334,13 @@ def invite(conn: Conn, user: User, *, name: str, most: str | None = None) -> dic
     _need_reachable()
     token, (secret, written), expires = security.new_token(), new_secret(), dt.datetime.now(dt.UTC).replace(microsecond=0) + LASTS
     sealed, kek_id = _wrap(token, secret)
-    row = one(conn, """INSERT INTO partner (name, state, we_invited, most, token_hash, sealed, kek_id, expires_at, created_by)
-                       VALUES (%s, 'INVITED', true, %s, %s, %s, %s, %s, %s) RETURNING id""",
-              (name, most, security.token_hash(token), sealed, kek_id, expires, user.id))
+    row = one(conn, """INSERT INTO partner (name, state, we_invited, most, everything, token_hash, sealed, kek_id, expires_at, created_by)
+                       VALUES (%s, 'INVITED', true, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+              (name, most, everything, security.token_hash(token), sealed, kek_id, expires, user.id))
     text = _invitation(conn, token, expires)
-    ledger.record(conn, user, "PARTNER_INVITED", "partner", row["id"], name=name, most=most, expires=expires.isoformat())
-    return {"partner": _again(conn, row["id"]), "invitation": text, "secret": written}
+    ledger.record(conn, user, "PARTNER_INVITED", "partner", row["id"], name=name, most=most, everything=everything, expires=expires.isoformat())
+    choose(conn, user, row["id"], list(scope), name)
+    return {"partner": _again(conn, user, row["id"]), "invitation": text, "secret": written}
 
 
 def renew(conn: Conn, user: User, partner_id) -> dict:
@@ -308,7 +356,7 @@ def renew(conn: Conn, user: User, partner_id) -> dict:
                            ended_at = NULL, last_problem = '' WHERE id = %s""", (security.token_hash(token), sealed, kek_id, expires, row["id"]))
     text = _invitation(conn, token, expires)
     ledger.record(conn, user, "PARTNER_RENEWED", "partner", row["id"], name=row["name"], was=row["state"], expires=expires.isoformat())
-    return {"partner": _again(conn, row["id"]), "invitation": text, "secret": written}
+    return {"partner": _again(conn, user, row["id"]), "invitation": text, "secret": written}
 
 
 def read_invitation(text: str) -> dict:
@@ -329,7 +377,7 @@ def read_invitation(text: str) -> dict:
     return out
 
 
-def join(user: User, *, invitation: str, secret: str, name: str = "", most: str | None = None) -> dict:
+def join(user: User, *, invitation: str, secret: str, name: str = "", most: str | None = None, everything: bool = False, scope: list[dict] = ()) -> dict:
     """Accept another firm's invitation. Nothing is held open while they are called."""
     _may(user)
     said, raw, most = read_invitation(invitation), read_secret(secret), _most(most)
@@ -347,18 +395,20 @@ def join(user: User, *, invitation: str, secret: str, name: str = "", most: str 
     with transaction() as conn:
         had = one(conn, "SELECT id, name FROM partner WHERE public_key = %s ORDER BY state = 'ENDED', created_at DESC LIMIT 1 FOR UPDATE", (said["key"],))
         fields = (_firm(name) if name.strip() else had["name"] if had else said["name"], said["name"],
-                  "ACTIVE" if answer.get("state") == "ACTIVE" else "WAITING", said["url"].rstrip("/"), said["key"], most, line.token_hash, sealed, kek_id, user.id)
+                  "ACTIVE" if answer.get("state") == "ACTIVE" else "WAITING", said["url"].rstrip("/"), said["key"], most, everything, line.token_hash, sealed, kek_id, user.id)
         if had:
-            conn.execute("""UPDATE partner SET name = %s, their_name = %s, state = %s, url = %s, public_key = %s, most = %s, token_hash = %s, sealed = %s, kek_id = %s,
+            conn.execute("""UPDATE partner SET name = %s, their_name = %s, state = %s, url = %s, public_key = %s, most = %s, everything = %s, token_hash = %s, sealed = %s, kek_id = %s,
                                    confirmed_by = %s, confirmed_at = now(), we_invited = false, offered_key = NULL, expires_at = NULL, ended_at = NULL,
                                    last_ok_at = now(), last_problem = '' WHERE id = %s""", (*fields, had["id"]))
             partner_id = had["id"]
         else:
-            partner_id = value(conn, """INSERT INTO partner (name, their_name, state, url, public_key, most, token_hash, sealed, kek_id, confirmed_by, confirmed_at,
+            partner_id = value(conn, """INSERT INTO partner (name, their_name, state, url, public_key, most, everything, token_hash, sealed, kek_id, confirmed_by, confirmed_at,
                                                              we_invited, created_by, last_ok_at)
-                                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now(), false, %s, now()) RETURNING id""", (*fields, user.id))
-        ledger.record(conn, user, "PARTNER_JOINED", "partner", partner_id, name=fields[0], url=fields[3], fingerprint=signing.fingerprint(said["key"]))
-        return _again(conn, partner_id)
+                                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now(), false, %s, now()) RETURNING id""", (*fields, user.id))
+        ledger.record(conn, user, "PARTNER_JOINED", "partner", partner_id, name=fields[0], url=fields[3], most=most, everything=everything,
+                      fingerprint=signing.fingerprint(said["key"]))
+        choose(conn, user, partner_id, list(scope), fields[0])
+        return _again(conn, user, partner_id)
 
 
 def _proof(token_hash: bytes, side: bytes) -> bytes:
@@ -394,18 +444,21 @@ def confirm(conn: Conn, user: User, partner_id, seen: str) -> dict:
                            SELECT id FROM partner WHERE public_key = %(key)s AND state = 'ENDED' AND id <> %(id)s)""", {"id": row["id"], "key": row[column]})
     ledger.record(conn, user, "PARTNER_CONFIRMED", "partner", row["id"], name=row["name"], fingerprint=fingerprint(row, column),
                   **({"replaces": fingerprint(row)} if column == "offered_key" else {}))
-    return _again(conn, row["id"])
+    return _again(conn, user, row["id"])
 
 
 def change(conn: Conn, user: User, partner_id, changes: dict) -> dict:
-    """`changes` holds only what was sent: `most` as None is a limit too, and means nothing."""
+    """`changes` holds only what was sent: `most` as None is a limit too, and means nothing. `scope` is the whole choice as this person sees it."""
     row = _load(conn, user, partner_id)
-    new = ({"name": _firm(changes["name"])} if "name" in changes else {}) | ({"most": _most(changes["most"])} if "most" in changes else {})
+    new = ({"name": _firm(changes["name"])} if "name" in changes else {}) | ({"most": _most(changes["most"])} if "most" in changes else {}) \
+        | ({"everything": bool(changes["everything"])} if "everything" in changes else {})
     new = {k: v for k, v in new.items() if v != row[k]}
     if new:
         conn.execute(f"UPDATE partner SET {', '.join(f'{k} = %({k})s' for k in new)} WHERE id = %(id)s", new | {"id": row["id"]})
         ledger.record(conn, user, "PARTNER_CHANGED", "partner", row["id"], name=row["name"], was={k: row[k] for k in new}, now=new)
-    return _again(conn, row["id"])
+    if "scope" in changes:
+        choose(conn, user, row["id"], changes["scope"], new.get("name", row["name"]))
+    return _again(conn, user, row["id"])
 
 
 def pause(conn: Conn, user: User, partner_id, on: bool) -> dict:
@@ -416,7 +469,7 @@ def pause(conn: Conn, user: User, partner_id, on: bool) -> dict:
         need_allowed(conn)
     conn.execute("UPDATE partner SET state = %s WHERE id = %s", ("PAUSED" if on else "ACTIVE", row["id"]))
     ledger.record(conn, user, "PARTNER_PAUSED" if on else "PARTNER_RESUMED", "partner", row["id"], name=row["name"])
-    return _again(conn, row["id"])
+    return _again(conn, user, row["id"])
 
 
 def end(conn: Conn, user: User, partner_id, reason: str) -> dict:
@@ -429,7 +482,7 @@ def end(conn: Conn, user: User, partner_id, reason: str) -> dict:
     conn.execute("""UPDATE partner SET state = 'ENDED', token_hash = NULL, sealed = NULL, kek_id = NULL, expires_at = NULL, offered_key = NULL, ended_at = now(),
                            last_problem = '' WHERE id = %s""", (row["id"],))
     ledger.record(conn, user, "PARTNER_ENDED", "partner", row["id"], name=row["name"], was=row["state"], reason=reason.strip())
-    return _again(conn, row["id"])
+    return _again(conn, user, row["id"])
 
 
 # -- calling them ----------------------------------------------------------------------------------------------

@@ -124,10 +124,11 @@ def several(monkeypatch, *names: str, closed: tuple = ()):
         FIRMS[:] = []
 
 
-def connect(a: Firm, b: Firm, most: str | None = "AMBER") -> tuple[str, str]:
-    """A invites, B joins, A confirms. Gives the id of the connection at each end."""
-    made = a.good("POST", "/partners", "boss", json={"name": b.name, "most": most})
-    at_b = b.good("POST", "/partners/join", "boss", json={"invitation": made["invitation"], "secret": made["secret"], "most": most})
+def connect(a: Firm, b: Firm, most: str | None = "AMBER", **chosen) -> tuple[str, str]:
+    """A invites, B joins, A confirms. Gives the id of the connection at each end. Without `scope`, both choose every profile for the other."""
+    chosen = chosen or {"everything": True}
+    made = a.good("POST", "/partners", "boss", json={"name": b.name, "most": most} | chosen)
+    at_b = b.good("POST", "/partners/join", "boss", json={"invitation": made["invitation"], "secret": made["secret"], "most": most, "everything": True})
     at_a = partner(a, made["partner"]["id"])
     a.good("POST", f"/partners/{at_a['id']}/confirm", "boss", json={"fingerprint": at_a["fingerprint"]})
     b.good("POST", f"/partners/{at_b['id']}/call", "boss")

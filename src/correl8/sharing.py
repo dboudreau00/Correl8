@@ -133,7 +133,7 @@ def newest(conn: Conn, thread_ids: list) -> dict:
 #: Threads `t` a person may see: cleared for what was said, and able to open the profile it was put to.
 SEEN = f"""(t.classification <= %(clearance)s::tlp AND (t.profile_id IS NULL
             OR EXISTS (SELECT 1 FROM profile p WHERE p.id = t.profile_id AND {access.VISIBLE})))"""
-_THREAD = """SELECT t.*, x.name AS partner_name, x.state AS partner_state, x.most, x.last_problem AS partner_problem, u.name AS closed_by_name
+_THREAD = """SELECT t.*, x.name AS partner_name, x.state AS partner_state, x.most, partner_may_get(x.id, t.profile_id) AS covered, x.last_problem AS partner_problem, u.name AS closed_by_name
                FROM share_thread t JOIN partner x ON x.id = t.partner_id LEFT JOIN app_user u ON u.id = t.closed_by"""
 
 
@@ -252,7 +252,8 @@ def _shown(conn: Conn, user: User, rows: list[dict], *, similar: bool = False) -
         theirs, ours = states[t["id"]].get(False), states[t["id"]].get(True)
         found = matches(conn, user, theirs) if similar and theirs and t["profile_id"] is None and not t["closed_at"] else []
         out.append({**{k: t[k] for k in ("id", "title", "kind", "classification", "started_by_us", "attention", "created_at", "updated_at", "closed_at", "closed_reason")},
-                    "partner": {"id": t["partner_id"], "name": t["partner_name"], "state": t["partner_state"], "most": t["most"], "problem": t["partner_problem"]},
+                    "partner": {"id": t["partner_id"], "name": t["partner_name"], "state": t["partner_state"], "most": t["most"], "problem": t["partner_problem"],
+                                "covers": t["covered"] if t["profile_id"] else None},
                     "profile": refs.get(t["profile_id"]), "status": _status(t, theirs), "theirs": _said(theirs), "ours": _said(ours),
                     "delivered": t["our_number"] > 0 and t["delivered"] == t["our_number"], "similar": found})
     return out
@@ -339,7 +340,7 @@ def _board(conn: Conn, user: User, p: dict | None, rows: list[dict]) -> dict:
                 "same": bool(entry and have.get(k) == entry["digest"]), "from_us": bool(entry and set(entry["origin"]) <= us),
                 "decision": d and {"decision": d["decision"], "reason": d["reason"], "by": views.person(d["decided_by"], d["by_name"]), "at": d["decided_at"],
                                    "changed": bool(entry and d["digest"] != entry["digest"])},
-                "offered": k in t["offered"], "sent": sent, "stays": why_not(mine[k], t["partner_id"], t["most"]) if k in mine else None,
+                "offered": k in t["offered"], "sent": sent, "stays": why_not(mine[k], t["partner_id"], t["most"], t["covered"]) if k in mine else None,
                 "answer": answer and {"decision": answer["decision"], "reason": answer["reason"]} if sent else None,
                 "kept": kept and {"reason": kept["reason"], "by": views.person(kept["decided_by"], kept["by_name"]), "at": kept["decided_at"]},
                 "they_keep": (theirs or {"kept": {}})["kept"].get(k),
@@ -356,7 +357,7 @@ def _board(conn: Conn, user: User, p: dict | None, rows: list[dict]) -> dict:
                   "verdict_to_answer": todo[t["id"]]["verdict"],
                   "verdict_kept": kept and {"reason": kept["reason"], "by": views.person(kept["decided_by"], kept["by_name"]), "at": kept["decided_at"]}}
     return {"profile": p and views.refs(conn, user, [p["id"]]).get(p["id"]), "can_write": _may_write(conn, user, p), "threads": threads, "rows": lines,
-            "allowed": partners.allowed(conn), "partners": partners.for_sharing(conn, user) if user.can_write else []}
+            "allowed": partners.allowed(conn), "partners": partners.for_sharing(conn, user, p and p["id"]) if user.can_write else []}
 
 
 def _may_write(conn: Conn, user: User, p: dict | None) -> bool:
@@ -417,9 +418,11 @@ def _may_share(user: User, p: dict | None) -> None:
 
 
 def _may_go(conn: Conn, user: User, p: dict, partner_id, most: str | None, keys: list[str]) -> list[str]:
+    if keys and not partners.covers(conn, partner_id, p["id"]):
+        raise conflict(shared_entries.NOT_CHOSEN)
     mine = {e["key"]: e for e in shared_entries.of_profile(conn, user, p)}
     wrong = [f"{in_words(mine[k])[:150]}: {said}" if k in mine else "An entry that is no longer on the profile, or that you cannot open."
-             for k in keys if (said := why_not(mine[k], partner_id, most) if k in mine else "gone")]
+             for k in keys if (said := why_not(mine[k], partner_id, most, True) if k in mine else "gone")]
     if wrong:
         raise conflict("Some of that cannot be shared, so nothing was changed.", list(dict.fromkeys(wrong))[:20])
     return list(dict.fromkeys(keys))
@@ -467,7 +470,7 @@ def _content(conn: Conn, t: dict, p: dict | None, states: dict, decided: dict, m
     theirs, over = states.get(False), t["withdrawn_at"] or t["closed_at"]
     go, held = [], []
     for k in [] if over else t["offered"]:
-        said = why_not(mine[k], t["partner_id"], t["most"]) if k in mine else "It is no longer on the profile, or you cannot open it."
+        said = why_not(mine[k], t["partner_id"], t["most"], t["covered"]) if k in mine else "It is no longer on the profile, or you cannot open it."
         if said:
             held.append({"key": k, "what": in_words(mine[k]) if k in mine else "An entry that is gone", "why": said})
         else:
@@ -861,10 +864,11 @@ def _day(text: str | None) -> dt.date | None:
 
 def outbox(conn: Conn, firm: dict) -> dict:
     """What we have for this partner: the newest of each thread they do not have, its pictures, and which of theirs we hold. Only what may leave
-    now: a limit that was lowered since it was released holds it back."""
+    now: a limit that was lowered, or a profile that is no longer chosen for them, holds back what was released before."""
     states, files, size, more = [], {}, 0, False
     rows = all_rows(conn, """SELECT s.*, t.delivered FROM share_thread t JOIN share_state s ON s.thread_id = t.id AND s.ours AND s.number = t.our_number
-                              WHERE t.partner_id = %s AND t.our_number > t.delivered AND s.label <= %s::tlp ORDER BY s.at, t.id LIMIT %s""",
+                              WHERE t.partner_id = %s AND t.our_number > t.delivered AND s.label <= %s::tlp
+                                AND (NOT s.holds OR partner_may_get(t.partner_id, t.profile_id)) ORDER BY s.at, t.id LIMIT %s""",
                     (firm["id"], firm["most"], AT_ONCE + 1)) if firm["state"] == "ACTIVE" and firm["most"] else []
     for r in rows:
         wanted = _new_pictures(conn, r)

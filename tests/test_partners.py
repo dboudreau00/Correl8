@@ -290,7 +290,7 @@ def test_rotating_the_key_encryption_key_keeps_the_connection(joined, monkeypatc
 GUARDED = {"profile": "UPDATE profile SET summary = 'x'", "alias": "DELETE FROM alias", "account": "DELETE FROM account", "item": "UPDATE item SET title = 'x'",
            "claim": "UPDATE claim SET value = 'x'", "event": "UPDATE event SET title = 'x'", "relationship": "DELETE FROM relationship", "payment": "DELETE FROM payment",
            "app_user": "UPDATE app_user SET role = 'ADMIN'", "installation": "UPDATE installation SET sharing = true", "share_decision": "DELETE FROM share_decision",
-           "partner name": "UPDATE partner SET name = 'x'", "partner most": "UPDATE partner SET most = 'AMBER'", "partner url": "UPDATE partner SET url = 'https://evil.example.test'",
+           "partner name": "UPDATE partner SET name = 'x'", "partner most": "UPDATE partner SET most = 'AMBER'", "partner everything": "UPDATE partner SET everything = true", "partner_scope": "DELETE FROM partner_scope", "partner url": "UPDATE partner SET url = 'https://evil.example.test'",
            "partner key": "UPDATE partner SET public_key = sha256('x')", "partner state": "UPDATE partner SET state = 'PAUSED'"}
 
 

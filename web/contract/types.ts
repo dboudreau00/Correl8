@@ -494,6 +494,8 @@ export interface PartnerSelf { name: string; sharing: boolean; sharing_at: strin
 /** A connection. Administrators only. */
 export interface Partner {
   id: string; name: string; their_name: string; state: PartnerState; we_invited: boolean; url: string; most: MayLeave;
+  everything: boolean;                    // every profile may be sent to them, later ones too. Otherwise only those in `scope`
+  scope: { profile: ProfileRef; members: boolean }[];      // as far as this administrator may open them. members: of a group, its members too, also later ones
   calls: "WE" | "THEY";                   // who calls whom. Everything goes both ways on one call
   expires_at: string | null; expired: boolean; created_at: string; confirmed_at: string | null; ended_at: string | null; last_ok_at: string | null; last_problem: string;
   fingerprint: string | null;             // of the key their statements are signed with. WAITING: compare it with them, then confirm
@@ -532,7 +534,7 @@ export type ShareStatus = "DRAFT" | "SENDING" | "UP_TO_DATE" | "TO_PLACE" | "TO_
 export interface ShareThread {
   id: string; title: string; kind: ProfileKind; classification: Tlp; started_by_us: boolean; status: ShareStatus; attention: number; created_at: string; updated_at: string;
   closed_at: string | null; closed_reason: string; profile: ProfileRef | null; delivered: boolean; theirs: ShareSaid | null; ours: ShareSaid | null;
-  partner: { id: string; name: string; state: PartnerState; most: MayLeave; problem: string };
+  partner: { id: string; name: string; state: PartnerState; most: MayLeave; problem: string; covers: boolean | null };      // covers: this profile was chosen for them. Null while it is with none of ours
   similar: ProfileCard[];                 // until it is put to one of ours: profiles this reader may open that look like it, each with `match`
 }
 export interface ShareDraft {
@@ -540,7 +542,7 @@ export interface ShareDraft {
   held: { key: string; what: string; why: string }[]; changed: boolean;       // changed: what Send would say is not what they have
   why_not: string | null;                 // why nothing can be sent now
 }
-export interface ShareList extends Page<ShareThread> { allowed: boolean; partners: { id: string; name: string; most: MayLeave }[] }
+export interface ShareList extends Page<ShareThread> { allowed: boolean; partners: { id: string; name: string; most: MayLeave; covers: boolean }[] }      // covers: the profile this was asked for was chosen for them
 /** All firms side by side on one subject. */
 export interface SharePage {
   profile: ProfileRef | null; can_write: boolean; allowed: boolean; partners: ShareList["partners"]; rows: ShareRow[];

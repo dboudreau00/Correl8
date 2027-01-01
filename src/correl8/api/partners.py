@@ -22,6 +22,14 @@ Number = Annotated[int, Field(ge=1, lt=2**31)]
 
 # -- the console ----------------------------------------------------------------------------------------------
 
+class Choice(Body):
+    profile_id: UUID
+    members: bool = False           # of a group: its members too, also later ones
+
+
+Scope = Annotated[list[Choice], Field(max_length=partners.MOST_CHOSEN)]
+
+
 class Ourselves(Body):
     name: str = Field(min_length=1, max_length=120)
 
@@ -33,6 +41,8 @@ class Switch(Body):
 class Invite(Body):
     name: str = Field(min_length=1, max_length=120)
     most: Most = None
+    everything: bool = False
+    scope: Scope = []
 
 
 class Join(Body):
@@ -40,11 +50,15 @@ class Join(Body):
     secret: str = Field(min_length=1, max_length=200)
     name: str = Field("", max_length=120)
     most: Most = None
+    everything: bool = False
+    scope: Scope = []
 
 
 class PartnerChange(Body):
     name: str | None = Field(None, min_length=1, max_length=120)
     most: Most = None
+    everything: bool | None = None
+    scope: Scope | None = None
 
 
 class Seen(Body):
@@ -73,12 +87,12 @@ def allow(ctx: Fresh, body: Switch):
 
 @router.post("/partners")
 def invite(ctx: Fresh, body: Invite):
-    return ok(partners.invite(ctx.conn, ctx.user, name=body.name, most=body.most))
+    return ok(partners.invite(ctx.conn, ctx.user, **body.model_dump()))
 
 
 @router.post("/partners/join")
 def join(user: FreshWho, body: Join):
-    return ok(partners.join(user, invitation=body.invitation, secret=body.secret, name=body.name, most=body.most))
+    return ok(partners.join(user, **body.model_dump()))
 
 
 @router.patch("/partners/{id}")

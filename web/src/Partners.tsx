@@ -11,6 +11,7 @@ import {
   Form,
   Panel,
   Popup,
+  ProfileSelect,
   request,
   stamp,
   Table,
@@ -32,18 +33,79 @@ function MayLeave({ first = null }: { first?: T.MayLeave }) {
   const { label } = useSession()
   return (
     <label>
-      May leave for this firm
+      Up to which label
       <select name="most" defaultValue={first ?? ''}>
         <option value="">Nothing</option>
         {['CLEAR', 'GREEN', 'AMBER'].map((v) => (
           <option key={v} value={v}>
-            Up to {label('classification', v)}
+            {label('classification', v)}
           </option>
         ))}
       </select>
     </label>
   )
 }
+type Scope = Pick<T.Partner, 'everything' | 'scope'>
+const nothing: Scope = { everything: false, scope: [] }
+// What may be sent with this key: actors and groups by name, or every profile, which somebody has to say.
+function Choose({ value, on }: { value: Scope; on: (v: Scope) => void }) {
+  const { scope, everything } = value,
+    put = (scope: Scope['scope']) => on({ ...value, scope })
+  return (
+    <fieldset className="stack tight choose">
+      <legend>What may be shared with this key</legend>
+      {[false, true].map((all) => (
+        <label className="check" key={String(all)}>
+          <input type="radio" name="which" checked={everything === all} onChange={() => on({ ...value, everything: all })} />{' '}
+          {all ? 'Every profile, also new ones' : 'Only these actors and groups'}
+        </label>
+      ))}
+      {!everything && (
+        <>
+          {scope.map((s) => (
+            <div className="line" key={s.profile.id}>
+              <bdi className="mono grow">{s.profile.display_name}</bdi>
+              {s.profile.kind === 'GROUP' && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={s.members}
+                    onChange={() => put(scope.map((x) => (x === s ? { ...s, members: !s.members } : x)))}
+                  />{' '}
+                  and its members, also later ones
+                </label>
+              )}
+              <button
+                type="button"
+                aria-label={'Take off ' + s.profile.display_name}
+                onClick={() => put(scope.filter((x) => x !== s))}
+              >
+                Take off
+              </button>
+            </div>
+          ))}
+          {/* A new one each time, so that it is empty again after a choice. */}
+          <label>
+            {scope.length ? 'Add another' : 'Add an actor or a group'}
+            <ProfileSelect
+              key={scope.length}
+              label={scope.length ? 'Add another' : 'Add an actor or a group'}
+              empty="Choose"
+              choose={(p) =>
+                p && !scope.some((s) => s.profile.id === p.id) && put([...scope, { profile: p, members: false }])
+              }
+            />
+          </label>
+          {!scope.length && <small>Nothing can be shared until you add one.</small>}
+        </>
+      )}
+    </fieldset>
+  )
+}
+const chosen = (v: Scope) => ({
+  everything: v.everything,
+  scope: v.scope.map((s) => ({ profile_id: s.profile.id, members: s.members })),
+})
 function Secret({ title, text, way }: { title: string; text: string; way: string }) {
   return (
     <div className="stack tight">
@@ -70,15 +132,23 @@ function Made({ made, close }: { made: T.NewConnection; close: () => void }) {
   )
 }
 function Invite() {
-  const [made, set] = useState<T.NewConnection>()
+  const [made, set] = useState<T.NewConnection>(),
+    [scope, choose] = useState(nothing)
   return (
-    <Popup label="Connect a firm" title={made ? 'For ' + made.partner.name : 'Connect a firm'} primary step="connect">
+    <Popup
+      label="Connect a firm"
+      title={made ? 'For ' + made.partner.name : 'Connect a firm'}
+      primary
+      roomy={!made}
+      step="connect"
+    >
       {(close) =>
         made ? (
           <Made
             made={made}
             close={() => {
               set(undefined)
+              choose(nothing)
               close()
             }}
           />
@@ -86,13 +156,16 @@ function Invite() {
           <Form
             label="Make invitation"
             save={async (v) =>
-              set(await request<T.NewConnection>('/partners', { name: v.name, most: v.most || null }))
+              set(
+                await request<T.NewConnection>('/partners', { name: v.name, most: v.most || null, ...chosen(scope) }),
+              )
             }
           >
             <label>
               Firm
               <input name="name" required maxLength={120} autoComplete="off" />
             </label>
+            <Choose value={scope} on={choose} />
             <MayLeave />
           </Form>
         )
@@ -101,8 +174,9 @@ function Invite() {
   )
 }
 function Join() {
+  const [scope, choose] = useState(nothing)
   return (
-    <Popup label="Join with an invitation" title="Join with an invitation">
+    <Popup label="Join with an invitation" title="Join with an invitation" roomy>
       {(close) => (
         <Form
           label="Join"
@@ -113,6 +187,7 @@ function Join() {
               secret: v.secret,
               name: v.name,
               most: v.most || null,
+              ...chosen(scope),
             })
           }
         >
@@ -128,6 +203,7 @@ function Join() {
             Name here
             <input name="name" maxLength={120} placeholder="As they call themselves" autoComplete="off" />
           </label>
+          <Choose value={scope} on={choose} />
           <MayLeave />
         </Form>
       )}
@@ -177,21 +253,46 @@ function Renew({ p }: { p: T.Partner }) {
 }
 function Edit({ p }: { p: T.Partner }) {
   return (
-    <Popup label="Edit" title={p.name}>
-      {(close) => (
-        <Form
-          label="Save"
-          done={close}
-          save={(v) => request('/partners/' + p.id, { name: v.name, most: v.most || null }, 'PATCH')}
-        >
-          <label>
-            Name here
-            <input name="name" required maxLength={120} defaultValue={p.name} />
-          </label>
-          <MayLeave first={p.most} />
-        </Form>
-      )}
+    <Popup label="Edit" title={p.name} roomy>
+      {(close) => <EditForm p={p} close={close} />}
     </Popup>
+  )
+}
+function EditForm({ p, close }: { p: T.Partner; close: () => void }) {
+  const [scope, choose] = useState<Scope>({ everything: p.everything, scope: p.scope })
+  return (
+    <Form
+      label="Save"
+      done={close}
+      save={(v) =>
+        request('/partners/' + p.id, { name: v.name, most: v.most || null, ...chosen(scope) }, 'PATCH')
+      }
+    >
+      <label>
+        Name here
+        <input name="name" required maxLength={120} defaultValue={p.name} />
+      </label>
+      <Choose value={scope} on={choose} />
+      <MayLeave first={p.most} />
+    </Form>
+  )
+}
+// Both have to say yes: the label, and the choice of profiles.
+function May({ p }: { p: T.Partner }) {
+  if (!p.most) return 'Nothing'
+  if (!p.everything && !p.scope.length) return 'No profile chosen'
+  return (
+    <div className="stack tight">
+      <TlpChip value={p.most} />
+      <small>
+        {p.everything
+          ? 'Every profile'
+          : p.scope
+              .slice(0, 3)
+              .map((s) => s.profile.display_name + (s.members ? ' and its members' : ''))
+              .join(', ') + (p.scope.length > 3 ? ' and ' + (p.scope.length - 3) + ' more' : '')}
+      </small>
+    </div>
   )
 }
 function Buttons({ p, on }: { p: T.Partner; on: boolean }) {
@@ -233,7 +334,7 @@ function Firms({ rows, on }: { rows: T.Partner[]; on: boolean }) {
           <span className="chip">{p.expired ? 'Invitation lapsed' : states[p.state]}</span>
           {p.state === 'WAITING' && !p.we_invited && <small>They have to confirm it</small>}
         </>,
-        p.most ? <TlpChip value={p.most} /> : 'Nothing',
+        <May p={p} />,
         p.last_ok_at ? <Age at={p.last_ok_at} /> : 'Never',
         p.state === 'INVITED' ? '' : p.calls === 'WE' ? 'We call them' : 'They call us',
         <Buttons p={p} on={on} />,

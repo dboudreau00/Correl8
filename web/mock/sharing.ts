@@ -28,6 +28,8 @@ const firm = (name: string, n: number, more: Partial<T.Partner> = {}): T.Partner
   we_invited: true,
   url: 'https://correl8.' + name.split(' ')[0].toLowerCase() + '.example.test',
   most: 'AMBER',
+  everything: false,
+  scope: [],
   calls: 'WE',
   expires_at: null,
   expired: false,
@@ -164,6 +166,17 @@ const of = (name: string) => ({ origin: [name] }),
   b = of('Birch Research'),
   c = of('Cedar Team'),
   base = ours(wren)
+const ferry = pages.find((a) => a.profile.display_name === 'ridge_ferry')!
+birch.scope = [wren, ferry].map((a) => ({ profile: ref(a.profile), members: false }))
+cedar.scope = [...birch.scope, { profile: ref(demo.loom.profile), members: true }]
+const covers = (f: T.Partner, a?: T.ProfilePage) =>
+  !!a &&
+  (f.everything ||
+    f.scope.some(
+      (s) =>
+        s.profile.id === a.profile.id || (s.members && a.relationships.some((r) => r.direction === 'OUT' && r.other.id === s.profile.id)),
+    ))
+const unchosen = 'This profile was not chosen for this firm. An administrator chooses them under Sharing, API access.'
 const first = thread(
   birch,
   'amber_wren__',
@@ -213,14 +226,15 @@ const threads = [first, second, third]
 function content(x: Thread) {
   const mine = x.page ? ours(x.page) : []
   return {
-    go: x.draft.withdrawn !== null || x.t.closed_at ? [] : mine.filter((e) => x.offered.includes(e.key) && !stays(e, x.firm)),
+    go: x.draft.withdrawn !== null || x.t.closed_at ? [] : mine.filter((e) => x.offered.includes(e.key) && !stays(e, x.firm, covers(x.firm, x.page))),
     answers: [...x.decided].map(([key, d]) => ({ key, decision: d.decision, reason: d.reason })),
     kept: [...x.kept].map(([key, k]) => ({ key, reason: k.reason })),
     draft: x.draft,
     closed: x.t.closed_at ? x.t.closed_reason : null,
   }
 }
-function stays(e: T.ShareEntry, f: T.Partner): string | null {
+function stays(e: T.ShareEntry, f: T.Partner, covered: boolean): string | null {
+  if (!covered) return unchosen
   if (['RED', 'AMBER_STRICT'].includes(e.label)) return 'TLP:RED never leaves this firm.'
   if (!f.most) return 'Nothing may leave for this firm yet. An administrator allows it under Sharing, API access.'
   return order.indexOf(e.label) > order.indexOf(f.most) ? 'It is TLP:' + e.label + ', and this firm gets TLP:' + f.most + ' at most.' : null
@@ -251,13 +265,14 @@ function shown(x: Thread): T.ShareThread {
               ? 'SENDING'
               : 'UP_TO_DATE',
     profile: x.page ? ref(x.page.profile) : null,
-    partner: { id: x.firm.id, name: x.firm.name, state: x.firm.state, most: x.firm.most, problem: x.firm.last_problem },
+    partner: { id: x.firm.id, name: x.firm.name, state: x.firm.state, most: x.firm.most, problem: x.firm.last_problem, covers: x.page ? covers(x.firm, x.page) : null },
     similar: x.page ? [] : x.like.map(([a, match]) => ({ ...(a.profile as T.ProfileCard), match })),
   }
 }
 export const sharingWaits = () => (self.sharing ? threads.filter((x) => shown(x).attention).length : 0)
 export const sharingOn = () => self.sharing
-const connected = () => firms.filter((f) => f.state === 'ACTIVE' && self.sharing).map(({ id, name, most }) => ({ id, name, most }))
+const connected = (a?: T.ProfilePage) =>
+  firms.filter((f) => f.state === 'ACTIVE' && self.sharing).map((f) => ({ id: f.id, name: f.name, most: f.most, covers: covers(f, a) }))
 function board(list: Thread[], page: T.ProfilePage | undefined, write: boolean): T.SharePage {
   const mine = page ? ours(page) : [],
     rows: T.ShareRow[] = [],
@@ -283,7 +298,7 @@ function board(list: Thread[], page: T.ProfilePage | undefined, write: boolean):
           decision: x.decided.get(key) ?? null,
           offered: x.offered.includes(key),
           sent,
-          stays: here && stays(here, x.firm),
+          stays: here && stays(here, x.firm, covers(x.firm, page)),
           answer: sent ? (x.answers.get(key) ?? null) : null,
           kept: x.kept.get(key) ?? null,
           they_keep: x.theyKeep.get(key) ?? null,
@@ -297,7 +312,7 @@ function board(list: Thread[], page: T.ProfilePage | undefined, write: boolean):
     profile: page ? ref(page.profile) : null,
     can_write: write,
     allowed: self.sharing,
-    partners: write ? connected() : [],
+    partners: write ? connected(page) : [],
     rows,
     threads: list.map((x) => ({
       ...shown(x),
@@ -360,6 +375,7 @@ export function sharing({ path, method, b, q, user }: Asked): Answer | undefined
     if (get) return send(board(threads.filter((x) => x.page === page), page, write))
     const f = firms.find((f) => f.id === b.partner_id)!,
       had = threads.find((x) => x.firm === f && x.page === page && !x.t.closed_at)
+    if (!covers(f, page)) return refuse(409, unchosen)
     if (had) {
       had.offered = [...new Set([...had.offered, ...(b.keys as string[])])]
       return send({ id: had.t.id })
@@ -480,12 +496,20 @@ function partners([, one, step]: string[], get: boolean, b: Record<string, unkno
     } else self.name = String(b.name)
     return send(self)
   }
-  const most = (b.most ?? null) as T.MayLeave
+  const most = (b.most ?? null) as T.MayLeave,
+    picked = {
+      everything: !!b.everything,
+      scope: ((b.scope ?? []) as { profile_id: string; members?: boolean }[]).map((s) => ({
+        profile: ref(pages.find((a) => a.profile.id === s.profile_id)!.profile),
+        members: !!s.members,
+      })),
+    }
   if (!one) {
     const p = firm(String(b.name), firms.length + 5, {
       their_name: '',
       state: 'INVITED',
       most,
+      ...picked,
       url: '',
       calls: 'THEY',
       confirmed_at: null,
@@ -500,7 +524,7 @@ function partners([, one, step]: string[], get: boolean, b: Record<string, unkno
   if (one === 'join') {
     if (!String(b.invitation).startsWith('correl8-invite-1.'))
       return refuse(400, 'That is not a whole invitation. Copy all of it: it starts with correl8-invite-1.', 'invalid')
-    const p = firm(String(b.name || 'Spruce Desk'), firms.length + 5, { we_invited: false, state: 'WAITING', most, confirmed_at: null })
+    const p = firm(String(b.name || 'Spruce Desk'), firms.length + 5, { we_invited: false, state: 'WAITING', most, ...picked, confirmed_at: null })
     firms.push(p)
     return send(p)
   }
@@ -514,6 +538,6 @@ function partners([, one, step]: string[], get: boolean, b: Record<string, unkno
   else if (step === 'pause') p.state = 'PAUSED'
   else if (step === 'resume') p.state = 'ACTIVE'
   else if (step === 'end') Object.assign(p, { state: 'ENDED', ended_at: time(), token_hint: null })
-  else if (!step) Object.assign(p, { ...(b.name !== undefined && { name: b.name }), ...('most' in b && { most }) })
+  else if (!step) Object.assign(p, { ...(b.name !== undefined && { name: b.name }), ...('most' in b && { most }), ...('scope' in b && picked) })
   return send(p)
 }

@@ -219,7 +219,7 @@ def test_the_database_refuses_a_strict_state_whatever_the_code_says(pair):
     a, _ = pair
     tid = _share(a, _actor(a))
     with pytest.raises(psycopg.errors.InsufficientPrivilege), a.tx() as conn:
-        conn.execute("""INSERT INTO share_state (thread_id, ours, number, label, body, sha256, signature, signed_by) VALUES (%s, true, 9, 'RED', 'x', sha256('x'), 'x', sha256('x'))""", (tid,))
+        conn.execute("""INSERT INTO share_state (thread_id, ours, number, label, body, sha256, signature, signed_by) VALUES (%s, true, 9, 'RED', '{"entries": []}', sha256('x'), 'x', sha256('x'))""", (tid,))
 
 
 @pytest.mark.parametrize("section", ["BEHAVIOUR", "IDEOLOGY", "IDENTITY", "ATTRIBUTION"])
@@ -831,6 +831,145 @@ def test_the_same_words_are_the_same_whatever_else_each_firm_noted(pair):
         assert row["ours"] and row["cells"][0]["same"] is True and row["cells"][0]["to_do"] is None
     # Another end is another thing to say, and stands beside ours.
     assert sorted(bool(r["ours"]) for r in rows if r["type"] == "event") == [False, True]
+
+
+# -- a key is made for chosen profiles and groups ---------------------------------------------------------------
+
+@pytest.fixture
+def chosen(monkeypatch):
+    """Ash made its key for Birch with one actor and one group with its members. `make(name)` adds a profile at Ash."""
+    with firms.several(monkeypatch, "Ash Intelligence", "Birch Research") as (a, b):
+        a.allow(), b.allow()
+        a.one = firms.profile(a, "chosen__one")
+        a.crew = firms.profile(a, "chosen__crew", kind="GROUP")
+        a.member = firms.profile(a, "crew__member")
+        a.other = firms.profile(a, "never__chosen")
+        a.good("POST", f"/profiles/{a.member}/relationships", json={"type": "MEMBER_OF", "direction": "OUT", "other_id": a.crew})
+        a.partner, b.partner = firms.connect(a, b, scope=[{"profile_id": a.one}, {"profile_id": a.crew, "members": True}])
+        yield a, b
+
+
+def _try(firm, pid: str):
+    return firm.ask("POST", f"/profiles/{pid}/sharing", json={"partner_id": firm.partner, "keys": list(_keys(firm, pid, "alias").values())})
+
+
+def test_a_key_carries_only_the_profiles_and_groups_it_was_made_for(chosen):
+    a, b = chosen
+    assert [(s["profile"]["display_name"], s["members"]) for s in firms.partner(a, a.partner)["scope"]] == [("chosen__crew", True), ("chosen__one", False)]
+    for pid in (a.one, a.crew, a.member):
+        tid = _try(a, pid)
+        assert tid.status_code == 200, tid.text
+        firms.send(a, tid.json()["id"])
+    assert "was not chosen for this firm" in error(_try(a, a.other), 409)["message"]
+    assert {r["title"] for r in b.rows("SELECT title FROM share_thread")} == {"chosen__one", "chosen__crew", "crew__member"}
+    page = a.good("GET", f"/profiles/{a.other}/sharing")
+    assert [p["covers"] for p in page["partners"]] == [False]
+
+
+def test_a_key_made_without_choosing_carries_nothing(monkeypatch):
+    with firms.several(monkeypatch, "Ash", "Birch") as (a, b):
+        a.allow(), b.allow()
+        pid = firms.profile(a, "chosen__one")
+        made = a.good("POST", "/partners", "boss", json={"name": "Birch", "most": "AMBER"})
+        assert made["partner"]["everything"] is False and made["partner"]["scope"] == []
+        b.good("POST", "/partners/join", "boss", json={"invitation": made["invitation"], "secret": made["secret"]})
+        a.partner = made["partner"]["id"]
+        a.good("POST", f"/partners/{a.partner}/confirm", "boss", json={"fingerprint": firms.partner(a, a.partner)["fingerprint"]})
+        error(_try(a, pid), 409)
+
+
+def test_a_group_without_its_members_is_the_group_alone_and_a_member_who_left_is_out(chosen):
+    a, _ = chosen
+    later = firms.profile(a, "joined__later")
+    error(_try(a, later), 409)
+    tie = a.good("POST", f"/profiles/{later}/relationships", json={"type": "AFFILIATE_OF", "direction": "OUT", "other_id": a.crew})
+    assert _try(a, later).status_code == 200
+    a.good("PATCH", f"/relationships/{tie['id']}", json={"valid_to": "2026-01-01"})
+    error(a.ask("POST", f"/profiles/{later}/sharing", json={"partner_id": a.partner, "keys": ["alias:joined__later"]}), 409)
+    a.good("PATCH", f"/partners/{a.partner}", "boss", json={"scope": [{"profile_id": a.crew, "members": False}]})
+    error(_try(a, a.member), 409)
+    assert _try(a, a.crew).status_code == 200
+    # A tie that a machine suggested, or that points the other way, makes nobody a member.
+    with a.tx() as conn:
+        rival = make.profile(conn, a.analyst, "rival__one")
+        conn.execute("UPDATE partner_scope SET members = true")
+        conn.execute("""INSERT INTO relationship (source_id, source_name, target_id, target_name, type, sign, suggested, explanation, created_by)
+                        VALUES (%s, 'rival__one', %s, 'chosen__crew', 'MEMBER_OF', 1, true, 'Found in a list.', %s)""", (rival["id"], a.crew, a.analyst.id))
+        assert value(conn, "SELECT partner_may_get(%s, %s)", (a.partner, rival["id"])) is False
+
+
+def test_taking_a_profile_off_the_key_holds_back_what_was_released_and_still_lets_a_withdrawal_out(chosen):
+    a, b = chosen
+    tid = _try(a, a.one).json()["id"]
+    a.good("POST", f"/sharing/{tid}/release", json={"mark": a.good("GET", f"/sharing/{tid}/preview")["mark"]})
+    a.good("PATCH", f"/partners/{a.partner}", "boss", json={"scope": []})
+    a.work()
+    assert b.rows("SELECT 1 FROM share_thread") == []
+    shown = a.good("GET", f"/sharing/{tid}")
+    assert shown["threads"][0]["partner"]["covers"] is False and all("not chosen" in r["cells"][0]["stays"] for r in shown["rows"] if r["ours"])
+    a.good("PATCH", f"/partners/{a.partner}", "boss", json={"scope": [{"profile_id": a.one}]})
+    a.good("POST", f"/partners/{a.partner}/call", "boss")
+    a.work()
+    assert len(b.rows("SELECT 1 FROM share_state")) == 1
+    a.good("PATCH", f"/partners/{a.partner}", "boss", json={"scope": []})
+    a.good("POST", f"/sharing/{tid}/withdraw", json={"reason": "It was not meant for them."})
+    firms.send(a, tid)
+    assert b.good("GET", "/sharing?which=all")["rows"][0]["theirs"]["withdrawn"] == "It was not meant for them."
+
+
+def test_the_database_refuses_an_unchosen_profile_whatever_the_code_says(chosen):
+    import psycopg
+    a, _ = chosen
+    tid = _try(a, a.one).json()["id"]
+    a.good("PATCH", f"/partners/{a.partner}", "boss", json={"scope": []})
+    for body, refused in (('{"entries": [{"type": "alias"}]}', True), ('{"entries": [], "title": "chosen__one"}', True), ('{"entries": [], "title": ""}', False)):
+        try:
+            with a.tx() as conn:
+                conn.execute("""INSERT INTO share_state (thread_id, ours, number, label, body, sha256, signature, signed_by)
+                                VALUES (%s, true, 9, 'CLEAR', %s, sha256('x'), 'x', sha256('x'))""", (tid, body.encode()))
+            assert not refused, body
+        except psycopg.errors.InsufficientPrivilege as exc:
+            assert refused and "was not chosen" in str(exc)
+
+
+def test_answering_what_they_sent_needs_no_profile_of_ours_on_the_key(chosen):
+    a, b = chosen
+    pb = firms.profile(b, "theirs__one")
+    tid = _share(b, pb)
+    a.good("POST", f"/sharing/{tid}/place", json={"profile_id": a.other})
+    a.good("PATCH", f"/sharing/{tid}", json={"note": "Nothing of ours to add."})
+    _decide(a, tid, "deny", {"keys": ["alias:theirs__one"], "reason": "Not the same person."})
+    firms.send(a, tid)
+    [row] = a.rows("SELECT body, holds FROM share_state WHERE ours")
+    assert row["holds"] is False and "never__chosen" not in bytes(row["body"]).decode()
+    assert b.good("GET", f"/sharing/{tid}")["threads"][0]["theirs"]["note"] == "Nothing of ours to add."
+
+
+def test_the_choice_keeps_the_rules_of_who_may_see_what(chosen):
+    """An administrator who may not open a chosen profile is not told of it, and does not take it off by saving what they see."""
+    a, _ = chosen
+    hidden = firms.profile(a, "hidden__one", visibility="RESTRICTED")
+    error(a.ask("PATCH", f"/partners/{a.partner}", "boss", json={"scope": [{"profile_id": hidden}]}), 404)
+    with a.tx() as conn:
+        conn.execute("INSERT INTO partner_scope (partner_id, profile_id, added_by) VALUES (%s, %s, %s)", (a.partner, hidden, a.admin.id))
+    assert "hidden__one" not in a.ask("GET", "/partners", "boss").text and hidden not in a.ask("GET", "/partners", "boss").text
+    a.good("PATCH", f"/partners/{a.partner}", "boss", json={"scope": []})
+    assert [str(r["profile_id"]) for r in a.rows("SELECT profile_id FROM partner_scope")] == [hidden]
+    error(a.ask("PATCH", f"/partners/{a.partner}", "boss", json={"scope": [{"profile_id": a.one, "members": True}]}), 400)        # an actor has no members
+    error(a.ask("PATCH", f"/partners/{a.partner}", "desk", json={"scope": []}), 403)
+    with a.here():
+        a.boss.stale()
+    error(a.ask("PATCH", f"/partners/{a.partner}", "boss", json={"everything": True}), 403, "confirm")
+
+
+def test_each_profile_has_it_in_its_history_when_it_was_opened_for_a_firm(chosen):
+    a, _ = chosen
+    a.good("PATCH", f"/partners/{a.partner}", "boss", json={"scope": [{"profile_id": a.crew, "members": True}]})
+    said = [(r["detail"]["name"], r["detail"]["chosen"]) for r in a.rows("SELECT detail FROM ledger WHERE action = 'PARTNER_SCOPE' AND profile_id = %s ORDER BY seq", a.one)]
+    assert said == [("Birch Research", True), ("Birch Research", False)]
+    a.good("PATCH", f"/partners/{a.partner}", "boss", json={"everything": True})
+    assert _try(a, a.other).status_code == 200
+    assert a.rows("SELECT detail FROM ledger WHERE action = 'PARTNER_CHANGED' ORDER BY seq DESC LIMIT 1")[0]["detail"]["now"] == {"everything": True}
 
 
 @pytest.mark.parametrize("label", ["AMBER_STRICT", "RED"])

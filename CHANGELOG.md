@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Sharing with other firms
+- **A key carries only what it was made for.** When you connect a firm you choose the actors and groups that may be shared with it. A group can stand alone or with
+  its members, also those who join later. Every profile has to be chosen expressly, and nothing chosen means that nothing leaves. The database holds it, and it is
+  checked again when something is fetched. Change it in the console at any time. Each profile's history says when it was opened for a firm.
+- A connection made with 0.3.0 carries nothing until an administrator has chosen.
+
 ## 0.3.0, 1 January 2027
 
 ### Sharing with other firms

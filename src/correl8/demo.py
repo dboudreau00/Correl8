@@ -441,6 +441,8 @@ def _firms(boss, analyst, p: dict) -> None:
     _do(partners.set_name, boss, "Larch Analysis")
     _do(partners.allow, boss, True)
     (birch, birch_key), (cedar, cedar_key) = _partner(boss, "Birch Research", "AMBER"), _partner(boss, "Cedar Team", "GREEN")
+    _do(partners.choose, boss, birch["id"], [{"profile_id": p["actor"]}], "Birch Research")
+    _do(partners.choose, boss, cedar["id"], [{"profile_id": p["group"], "members": True}], "Cedar Team")
     with transaction() as conn:
         page = sharing.for_profile(conn, analyst, p["actor"])
         keys = [r["key"] for r in page["rows"] if r["ours"] and r["ours"]["label"] == "AMBER" and r["type"] in ("alias", "id", "role", "claim")]

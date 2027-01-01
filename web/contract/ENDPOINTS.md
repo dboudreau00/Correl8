@@ -193,9 +193,9 @@ Off until a master administrator allows it: then `Me.sharing` is true. What a pa
 | GET | `/partners` | | `Partners`. Admin, as all of `/partners` |
 | PATCH | `/partners/self` ⟲ | `{name}` | `PartnerSelf` |
 | POST | `/partners/self/sharing` ⟲ | `{on}` | `PartnerSelf`. Master administrator |
-| POST | `/partners` ⟲ | `{name, most}` | `NewConnection`. 409 while nobody can call us |
-| POST | `/partners/join` ⟲ | `{invitation, secret, name?, most}` | `Partner`. Calls the other firm before it answers |
-| PATCH | `/partners/{id}` ⟲ | `{name?, most?}`, `most: null` for nothing | `Partner` |
+| POST | `/partners` ⟲ | `{name, most, everything?, scope?: {profile_id, members?}[]}` | `NewConnection`. What may be sent with this key is chosen here. 409 while nobody can call us |
+| POST | `/partners/join` ⟲ | `{invitation, secret, name?, most, everything?, scope?}` | `Partner`. Calls the other firm before it answers |
+| PATCH | `/partners/{id}` ⟲ | `{name?, most?, everything?, scope?}`, `most: null` for nothing, `scope` as the whole choice | `Partner`. What is chosen and this administrator may not open stays |
 | POST | `/partners/{id}/confirm` ⟲ | `{fingerprint}`, the one that was compared | `Partner`. 409 when it changed meanwhile |
 | POST | `/partners/{id}/pause`, `/resume` ⟲ | | `Partner` |
 | POST | `/partners/{id}/renew` ⟲ | | `NewConnection`. The old token and secret stop at once |

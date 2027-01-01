@@ -23,6 +23,7 @@ from correl8.vocab import LABELS, RELATIONSHIPS
 #: The sections of a profile a claim can leave from. The others name people or say what somebody believes, and are for named people here.
 #: A section that is added later stays until it is put in this list.
 SECTIONS = ("OVERVIEW", "ACTIVITY", "CAPABILITY", "GROUPS", "STYLE")
+NOT_CHOSEN = "This profile was not chosen for this firm. An administrator chooses them under Sharing, API access."
 #: In the order they are shown.
 KINDS = ("alias", "id", "status", "summary", "role", "language", "claim", "event", "tie", "picture")
 #: The most entries one state may hold, and the most a picture may weigh.
@@ -326,10 +327,12 @@ def _sources(rests: list[dict] | None) -> int:
     return len({r["origin_group"] for r in rests or [] if r["state"] in ("LINKED", "SEALED")})
 
 
-def why_not(e: dict, partner_id, most: str | None) -> str | None:
+def why_not(e: dict, partner_id, most: str | None, covered: bool) -> str | None:
     """Why this entry of ours does not go to this partner, in words, or None when it may."""
     if e["stays"]:
         return e["stays"]
+    if not covered:
+        return NOT_CHOSEN
     if most is None:
         return "Nothing may leave for this firm yet. An administrator allows it under Sharing, API access."
     if TLP.index(e["label"]) > TLP.index(most):

@@ -371,7 +371,9 @@ function Firm({ t, here, write }: { t: Thread; here?: string; write: boolean }) 
         {s?.note && <p className="words">{s.note}</p>}
         <div className="about">
           <small>
-            May get {t.partner.most ? 'up to ' + label('classification', t.partner.most) : 'nothing yet'}
+            {t.partner.covers === false
+              ? 'This profile was not chosen for them'
+              : 'May get ' + (t.partner.most ? 'up to ' + label('classification', t.partner.most) : 'nothing yet')}
           </small>
           {s && (
             <small>
@@ -499,7 +501,9 @@ function Cell({ r, c, t, write }: { r: T.ShareRow; c: T.ShareCell; t: Thread; wr
         !e &&
         (c.stays ? (
           // The limit of a firm is said once, on its card. Any other reason is said here.
-          <small title={c.stays}>{above(r.ours.label, t.partner.most) ? 'Stays here' : c.stays}</small>
+          <small title={c.stays}>
+            {t.partner.covers === false || above(r.ours.label, t.partner.most) ? 'Stays here' : c.stays}
+          </small>
         ) : (
           may && t.profile && <Offer t={t} r={r} c={c} />
         ))}
@@ -667,7 +671,7 @@ function Board({ a, here }: { a: T.SharePage; here?: string }) {
 
 function Share({ a }: { a: T.SharePage }) {
   const nav = useNavigate(),
-    [firm, pick] = useState(a.partners.find((p) => p.most)?.id ?? a.partners[0]?.id),
+    [firm, pick] = useState((a.partners.find((p) => p.most && p.covers) ?? a.partners[0])?.id),
     mine = a.rows.filter((r) => r.ours)
   return (
     <Popup label="Share with a firm" title={'Share ' + a.profile!.display_name} primary roomy step="share">
@@ -689,7 +693,8 @@ function Chosen({
   go: (id: string) => void
 }) {
   const { label } = useSession(),
-    most = a.partners.find((p) => p.id === firm)?.most ?? null,
+    to = a.partners.find((p) => p.id === firm),
+    most = to?.covers ? to.most : null,
     may = (r: T.ShareRow) => !above(r.ours!.label, most),
     [on, set] = useState<string[]>([]),
     chosen = on.filter((k) => mine.some((r) => r.key === k && may(r)))
@@ -711,7 +716,11 @@ function Chosen({
           {a.partners.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
-              {p.most ? ', up to ' + label('classification', p.most) : ', nothing may leave'}
+              {!p.covers
+                ? ', not chosen for them'
+                : p.most
+                  ? ', up to ' + label('classification', p.most)
+                  : ', nothing may leave'}
             </option>
           ))}
         </select>
@@ -726,7 +735,10 @@ function Chosen({
           </button>
         </div>
       ) : (
-        <div className="warning">Nothing may leave for this firm yet. An administrator allows it under API access.</div>
+        <div className="warning">
+          {to?.covers ? 'Nothing may leave for this firm yet.' : 'This profile was not chosen for this firm.'} An
+          administrator changes that under API access.
+        </div>
       )}
       {[...Map.groupBy(mine, (r) => kinds[r.type])].map(([title, list]) => (
         <fieldset key={title} className="stack tight">

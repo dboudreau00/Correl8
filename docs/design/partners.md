@@ -23,10 +23,16 @@ Sharing is off on every installation, new or upgraded. Nothing starts it but a p
 
 1. **The firm.** Only the **master administrator** turns sharing on, with a fresh code. Until then nobody can invite or join, no call is made, and the address a
    partner would call answers that there is nothing there. Turning it off stops every connection at once. What was shared stays, and turning it on again goes on.
-2. **Each partner.** A new connection starts with **Nothing may leave**. An administrator chooses the strictest label that may leave for that firm. Until then
-   Correl8 can receive from it and sends it nothing, not even an answer.
+2. **Each partner.** When an administrator makes the key for a firm, or joins with one, they choose **which actors and groups** it may carry and **up to which
+   label**. Both start empty. Without a label Correl8 can receive from the firm and sends it nothing, not even an answer. Without a profile it can answer, and sends
+   nothing of ours.
 
-After that each profile is still released by hand. The database holds both steps: a state cannot be written while either says no.
+A group can be chosen alone, or **with its members**: the actors with an accepted tie to it that has not ended, as the product counts members everywhere, also those
+who join later. **Every profile** has to be chosen expressly. The choice can be changed in the console at any time. Taking a profile off holds back what was released
+and not yet fetched, and a withdrawal still goes out.
+
+After that each profile is still released by hand. The database holds both steps: a state cannot be written while either says no. Whether a state holds anything of
+ours it reads from the signed bytes, and takes nobody's word for it.
 
 ## Connecting
 
@@ -60,6 +66,7 @@ fresh code. A change made here later is not sent: the thread says that ours has 
 |---|---|
 | TLP:RED and TLP:AMBER+STRICT | Their labels say so |
 | Behaviour, ideology and motivation, attribution, real identity | They say who somebody is or what they believe, and are for named people in this firm |
+| A profile that was not chosen for this connection | Chosen by an administrator when the key is made, and changed in the console |
 | Anything above the most this connection may carry | Set by an administrator for each partner: nothing at first, TLP:AMBER at most |
 | The evidence itself, notes, tasks, reasons for a grade, names of our people, case references | A claim goes with its grade and with how many sources it has, in numbers |
 | A tie to a profile that only named people may open | Its name would give the case away |
@@ -115,8 +122,14 @@ and B tells C, and A tells C as well, C has one source and not two. Something th
 
 ## Rows in the ledger
 
-Connecting, confirming, changing, pausing, renewing and ending a connection; every state released, delivered and received, with its hash; opening a shared
+Connecting, confirming, changing, pausing, renewing and ending a connection; each profile chosen for a firm or taken off, in the history of that profile; every state released, delivered and received, with its hash; opening a shared
 profile; every entry taken or denied, and every objection answered. The master administrator has them all under the ready-made view Partners.
+
+## Who sees the choice
+
+The console shows an administrator the chosen profiles they may open themselves. One they may not open is absent, and saving the choice leaves it as it was: what you
+may not open does not exist, and is not changed by accident. A profile's own history says which firm it was opened for, to those who may open it. An analyst sees on
+the profile whether it was chosen for a firm.
 
 ## Decided against
 
