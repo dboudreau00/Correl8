@@ -28,7 +28,7 @@ case "$*" in
   "ps --filter"*) [ ! -f "$STUB/up" ] || echo "127.0.0.1:$(cat "$STUB/up")->8080/tcp" ;;
   *"backup list"*) [ ! -f "$STUB/nothing" ] || { echo "There is no backup in /restore."; exit 1; }
     opens="opens with the "; grep -q 'KEK=wwww' "$STUB_DIR/.env" 2>/dev/null && opens="NEEDS ANOTHER KEY, "
-    case $* in run*) opens="" ;; esac
+    case $* in *--env-file*) ;; *) opens="" ;; esac
     echo "  2027-01-01T120000Z       5 files      1.2 MB   ledger row 9   ${opens}key k7" ;;
   *"correl8 restore"*) [ ! -f "$STUB/refuse" ] || { echo "This installation already holds data" >&2; exit 1; }; echo 1 > "$STUB/admins"; echo "Restored from backup" ;;
   *"backup status"*) echo "Last backup     Made on 2027-01-01" ;;
@@ -176,6 +176,7 @@ check "a restore needs the key" code 3;   check "and makes nothing without" test
 CORREL8_KEK=short run --restore "$WORK/copy" --yes;    check "something that is no key" code 2; check "no .env from it" test ! -e "$STUB_DIR/.env"
 CORREL8_KEK=$WRONG run --restore "$WORK/copy" --yes;   check "the wrong key" code 1; check "says so" says "not the key this backup was made under"
 check "leaves no .env behind" test ! -e "$STUB_DIR/.env"; check "starts nothing" test "$(times ' up -d')" = 0
+check "and makes no volumes" test "$(times '^compose.* run ')" = 0
 CORREL8_KEK=$A_KEY run --restore "$WORK/copy" --yes;   check "restores" code 0; check "says so" says "Restored. Open"
 check "with the key given" env_is "CORREL8_KEK=$A_KEY"; check "under the name it had" env_is CORREL8_KEK_ID=k7
 check "never prints the key" never_says "$A_KEY"

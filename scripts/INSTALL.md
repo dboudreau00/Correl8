@@ -21,12 +21,31 @@ first administrator. To look around with an invented case first: `./install.sh -
 
 ## 3. Later
 
-    ./install.sh --status       what is running
+    ./install.sh --status       what is running, and when the last backup was
     ./install.sh --configure    change the address, port or backup settings
     ./install.sh --uninstall    remove it and destroy its data
 
 **Update:** download the new release into the same place, check it, unpack it over this folder (`tar xzf correl8-NEW.tar.gz`,
-from the folder above this one), then `./install.sh --update`. Your `.env` and your data stay.
+from the folder above this one), then `./install.sh --update`. It makes a backup first. Your `.env` and your data stay.
+
+## 4. Backups, and a new machine
+
+Backups are made by themselves, encrypted, into the folder you chose. Copy that folder to another disk or machine now and then. Settings, Health
+in the portal shows the last backup and the last check, and administrators get an alert when one fails or is late. Anything deleted from
+Correl8 leaves the backups when the oldest of them are thinned out.
+
+    docker compose exec backup correl8 backup run       make one now
+    docker compose exec backup correl8 backup list      what there is
+    docker compose exec backup correl8 backup verify    read the newest from end to end
+
+To move to a new machine, or after this one is lost: unpack Correl8 there, bring a copy of the backup folder, and run
+
+    ./install.sh --restore FOLDER
+
+It asks for the key you stored. Everything comes back: cases, evidence with its locks, reports, accounts and the audit log.
+
+If only the database was lost and the stored files are still here, stop `app`, `worker` and `backup`, and run
+`docker compose run --rm -v FOLDER:/restore:ro migrate correl8 restore /restore --keep-storage`.
 
 **Keep this folder.** Its `.env` holds the key and the passwords. Without the key no stored file can ever be opened.
 

@@ -550,7 +550,8 @@ backup_plan() {
   local every keep
   every=$(env_get CORREL8_BACKUP_EVERY_HOURS); keep=$(env_get CORREL8_BACKUP_KEEP)
   if ! valid_number "$every" || [ "$((10#$every))" -eq 0 ]; then printf 'OFF (./install.sh --configure turns them on)'; return 0; fi
-  printf 'every %s hours, %s copies kept' "$every" "${keep:-14}"
+  if [ "$((10#$every))" -eq 1 ]; then every=hour; else every="$every hours"; fi
+  printf 'every %s, %s copies kept' "$every" "${keep:-14}"
 }
 backups_on() { case $(backup_plan) in OFF*) return 1 ;; esac; }
 
@@ -563,7 +564,7 @@ summary() {
     say "  Reached at      $(open_url), from this machine only"
   fi
   say "  Backup folder   $BACKUP_DIR"
-  if [ "$((10#$BACKUP_EVERY))" -eq 0 ]; then say "  Backups         OFF"; else say "  Backups         every $BACKUP_EVERY hours, $BACKUP_KEEP copies kept"; fi
+  say "  Backups         $(backup_plan)"
   say "  Key             CORREL8_KEK in $ENV_FILE$([ -z "$(env_get CORREL8_KEY_CONFIRMED)" ] || printf ', saved elsewhere (confirmed %s)' "$(env_get CORREL8_KEY_CONFIRMED)")"
 }
 
@@ -868,8 +869,9 @@ environment: CORREL8_KEK=... ./install.sh --restore ..." 3
   else
     say "Using the key in $ENV_FILE."
   fi
-  if ! compose run --rm -T --no-deps --user "$reader" -v "$from:/restore:ro,z" migrate correl8 backup list "$inside" </dev/null 2>/dev/null |
-       grep ' key ' | head -n 1 | grep -q 'opens'; then
+  # Not through compose, which would make the volumes of an installation that is not wanted yet.
+  if ! docker run --rm --network none --log-driver none --user "$reader" --security-opt label=disable --env-file "$ENV_FILE" \
+       -v "$from":/restore:ro "$IMAGE" correl8 backup list "$inside" 2>/dev/null | grep ' key ' | head -n 1 | grep -q 'opens'; then
     [ "$made_env" = 0 ] || rm -f "$ENV_FILE"
     die "That is not the key this backup was made under. Nothing was installed.
 The key is the CORREL8_KEK line of the .env that the old machine had."
@@ -905,6 +907,7 @@ do_uninstall() {
   fi
   # compose refuses to read its file without these, and removing needs none of their values.
   POSTGRES_PASSWORD=x CORREL8_APP_PASSWORD=x MINIO_ROOT_USER=x MINIO_ROOT_PASSWORD=x CORREL8_KEK=x compose down -v --remove-orphans
+  docker volume rm "${PROJECT}_no-backups" >/dev/null 2>&1 || true      # empty, and not in use where a backup folder is set
   say ""
   say "Removed. Left on this machine, for you to keep or delete:"
   [ ! -f "$ENV_FILE" ] || say "  the key and settings   $ENV_FILE   (delete with: shred -u '$ENV_FILE', only if no backup is wanted again)"
