@@ -1687,7 +1687,7 @@ def repair(conn: Conn, user: User, item_id, received) -> dict:
                        f"{bytes(blob['sha256']).hex()}. Nothing was changed.")
     if store.matches(blob):
         raise conflict("The stored file is there and matches its hash, so there is nothing to put back. Check the file again to clear the mark.")
-    store.put_back(blob, received)
+    store.put_copy_back(blob, received)
     whole = store.matches(_evidence(conn, item))
     if whole:
         conn.execute("UPDATE item SET integrity_failed_at = NULL WHERE id = %s", (item["id"],))

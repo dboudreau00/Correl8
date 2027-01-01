@@ -245,7 +245,7 @@ def seal(conn: Conn, blob: dict, *, until: dt.datetime, actor_id) -> dict:
         os.unlink(path)
 
 
-def put_back(blob: dict, received: Received) -> None:
+def put_copy_back(blob: dict, received: Received) -> None:
     """Store bytes again where an unlocked file was lost or damaged: the same place, the same key, so its record does not
     change. The caller has compared both hashes with the record. Read back before it counts."""
     if blob["bucket"] != POSSIBLES or received.sha256 != bytes(blob["sha256"]):
