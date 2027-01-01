@@ -259,6 +259,7 @@ def post(url: str, path: str, body: bytes, headers: dict, limit: int, seconds: f
     """One POST to a partner. Nothing is followed: an answer that points elsewhere is no answer."""
     host, port, address = partner_address(url)
     context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     more = settings().partner_ca
     if more and os.path.isfile(more) and os.path.getsize(more):
         context.load_verify_locations(more)

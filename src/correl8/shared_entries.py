@@ -30,7 +30,7 @@ MOST, PICTURE = 2000, 3 * 1024 * 1024
 #: What makes an entry say something else than before, beside its key: only what taking it would change on an entry that is there already. A grade, a
 #: stance or a role in a group does not. Two firms that use the same words say the same, and adding theirs again would only double it.
 _MEANS = {"id": ("held_by", "holder"), "status": ("value",), "summary": ("value",)}
-_UNSEEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ud800-\udfff\ufeff]")
+_UNSEEN = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ud800-\udfff\ufeff]")
 
 
 class Unreadable(ValueError):

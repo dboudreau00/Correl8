@@ -1,4 +1,5 @@
 // Two other firms and what they say, as the server answers it. Everything here is invented, and nothing leaves this file.
+import { randomInt } from 'node:crypto'
 import type * as T from '../contract/types'
 import { account, claim, demo, id, pages, person, profile, ref, time, users } from './fixtures.ts'
 type Answer = { status: number; body?: unknown }
@@ -343,7 +344,7 @@ function take(x: Thread, keys: string[], user: T.User) {
   }
   return taken.map((e) => e.key)
 }
-const secret = () => Array.from({ length: 8 }, () => Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQR'[Math.floor(Math.random() * 16)]).join('')).join('-')
+const secret = () => Array.from({ length: 8 }, () => Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQR'[randomInt(16)]).join('')).join('-')
 const connection = (p: T.Partner): T.NewConnection => ({
   partner: p,
   invitation: 'correl8-invite-1.DEMO' + hex(firms.length + 9).repeat(3),
