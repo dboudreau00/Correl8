@@ -1,6 +1,7 @@
 """The connection pool. A request is one transaction: it commits whole or not at all."""
 from __future__ import annotations
 
+import atexit
 from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import lru_cache
@@ -21,9 +22,11 @@ __all__ = ["Conn", "Jsonb", "all_rows", "one", "pool", "transaction", "value", "
 
 @lru_cache
 def pool() -> ConnectionPool:
-    return ConnectionPool(
+    made = ConnectionPool(
         settings().database_url, min_size=1, max_size=16, timeout=20, open=True,
         kwargs={"row_factory": dict_row, "options": "-c statement_timeout=60000 -c timezone=UTC"})
+    atexit.register(made.close)         # its threads end before Python does, which complains on the terminal otherwise
+    return made
 
 
 def why_not(exc: psycopg.OperationalError) -> str:
