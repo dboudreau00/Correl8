@@ -25,6 +25,7 @@ import {
   useSession,
 } from './core'
 import { Password, Theme } from './Account'
+import { KeysAndChecks } from './Kept'
 import { Ledger } from './Profile'
 function Codes({ codes }: { codes: string[] }) {
   return (
@@ -403,6 +404,7 @@ export function Settings() {
               ))}
             </div>
           ) : tab === 'health' ? (
+            <>
             <Panel title="Health">
               {s.health.map((h) => (
                 <div key={h.key} className="line">
@@ -412,6 +414,8 @@ export function Settings() {
                 </div>
               ))}
             </Panel>
+            <KeysAndChecks />
+            </>
           ) : (
             <Panel
               title="Calibration"

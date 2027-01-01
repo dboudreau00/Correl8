@@ -379,6 +379,25 @@ function Side({ a }: Props) {
     root = '/profiles/' + p.id
   return (
     <div className="stack">
+      {(p.case_reference || p.officer_in_case || p.legal_basis) && (
+        <Panel title="Case file">
+          {(
+            [
+              ['Case reference', p.case_reference],
+              ['Officer in the case', p.officer_in_case],
+              ['Legal basis', p.legal_basis],
+            ] as const
+          ).map(
+            ([name, said]) =>
+              said && (
+                <div className="line" key={name}>
+                  <small>{name}</small>
+                  <span>{said}</span>
+                </div>
+              ),
+          )}
+        </Panel>
+      )}
       <BrandingCard a={a} />
       <Panel title="Identifiers" action={<AddAccount a={a} />}>
         {a.accounts.length ? (
@@ -570,6 +589,20 @@ function Edit({ a }: Props) {
           <label>
             Why is this a subject?
             <textarea name="subject_basis" minLength={10} required defaultValue={p.subject_basis} />
+          </label>
+          <div className="grid">
+            <label>
+              Case reference
+              <input name="case_reference" defaultValue={p.case_reference} maxLength={200} />
+            </label>
+            <label>
+              Officer in the case
+              <input name="officer_in_case" defaultValue={p.officer_in_case} maxLength={200} />
+            </label>
+          </div>
+          <label>
+            Legal basis
+            <input name="legal_basis" defaultValue={p.legal_basis} maxLength={2000} />
           </label>
           <div className="grid">
             <Choice group="status" title="Status" initial={p.status} />

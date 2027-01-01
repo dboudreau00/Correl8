@@ -44,6 +44,7 @@ import { Registry, CreateProfile } from './Registry'
 import { Profile } from './Profile'
 import { Intake, useIntake } from './Intake'
 import { excerpt, ItemDrawer, Line, uncounted, Undoing } from './Items'
+import { ExpiringSoon } from './Kept'
 import { Events, EventPage, NewEvent, Evidence } from './Queues'
 import { Reports, Review } from './Reports'
 import { ReportBuilder } from './ReportBuilder'
@@ -686,6 +687,7 @@ function Home() {
                 )}
                 {queue('Possibles', { rows: h.possibles.oldest, total: h.possibles.total }, '/evidence')}
                 {queue('Due for deletion within 14 days', h.expiring, '/evidence?expiring=true')}
+                <ExpiringSoon />
               </div>
               <div className="stack updates">
                 {!!h.events.length && (

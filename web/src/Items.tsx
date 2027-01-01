@@ -49,6 +49,7 @@ import {
   Why,
 } from './core'
 import { Browse, useIntake } from './Intake'
+import { Custody, DeleteItem, GoingSoon, moment, occurred, Receipt, Repair, TimeFields, Trash } from './Kept'
 import { CreateProfile } from './Registry'
 export const possible = (i: T.ItemCard) => i.state === 'POSSIBLE' && !i.purged_at
 export const usable = (i: T.ItemCard) =>
@@ -382,7 +383,9 @@ export function ItemRow({
           ) : (
             i.excerpt && <p>{excerpt(i)}</p>
           )}
-          {days <= 14 && (
+          {i.original_deleted && <small className="due">The original was deleted. What matched stays.</small>}
+          {i.kind === 'LINK' && i.processing_note && <small className="due">{i.processing_note}</small>}
+          {days <= 14 && !i.original_deleted && (
             <small className="due" title={date(i.retention_until)}>
               {days > 1
                 ? days + ' days until deletion'
@@ -566,10 +569,27 @@ export function EvidenceTab({ a }: { a: T.ProfilePage }) {
     )
   const shown = new Set(list.map((i) => i.id)),
     under = Map.groupBy(list, (i) => (i.parent_id && shown.has(i.parent_id) ? i.parent_id : ''))
+  if (params.trash)
+    return (
+      <div className="stack">
+        <div className="row">
+          <button onClick={() => change({ trash: '' })}>Back to the evidence</button>
+        </div>
+        <Trash profile={a.profile.id} />
+      </div>
+    )
   return (
     <div className="stack">
+      <GoingSoon items={a.items} />
       <div className="row">
         <SearchBox label="Search this evidence" value={q} on={(q) => change({ q })} />
+        <Download path={'/profiles/' + a.profile.id + '/disclosure.pdf'} filename={a.profile.display_name + '-disclosure-schedule.pdf'}>
+          Disclosure schedule PDF
+        </Download>
+        <Download path={'/profiles/' + a.profile.id + '/disclosure.csv'} filename={a.profile.display_name + '-disclosure-schedule.csv'}>
+          Disclosure schedule CSV
+        </Download>
+        <button onClick={() => change({ trash: '1' })}>Trash</button>
       </div>
       <div className="grid thirds">
         <label>
@@ -1028,11 +1048,8 @@ function Edit({ d, as, label = 'Edit' }: { d: T.ItemDetail; as?: T.ItemKind; lab
                 title: v.title,
                 description: v.description,
                 classification: v.classification,
-                occurred_at: v.occurred
-                  ? v.occurred === d.occurred_at?.slice(0, 10)
-                    ? undefined
-                    : noon(v.occurred)
-                  : null,
+                ...dated(d, v),
+                exhibit_ref: v.exhibit_ref ?? '',
                 written_by_subject: !!v.written,
                 ...(d.kind !== 'LINK' && { source_url: v.source_url || null }),
                 ...(again && { kind }),
@@ -1089,13 +1106,45 @@ function Edit({ d, as, label = 'Edit' }: { d: T.ItemDetail; as?: T.ItemKind; lab
             <textarea name="description" defaultValue={d.description} />
           </label>
           <Choice group="classification" title="Classification" initial={d.classification} />
+          <TimeFields at={d.occurred_at} offset={d.occurred_offset} />
           <label>
-            Date of the material
-            <input name="occurred" type="date" defaultValue={d.occurred_at?.slice(0, 10)} />
+            Exhibit reference
+            <input name="exhibit_ref" defaultValue={d.exhibit_ref} maxLength={100} />
           </label>
           <label>
             <input name="written" type="checkbox" defaultChecked={d.written_by_subject} />
             Written by this actor
+          </label>
+        </Form>
+      )}
+    </Popup>
+  )
+}
+// The date of the material as the form has it, only when it is not what the item has already.
+function dated(d: T.ItemDetail, v: Record<string, string>) {
+  const next = occurred(v)
+  const same =
+    next.occurred_offset === d.occurred_offset &&
+    (next.occurred_at === null || d.occurred_at === null
+      ? next.occurred_at === d.occurred_at
+      : next.occurred_offset === null
+        ? next.occurred_at.slice(0, 10) === d.occurred_at.slice(0, 10)
+        : Date.parse(next.occurred_at) === Date.parse(d.occurred_at))
+  return same ? {} : next
+}
+// Sealed evidence keeps what it is. The number the force gives it afterwards is not part of that.
+function ExhibitRef({ d }: { d: T.ItemDetail }) {
+  return (
+    <Popup label="Exhibit reference" title="Exhibit reference">
+      {(close) => (
+        <Form
+          label="Save reference"
+          done={close}
+          save={(v) => request('/items/' + d.id, { exhibit_ref: v.exhibit_ref ?? '' }, 'PATCH')}
+        >
+          <label>
+            Exhibit reference
+            <input name="exhibit_ref" defaultValue={d.exhibit_ref} maxLength={100} />
           </label>
         </Form>
       )}
@@ -1330,13 +1379,15 @@ function Details({ d }: { d: T.ItemDetail }) {
     d.provenance_class && ['Origin', label('provenance', d.provenance_class)],
     d.authority && ['Authority', d.authority],
     ['Added', d.created_by.name + ', ' + stamp(d.created_at)],
-    d.occurred_at && ['Date of the material', date(d.occurred_at)],
+    d.exhibit_ref && ['Exhibit reference', d.exhibit_ref],
+    d.occurred_at && ['Date of the material', moment(d.occurred_at, d.occurred_offset)],
     d.written_by_subject && ['Written by', d.profile.display_name],
     d.sources_shared_with > 0 && [
       'Same source',
       d.sources_shared_with === 1 ? '1 other item' : d.sources_shared_with + ' other items',
     ],
     d.filename && ['File', <code>{d.filename}</code>],
+    d.name_received && ['Name as received', <code>{d.name_received}</code>],
     ['Size', size],
     ['SHA-256', hash(d.sha256)],
     ['BLAKE3', hash(d.blake3)],
@@ -1344,7 +1395,8 @@ function Details({ d }: { d: T.ItemDetail }) {
       'Locked until',
       date(d.locked_until) + (d.sealed_by ? ', sealed by ' + d.sealed_by.name : ''),
     ],
-    d.retention_until && ['Due for deletion', date(d.retention_until)],
+    d.retention_until && !d.original_deleted && ['Due for deletion', date(d.retention_until)],
+    d.original_deleted && ['Original', 'Deleted when its time was up. The hash, the listing and what matched stay.'],
   ].filter((r) => !!r)
   return (
     <>
@@ -1352,7 +1404,9 @@ function Details({ d }: { d: T.ItemDetail }) {
         <h2>Details</h2>
         <div className="row">
           {d.can_write && d.state !== 'SEALED' && <Edit key={d.kind} d={d} />}
-          {d.can_write && d.retention_until && <Keep d={d} />}
+          {d.can_write && d.state === 'SEALED' && <ExhibitRef d={d} />}
+          {d.can_write && d.retention_until && !d.original_deleted && <Keep d={d} />}
+          <Repair d={d} />
           <Action
             doIt={async () =>
               set((await request<{ matches: boolean }>('/items/' + d.id + '/verify', {})).matches)
@@ -1360,11 +1414,12 @@ function Details({ d }: { d: T.ItemDetail }) {
           >
             Check the file
           </Action>
-          {!d.dump?.original_deleted && (
+          {!d.original_deleted && (
             <Download path={'/items/' + d.id + '/download'} filename={d.filename || d.title}>
               Download original
             </Download>
           )}
+          <Receipt d={d} />
         </div>
       </div>
       {matches !== undefined && (
@@ -1420,6 +1475,7 @@ function Content({ d, keys, judged }: { d: T.ItemDetail; keys: boolean; judged?:
                 {d.pinned ? 'Unpin' : 'Pin'}
               </Action>
               {d.state !== 'SEALED' && !d.parent_id && <Move d={d} />}
+              {['POSSIBLE', 'RULED_OUT'].includes(d.state) && d.processing !== 'PENDING' && <DeleteItem i={d} done={judged} />}
             </div>
           )}
           <div>
@@ -1433,7 +1489,11 @@ function Content({ d, keys, judged }: { d: T.ItemDetail; keys: boolean; judged?:
               <div className="problem">{d.processing_note || 'This file could not be read'}</div>
             )
           )}
-          {d.processing === 'DONE' && d.processing_note && <small>{d.processing_note}</small>}
+          {d.processing === 'DONE' && d.processing_note && (
+            <div className={d.kind === 'LINK' ? 'warning' : undefined}>
+              <small>{d.processing_note}</small>
+            </div>
+          )}
           <Reread d={d} />
           {d.source_url && (
             <div className="row nowrap">
@@ -1473,14 +1533,7 @@ function Content({ d, keys, judged }: { d: T.ItemDetail; keys: boolean; judged?:
           <Details d={d} />
         </>
       )}
-      <h2>Custody log</h2>
-      <div className="log" role="region" aria-label="Custody log" tabIndex={0}>
-        {d.custody.map((l) => (
-          <div key={l.seq}>
-            <time>{stamp(l.at)}</time> {l.label} · {l.actor}
-          </div>
-        ))}
-      </div>
+      <Custody d={d} />
     </>
   )
 }

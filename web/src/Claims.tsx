@@ -387,7 +387,9 @@ export function ClaimGrade({
                   <div className="between support" key={i.id}>
                     <span>
                       <ItemLink i={i} />{' '}
-                      <small>{[label('state', i.state), i.note].filter(Boolean).join(' · ')}</small>
+                      <small>
+                        {[label('state', i.state), i.original_deleted && 'Original deleted', i.note].filter(Boolean).join(' · ')}
+                      </small>
                     </span>
                     {write && (
                       <Action doIt={() => request(root + '/items/' + i.id, undefined, 'DELETE')}>

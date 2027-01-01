@@ -16,6 +16,7 @@ import {
   profile,
   item,
   details,
+  custody,
   day,
   ledger,
   claim,
@@ -80,6 +81,19 @@ function readFile(i: T.ItemCard) {
   }, 1400)
 }
 const downloads = new Map<string, string>()
+const trash: T.TrashRow[] = []
+// The start of an event with a time of day, as the server words it: as entered, and in UTC.
+function timeWords(e: { starts_on: string; starts_time?: string | null; utc_offset?: number | null }) {
+  if (!e.starts_time) return ''
+  const offset = e.utc_offset ?? 0,
+    utc = new Date(Date.parse(e.starts_on + 'T' + e.starts_time + ':00Z') - offset * 60000).toISOString(),
+    day = (s: string) => new Date(s).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }),
+    sign = (offset < 0 ? '-' : '+') + String(Math.floor(Math.abs(offset) / 60)).padStart(2, '0') + ':' + String(Math.abs(offset) % 60).padStart(2, '0')
+  return offset
+    ? day(e.starts_on) + ', ' + e.starts_time + ' UTC' + sign + ' (' + (utc.slice(0, 10) === e.starts_on ? '' : day(utc) + ', ') + utc.slice(11, 16) + ' UTC)'
+    : day(utc) + ', ' + utc.slice(11, 16) + ' UTC'
+}
+let checked: T.EvidenceCheck['last'] = null
 const seedProfile = pages.find((a) => a.profile.display_name === 'bit_forge')!
 const oldReport: T.ReportRow = {
   id: id(),
@@ -452,7 +466,7 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
     if (
       !get &&
       !user.fresh &&
-      /^(users|settings|auth\/recovery|items\/purge|merges)|\/(review|merge)$/.test(path)
+      /^(users|settings|auth\/recovery|items\/purge|merges|evidence\/check)|\/(review|merge|repair)$/.test(path)
     )
       return fail('Enter a fresh code.', 403, 'confirm')
     pages.forEach(update)
@@ -783,10 +797,74 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       t.done_at = b.done ? time() : null
       return send(t)
     }
+    // Deleting puts an item in the trash: out of every list, and back exactly as it was when it is restored.
+    if (path === 'items/trash' && post) {
+      const refused: { id: string; why: string }[] = [],
+        after = time(30)
+      let trashed = 0
+      for (const x of b.ids as string[]) {
+        const owner = pages.find((a) => a.items.some((i) => i.id === x)),
+          i = owner?.items.find((i) => i.id === x)
+        if (!owner || !i) refused.push({ id: x, why: 'That item does not exist, or you cannot open it.' })
+        else if (i.state === 'SEALED') refused.push({ id: x, why: 'It is sealed evidence.' })
+        else if (i.state === 'LINKED') refused.push({ id: x, why: 'It is linked as evidence. Rule it out first.' })
+        else if (owner.claims.some((c) => c.items.some((s) => s.id === x)))
+          refused.push({ id: x, why: 'It is kept, because something rests on it. A claim lists it. Take it off the claim first.' })
+        else {
+          owner.items = owner.items.filter((y) => y !== i)
+          trash.push({ ...i, profile: ref(owner.profile), trashed_at: time(), trashed_by: person(user), trash_reason: b.reason, purge_after: after })
+          trashed++
+        }
+      }
+      return send({ trashed, refused, purge_after: trashed ? after : null })
+    }
+    if (path === 'items/trash')
+      return send({
+        ...JSON.parse(JSON.stringify({ rows: trash.filter((t) => !q.profile_id || t.profile_id === q.profile_id) })),
+        total: trash.filter((t) => !q.profile_id || t.profile_id === q.profile_id).length,
+        days: 30,
+        can_purge_now: admin,
+      })
+    if (path === 'items/restore') {
+      const back = trash.filter((t) => b.ids.includes(t.id))
+      for (const t of back) {
+        const { profile: home, trashed_at, trashed_by, trash_reason, purge_after, ...card } = t
+        void [trashed_at, trashed_by, trash_reason, purge_after]
+        pages.find((a) => a.profile.id === home.id)!.items.unshift(card)
+        trash.splice(trash.indexOf(t), 1)
+      }
+      return send({ restored: back.length, refused: [] })
+    }
+    if (path === 'evidence/keys')
+      return admin ? send([{ id: 'k1', active: true, present: true, files: items.length, check: '3fa9c1d2', matches: true }]) : absent()
+    if (path === 'evidence/check') {
+      if (!admin) return absent()
+      if (post) checked = { at: time(), by: user.name, files: items.length, matched: items.length, failed: 0, unreachable: 0 }
+      return send({ running: false, last: checked }, post ? 202 : 200)
+    }
+    if (area === 'profiles' && sub?.startsWith('disclosure.')) {
+      const a = pages.find((p) => p.profile.id === key)
+      if (!a) return absent('That profile')
+      res.setHeader('Content-Type', sub.endsWith('pdf') ? 'application/pdf' : 'text/csv; charset=utf-8')
+      res.setHeader('Content-Disposition', 'attachment; filename="disclosure-schedule.' + sub.slice(11) + '"')
+      return res.end(['No.,Title,State,SHA-256', ...a.items.map((i, n) => [n + 1, i.title, i.state, 'demo-sha256-' + i.id].join(','))].join('\n'))
+    }
+    if (area === 'items' && key && trash.some((t) => t.id === key)) return absent('That item')
     if (area === 'items' && key && details.has(key)) {
       const d = details.get(key)!,
         owner = pages.find((a) => a.profile.id === d.profile_id)!,
         i = owner.items.find((i) => i.id === key)!
+      if (sub === 'custody') return page([...d.custody].reverse())
+      if (sub?.startsWith('custody.')) {
+        res.setHeader('Content-Type', sub.endsWith('pdf') ? 'application/pdf' : 'text/csv; charset=utf-8')
+        res.setHeader('Content-Disposition', 'attachment; filename="custody.' + sub.slice(8) + '"')
+        return res.end(['Ledger row,Time (UTC),By,Action,Row hash', ...d.custody.map((r) => [r.seq, r.at, r.actor, r.label, r.hash].join(','))].join('\n'))
+      }
+      if (sub === 'repair') {
+        if (!admin) return fail('Only an administrator can do that.', 403, 'refused')
+        i.integrity_failed = false
+        return send(i)
+      }
       if (get && !sub) {
         d.used_by = visible(owner, user).claims.flatMap((c) =>
           c.items
@@ -830,13 +908,15 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         })
         d.profile_id = target.profile.id
         d.profile = ref(target.profile)
-        d.custody.unshift({
-          ...ledger[0],
-          seq: ledger.length + 1,
-          at: time(),
-          label: 'Moved from ' + owner.profile.display_name,
-          actor: user.name,
-        })
+        d.custody.unshift(
+          custody({
+            ...ledger[0],
+            seq: ledger.length + 1,
+            at: time(),
+            label: 'Moved from ' + owner.profile.display_name,
+            actor: user.name,
+          }),
+        )
         target.items.unshift(i)
         const gone = owner.accounts.filter((a) => a.item_id === i.id)
         owner.accounts = owner.accounts.filter((a) => a.item_id !== i.id)
@@ -895,7 +975,7 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       }
       if (!sub && method === 'PATCH') {
         const { description, written_by_subject, kind, provenance_class, authority, ...rest } = b
-        if (i.state === 'SEALED' && Object.keys(b).some((k) => !['pinned', 'branding'].includes(k)))
+        if (i.state === 'SEALED' && Object.keys(b).some((k) => !['pinned', 'branding', 'exhibit_ref'].includes(k)))
           return fail('Sealed evidence cannot be changed. It can still be pinned.', 409, 'conflict')
         Object.assign(i, rest)
         Object.assign(d, {
@@ -936,13 +1016,16 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
           d.locked_until = day(365)
           d.sealed_by = person(user)
         }
-        d.custody.unshift({
-          ...ledger[0],
-          seq: ledger.length + 1,
-          at: time(),
-          label: meta.labels.state[i.state],
-          actor: user.name,
-        })
+        d.custody.unshift(
+          custody({
+            ...ledger[0],
+            seq: ledger.length + d.custody.length + 1,
+            at: time(),
+            label: meta.labels.state[i.state],
+            actor: user.name,
+          }),
+        )
+        d.custody_total = d.custody.length
         const lowered: string[] = []
         for (const c of owner.claims) {
           const source = c.items.find((s) => s.id === key)
@@ -1037,12 +1120,14 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       return send(c)
     }
     if (path === 'items/purge') {
-      const selected = items.filter((i) => b.ids.includes(i.id) && expiring(i))
-      selected.forEach((i) => {
-        const original = pages.flatMap((a) => a.items).find((x) => x.id === i.id)!
-        original.purged_at = time()
-        original.excerpt = ''
-        details.get(i.id)!.text = ''
+      if (!admin) return fail('Only an administrator can purge what is in the trash before its time.', 403, 'refused')
+      const selected = trash.filter((t) => b.ids.includes(t.id))
+      selected.forEach((t) => {
+        const { profile: home, trashed_at, trashed_by, trash_reason, purge_after, ...card } = t
+        void [trashed_at, trashed_by, trash_reason, purge_after]
+        pages.find((a) => a.profile.id === home.id)!.items.unshift({ ...card, purged_at: time(), excerpt: '', retention_until: null })
+        details.get(t.id)!.text = ''
+        trash.splice(trash.indexOf(t), 1)
       })
       return send({ purged: selected.length, refused: [] })
     }
@@ -1063,6 +1148,7 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
             }),
             evidence: items.filter((i) => item_ids.includes(i.id)),
           })
+          e.when = timeWords(e)
         }
         if (post && sub === 'grade') Object.assign(e, b)
         return send({ ...e, can_write: write })
@@ -1097,6 +1183,7 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         cap: evidence.length ? 'MODERATE' : null,
         cap_reasons: [evidence.length ? 'It has one independent source.' : 'Nothing accepted as evidence supports it yet.'],
         to_raise: [],
+        when: timeWords(b),
         updated_at: time(),
         created_by: person(user),
       }
@@ -1138,6 +1225,23 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       return send(v)
     }
     const v = versions.find((v) => v.id === key)
+    if (v && area === 'versions' && sub === 'seal-cited') {
+      const home = pages.find((a) => a.profile.id === v.profile.id)!,
+        cited = new Set(v.claims.flatMap((c) => c.items.map((i) => i.id))),
+        linked = home.items.filter((i) => cited.has(i.id) && i.state === 'LINKED')
+      const left = linked.filter((i) => i.kind === 'DUMP')
+      for (const i of linked.filter((i) => i.kind !== 'DUMP')) {
+        i.state = 'SEALED'
+        i.sealed_at = time()
+        i.retention_until = null
+        Object.assign(details.get(i.id)!, { locked_until: day(365), sealed_by: person(user) })
+      }
+      return send({
+        sealed: linked.length - left.length,
+        left: left.map((i) => ({ id: i.id, title: i.title, why: 'Sealing a dump locks other people\'s data. Confirm it on the item.' })),
+        remaining: 0,
+      })
+    }
     if (v && area === 'versions' && sub !== 'reports') {
       const can = reviewer && v.author.id !== user.id && v.state === 'IN_REVIEW'
       if (sub === 'review' && post) {

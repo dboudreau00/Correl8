@@ -97,6 +97,9 @@ export function profile(
     visibility: 'TEAM',
     created_at: time(-90),
     created_by: dana,
+    case_reference: '',
+    legal_basis: '',
+    officer_in_case: '',
     reopened_reason: null,
     accounts_reviewed_at: null,
     merged_into: null,
@@ -249,6 +252,7 @@ export const ledger: T.LedgerRow[] = [
     detail: detail as Record<string, unknown>,
   }))
   .reverse()
+export const custody = (row: T.LedgerRow): T.CustodyRow => ({ ...row, hash: 'demo-row-hash-' + row.seq, report: null })
 export const details = new Map<string, T.ItemDetail>()
 export function item(
   a: T.ProfilePage,
@@ -289,6 +293,9 @@ export function item(
     integrity_failed: false,
     created_by: dana,
     created_at: created,
+    exhibit_ref: '',
+    occurred_offset: null,
+    original_deleted: false,
   }
   a.items.unshift(c)
   const d: T.ItemDetail = {
@@ -302,6 +309,8 @@ export function item(
     size: 128,
     media_type: 'text/plain',
     filename: ['FILE', 'DUMP', 'IMAGE'].includes(kind) ? title : null,
+    name_received: null,
+    receipt: 'Correl8 intake receipt\nItem: ' + title + '\nSize: 128 bytes\nSHA-256: demo-sha256-' + c.id + '\nLedger row: 2\n',
     acquisition: ['FILE', 'DUMP', 'IMAGE', 'CHAT'].includes(kind) ? 'MANUAL_UPLOAD' : 'PASTED',
     provenance_class: kind === 'CHAT' ? 'OPEN_GROUP' : null,
     authority: null,
@@ -315,7 +324,9 @@ export function item(
     dump: null,
     used_by: [],
     events: [],
-    custody: ledger.slice(-2),
+    custody: ledger.slice(-2).map(custody),
+    custody_total: 2,
+    custody_first: [],
   }
   details.set(c.id, d)
   return c
@@ -492,6 +503,10 @@ export const events: T.EventDetail[] = [
   classification: 'AMBER',
   confidence: 'MODERATE',
   items: 1,
+  starts_time: null,
+  ends_time: null,
+  utc_offset: null,
+  when: '',
   participants: [
     { profile: ref(pages[i].profile), name: pages[i].profile.display_name, part: 'Participant' },
     { profile: null, name: 'tin_echo', part: 'Witness' },
