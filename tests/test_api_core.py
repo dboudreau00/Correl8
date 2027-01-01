@@ -42,7 +42,7 @@ def _odd_routes():
 def person(tx, password="a good long password"):
     import base64
     with tx() as conn:
-        made = accounts.create(conn, ledger.SYSTEM, email=f"{make.uuid.uuid4().hex[:8]}@example.test", name="Dana", role="ANALYST", password=password)
+        made = accounts.create(conn, ledger.SYSTEM, email=f"{make.uuid.uuid4().hex[:8]}@example.test", name=f"Dana {make.uuid.uuid4().hex[:8]}", role="ANALYST", password=password)
         email = value(conn, "SELECT email FROM app_user WHERE id = %s", (made["id"],))
     key = made["otpauth"].split("secret=")[1].split("&")[0]
     return {"email": email, "password": password, "id": made["id"]}, base64.b32decode(key + "=" * (-len(key) % 8))
@@ -59,7 +59,7 @@ def test_signing_in_and_out(tx):
     other = error(b.post("/auth/sign-in", json={"email": "nobody@example.test", "password": "wrong", "code": "000000"}), 401)
     assert e == other, "the answer never says which part was wrong"
     r = b.post("/auth/sign-in", json={"email": who["email"], "password": who["password"], "code": code(secret)})
-    assert r.status_code == 200 and r.json()["user"]["name"] == "Dana" and set(r.json()["counts"]) == {"alerts", "possibles", "reviews", "tasks"}
+    assert r.status_code == 200 and r.json()["user"]["name"].startswith("Dana ") and set(r.json()["counts"]) == {"alerts", "possibles", "reviews", "tasks"}
     session, csrf = r.headers.get_list("set-cookie")
     assert session.startswith("__Host-c8=") and "HttpOnly" in session and "Secure" in session and "SameSite=strict" in session
     assert "HttpOnly" not in csrf

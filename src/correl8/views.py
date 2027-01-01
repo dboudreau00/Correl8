@@ -94,8 +94,10 @@ def claim(row: dict) -> dict:
 
 def ledger_rows(conn: Conn, user: User, rows: list[dict]) -> list[dict]:
     """LedgerRow. A profile the reader may not open is left out of the row, not the row out of the list."""
+    from correl8 import audit
     from correl8.vocab import ACTIONS
     known = refs(conn, user, [r["profile_id"] for r in rows])
-    return [{"seq": r["seq"], "at": r["at"], "actor": r["actor_name"], "action": r["action"],
+    # `audit.dressed` adds who exactly, what the object is called and, for auditors, where from: each as far as this reader may know.
+    return audit.dressed(conn, user, [{"seq": r["seq"], "at": r["at"], "actor": r["actor_name"], "action": r["action"],
              "label": ACTIONS.get(r["action"], r["action"].replace("_", " ").capitalize()), "object_type": r["object_type"],
-             "object_id": r["object_id"], "profile": known.get(r["profile_id"]), "detail": r["detail"]} for r in rows]
+             "object_id": r["object_id"], "profile": known.get(r["profile_id"]), "detail": r["detail"]} for r in rows], rows)

@@ -102,9 +102,12 @@ ACTIONS: dict[str, str] = {
     "SIGNED_IN": "Signed in", "SIGNED_OUT": "Signed out", "SIGN_IN_FAILED": "Sign-in failed", "CONFIRM_FAILED": "Wrong confirmation code",
     "CONFIRMED_AGAIN": "Entered a fresh code", "PASSWORD_CHANGED": "Password changed", "RECOVERY_CODES_ISSUED": "New recovery codes",
     "SESSION_ENDED": "Session ended", "ACCOUNT_CREATED": "Account created", "ACCOUNT_CHANGED": "Account changed",
-    "ACCOUNT_RESET": "Sign-in details reset",
+    "ACCOUNT_RESET": "Sign-in details reset", "MASTER_GRANTED": "Made a master administrator", "MASTER_REMOVED": "No longer a master administrator",
+    "ACCESS_REFUSED": "Request refused", "USERS_LISTED": "Account list read",
     # the deployment
     "POLICY_LOADED": "Rules file loaded", "DECLARATION_MADE": "Declaration recorded", "LEDGER_VERIFIED": "Ledger checked",
+    "LEDGER_READ": "Activity log read", "LEDGER_EXPORTED": "Activity log exported", "LEDGER_ANCHORED": "Ledger anchored by hand",
+    "SIGNING_KEY_MADE": "Signing key made",
     # profiles
     "HOME_OPENED": "Home page opened", "PROFILE_CREATED": "Profile created", "PROFILE_OPENED": "Profile opened",
     "PROFILE_CHANGED": "Profile changed", "ACCESS_CHANGED": "Access changed", "PROFILE_MERGED": "Profiles merged",
@@ -114,6 +117,10 @@ ACTIONS: dict[str, str] = {
     "NOTE_ADDED": "Note added", "NOTE_REMOVED": "Note removed", "TASK_ADDED": "Task added", "TASK_CHANGED": "Task changed",
     "VIEW_SAVED": "View saved", "VIEW_REMOVED": "View removed",
     "IDENTIFIERS_SEARCHED": "Identifiers looked up", "EVIDENCE_SEARCHED": "Evidence searched",
+    "PROFILES_LISTED": "Profile list read", "EVENTS_LISTED": "Event list read", "REPORTS_LISTED": "Report list read",
+    "SEARCHED": "Searched, nothing found", "OWNER_TAKEN": "Profile given to a new owner",
+    # written by the trash, which the deletions view and the alerts watch for
+    "ITEM_TRASHED": "Item put in the trash", "ITEM_RESTORED": "Item taken out of the trash",
     # accounts on a profile. ACCOUNT_CHANGED, above, is recorded for these and for sign-in accounts alike
     "ACCOUNT_ADDED": "Account added to a profile", "ACCOUNT_REMOVED": "Account removed from a profile",
     # evidence

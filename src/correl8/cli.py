@@ -61,13 +61,60 @@ def migrate(args) -> int:
     return 0
 
 
+def _operator():
+    """Whoever is at the command line: the actor of their rows, which also say the operating-system user and the host. Set
+    CORREL8_OPERATOR to a name where the system user says little, as in a container."""
+    import getpass
+    import socket
+
+    from correl8 import ledger
+    try:
+        os_user = getpass.getuser()
+    except (KeyError, OSError):
+        os_user = f"uid {os.getuid()}" if hasattr(os, "getuid") else "unknown"
+    ledger.begin(via="command line", os_user=os_user, host=socket.gethostname(), operator=os.environ.get("CORREL8_OPERATOR", "").strip()[:200])
+    return ledger.CLI
+
+
+_NEEDS_OWNER = ("The master administrator is changed only with the owner's database password, which the running service does not "
+                "have. With Docker, run it in the migrate service:\n\n  docker compose run --rm migrate correl8 {command}\n")
+
+
+def _as_owner(run, command: str) -> int | None:
+    """Run `run(conn)` as the owner of the tables and commit. Says how when that password is not here."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from correl8.config import owner_database_url
+    try:
+        url = owner_database_url()
+    except ConfigError:
+        print(_NEEDS_OWNER.format(command=command), file=sys.stderr)
+        return 2
+    with psycopg.connect(url, row_factory=dict_row) as conn:
+        run(conn)
+    return None
+
+
 def create_user(args) -> int:
-    from correl8 import accounts, ledger
+    from correl8 import accounts
     from correl8.db import transaction
-    with transaction() as conn:
-        made = accounts.create(conn, ledger.SYSTEM, email=args.email, name=args.name, role=args.role,
-                               clearance=args.clearance, sections=args.section or [])
+    actor, made = _operator(), {}
+
+    def create(conn, master=None) -> None:
+        made.update(accounts.create(conn, actor, email=args.email, name=args.name, role=args.role, clearance=args.clearance,
+                                    sections=args.section or [], master=master))
+    if args.master:
+        if (refused := _as_owner(lambda conn: create(conn, True), f"create-user --master --role ADMIN --email {args.email} --name ...")) is not None:
+            return refused
+    else:
+        with transaction() as conn:       # the first administrator of all is the master, and that one needs no more than this
+            create(conn)
+            first = args.role == "ADMIN" and conn.execute("SELECT is_master FROM app_user WHERE id = %s", (made["id"],)).fetchone()["is_master"]
+        args.master = first
     print("Account created. These are shown once and cannot be fetched again.\n")
+    if args.master:
+        print("  This is a master administrator: the account that answers for this installation, and reads the whole activity log.")
     print(f"  Email               {args.email.strip()}\n  Temporary password  {made['password']}")
     print(f"  Authenticator       {made['otpauth']}\n  Recovery codes      {'  '.join(made['recovery_codes'])}")
     if sys.stdout.isatty():
@@ -77,16 +124,45 @@ def create_user(args) -> int:
 
 
 def unlock_user(args) -> int:
-    from correl8 import accounts, ledger
+    from correl8 import accounts
     from correl8.db import transaction
+    actor = _operator()
     with transaction() as conn:
-        accounts.unlock(conn, ledger.SYSTEM, args.email)
+        accounts.unlock(conn, actor, args.email)
     print(f"{args.email.strip()} can sign in again. Wrong sign-ins are in the ledger, with the address each came from.")
+    return 0
+
+
+def reset_user(args) -> int:
+    """For somebody who lost password, authenticator and recovery codes, and whom nobody in the portal may reset."""
+    from correl8 import accounts
+    from correl8.db import transaction
+    actor = _operator()
+    with transaction() as conn:
+        row = conn.execute("SELECT id FROM app_user WHERE lower(email) = lower(%s)", (args.email.strip(),)).fetchone()
+        if row is None:
+            raise Refused(404, "No account has that email address.")
+        made = accounts.reset(conn, actor, row["id"])
+    print("Sign-in details reset. The old ones no longer work. These are shown once and cannot be fetched again.\n")
+    print(f"  Email               {args.email.strip()}\n  Temporary password  {made['password']}")
+    print(f"  Authenticator       {made['otpauth']}\n  Recovery codes      {'  '.join(made['recovery_codes'])}")
+    return 0
+
+
+def master(args) -> int:
+    from correl8 import accounts
+    actor, said = _operator(), {}
+    refused = _as_owner(lambda conn: said.update(accounts.set_master(conn, actor, args.email, not args.remove)),
+                        f"master --email {args.email}{' --remove' if args.remove else ''}")
+    if refused is not None:
+        return refused
+    print(f"{said['name']} ({said['email']}) is {'no longer' if args.remove else 'now'} a master administrator. Every administrator was told.")
     return 0
 
 
 def rotate_keys(args) -> int:
     from correl8.migrate import rotate_keys as rotate
+    _operator()
     waiting = rotate()
     print(f"Every stored file and authenticator secret is now under key {settings().kek_id}.")
     if waiting:
@@ -133,14 +209,17 @@ def parser_service(args) -> int:
 
 
 def ledger_verify(args) -> int:
-    from correl8 import ledger
+    from correl8 import audit, ledger
     from correl8.db import transaction
+    actor = _operator()
     with transaction() as conn:
         v = ledger.verify(conn)
-        ledger.record(conn, ledger.SYSTEM, "LEDGER_VERIFIED", intact=v.intact, rows=v.rows, anchors=v.anchors,
-                      problems=len(v.problems))
+        audit.failed_check(conn, v)       # the administrators hear of a failure, whoever ran the check
+        ledger.record(conn, actor, "LEDGER_VERIFIED", **v.summary())
     if v.intact:
         print(f"The ledger is intact: {v.rows} rows, compared with {v.anchors} anchors in locked storage.")
+        if v.unanchored:
+            print(f"{v.words()} Rows cut or rewritten there would pass this check. `correl8 ledger anchor` protects them now.")
         return 0
     print("The ledger is NOT intact. Keep the database as it is and find out what changed it.", file=sys.stderr)
     for problem in v.problems:
@@ -151,22 +230,57 @@ def ledger_verify(args) -> int:
 def ledger_anchor(args) -> int:
     from correl8 import ledger
     from correl8.db import transaction
+    actor = _operator()
     with transaction() as conn:
         seq = ledger.anchor(conn)
+    if seq:
+        with transaction() as conn:       # after the anchor, which must be alone in its transaction
+            ledger.record(conn, actor, "LEDGER_ANCHORED", row=seq)
     print(f"Anchored the ledger at row {seq}." if seq else "Nothing new since the last anchor.")
     return 0
 
 
+def ledger_export(args) -> int:
+    """The whole ledger, or the rows between two dates or two row numbers, as a signed ZIP that is checked without Correl8."""
+    import shutil
+
+    from correl8 import audit, handover, ledger
+    from correl8.api.core import moment
+    from correl8.db import transaction
+    actor = _operator()
+    out = Path(args.out)
+    if out.exists() and not out.is_dir():
+        print(f"{out} already exists, so nothing was written. Name another file or a folder.", file=sys.stderr)
+        return 1
+    said = {k: v for k, v in (("from", args.start), ("to", args.end), ("first", args.first), ("last", args.last)) if v}
+    with transaction() as conn:
+        clause, p = audit.where(conn, None, start=moment(args.start, end=False) if args.start else None,
+                                end=moment(args.end, end=True) if args.end else None, end_whole_day=bool(args.end) and len(args.end) == 10,
+                                first=args.first, last=args.last)
+        made = handover.export(conn, actor, clause, p, said)
+    target = out / made["filename"] if out.is_dir() else out
+    try:
+        shutil.copyfile(made["path"], target)
+    finally:
+        handover.discard(made["path"])
+    ledger.protect_quietly()
+    print(f"Wrote {target}: {made['rows']} rows, {made['first_seq']} to {made['last_seq']}"
+          f"{'' if made['complete'] else ', a chosen part'}.\n  SHA-256      {made['sha256']}\n  Signing key  {made['fingerprint']}\n"
+          "Give both values to the recipient by another channel. They check the file with the verify.py inside it.")
+    return 0
+
+
 def policy_load(args) -> int:
-    from correl8 import ledger, upkeep
+    from correl8 import upkeep
     from correl8.db import transaction
     try:
         text = Path(args.file).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         print(f"{args.file} could not be read ({type(exc).__name__}). Give the path of a policy file.", file=sys.stderr)
         return 1
+    actor = _operator()
     with transaction() as conn:
-        row = upkeep.load_policy(conn, text, ledger.SYSTEM)
+        row = upkeep.load_policy(conn, text, actor)
     print(f"Policy edition {row['version']} is in force.")
     return 0
 
@@ -195,7 +309,13 @@ def _arguments() -> argparse.ArgumentParser:
     p.add_argument("--clearance", default="AMBER", choices=("CLEAR", "GREEN", "AMBER", "AMBER_STRICT", "RED"))
     p.add_argument("--section", action="append", choices=("BEHAVIOUR", "IDEOLOGY", "IDENTITY"),
                    help="a restricted section this person may open; repeat for more")
+    p.add_argument("--master", action="store_true", help="make a master administrator (needs the owner's database password; the "
+                   "first administrator of all is one without this)")
     add(commands, "unlock-user", unlock_user, "let an account sign in again after too many wrong tries").add_argument("--email", required=True)
+    add(commands, "reset-user", reset_user, "give an account a new temporary password and authenticator").add_argument("--email", required=True)
+    p = add(commands, "master", master, "make an administrator a master administrator, or take that away")
+    p.add_argument("--email", required=True)
+    p.add_argument("--remove", action="store_true", help="take the master flag away; the last active master stays")
     add(commands, "rotate-keys", rotate_keys, "put every stored file's key under the key named by CORREL8_KEK_ID")
     p = add(commands, "serve", serve, "run the web service")
     p.add_argument("--host", default="127.0.0.1")
@@ -205,6 +325,12 @@ def _arguments() -> argparse.ArgumentParser:
     group = commands.add_parser("ledger", help="check or anchor the ledger").add_subparsers(required=True, metavar="action")
     add(group, "verify", ledger_verify, "recompute the ledger and compare it with its anchors")
     add(group, "anchor", ledger_anchor, "copy the head of the ledger to locked storage")
+    p = add(group, "export", ledger_export, "write the ledger, or part of it, as a signed ZIP that is checked without Correl8")
+    p.add_argument("--out", default=".", help="a file name, or a folder to write it into")
+    p.add_argument("--from", dest="start", help="a day (2027-01-01) or a time, UTC")
+    p.add_argument("--to", dest="end", help="a day or a time, UTC; a day includes all of it")
+    p.add_argument("--first", type=int, help="the first row number")
+    p.add_argument("--last", type=int, help="the last row number")
     group = commands.add_parser("policy", help="change the rules reports are held to").add_subparsers(required=True, metavar="action")
     add(group, "load", policy_load, "load a new edition of the policy file").add_argument("file")
     add(commands, "demo", demo, "fill an empty database with a fictional case")
@@ -229,6 +355,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+    finally:
+        if "correl8.ledger" in sys.modules:        # what `_operator` began ends with the command
+            sys.modules["correl8.ledger"]._origin.set(None)
 
 
 if __name__ == "__main__":

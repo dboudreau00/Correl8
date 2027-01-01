@@ -301,6 +301,9 @@ def _store(conn: Conn, user: User, v: dict, content: dict, type_: str, reason: s
     checked = gates.rehash(conn, [e["id"] for e in content["exhibits"]]) if type_ not in ("WORKING", "STIX") else []
     ours: dict = {}
     now = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    from correl8 import audit
+    # The signing key's fingerprint and the head of the ledger at this moment, for the cover and the pack's manifest.
+    version["seal"] = audit.seal(conn)
     if type_ == "STIX":
         ours["bundle.json"] = stix.bundle(version, content)
         received = store.receive(io.BytesIO(ours["bundle.json"]))

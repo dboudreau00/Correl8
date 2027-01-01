@@ -836,7 +836,8 @@ def _redact(conn: Conn, user: User, rows: list[dict]) -> None:
                                                        and (not then["closed"] or mine and mine["listed"])):
             detail |= {k: {n: v for n, v in detail[k].items() if n not in _SAID} for k in ("was", "now")}
         if r["action"] == "ACCESS_CHANGED" and not (user.can_write and (user.is_admin or mine and mine["owns"])):
-            detail.pop("people", None)
+            for k in ("people", "added", "removed"):
+                detail.pop(k, None)
         if r["action"] in ("PROFILE_REOPENED", "REPORT_SUPERSEDED") and "“" in (detail.get("reason") or ""):
             if r["profile_id"] not in may_quote:
                 may_quote[r["profile_id"]] = _quotable(conn, user, r["profile_id"])
@@ -988,12 +989,16 @@ def set_access(conn: Conn, user: User, profile_id, people: list[dict]) -> dict:
              if TLP.index(u["clearance"]) < TLP.index(p["classification"])]
     if short:
         raise conflict("Access would not let them open it. Take them off the list, or ask an administrator about their clearance.", short)
+    had = {r["user_id"]: r["can_write"] for r in all_rows(conn, "SELECT user_id, can_write FROM profile_access WHERE profile_id = %s", (p["id"],))}
     conn.execute("DELETE FROM profile_access WHERE profile_id = %s", (p["id"],))
     for uid, can_write in wanted.items():
         conn.execute("INSERT INTO profile_access (profile_id, user_id, can_write, granted_by) VALUES (%s, %s, %s, %s)",
                      (p["id"], uid, can_write, user.id))
+    # Who came on, who went and whose rights changed, beside the list as it now is: the row stands alone.
     ledger.record(conn, user, "ACCESS_CHANGED", "profile", p["id"], p["id"],
-                  people=[{"user": str(u), "can_write": w} for u, w in wanted.items()])
+                  people=[{"user": str(u), "can_write": w} for u, w in wanted.items()],
+                  added=[{"user": str(u), "can_write": w} for u, w in wanted.items() if had.get(u) != w],
+                  removed=sorted(str(u) for u in had if u not in wanted))
     return access_list(conn, user, p["id"])
 
 

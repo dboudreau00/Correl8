@@ -13,7 +13,7 @@ from correl8.errors import Refused
 def new(tx, role="ANALYST", **more):
     email = f"{uuid.uuid4().hex[:10]}@example.test"
     with tx() as conn:
-        made = accounts.create(conn, ledger.SYSTEM, email=email, name="Dana", role=role, **more)
+        made = accounts.create(conn, ledger.SYSTEM, email=email, name=f"Dana {email[:10]}", role=role, **more)
     return made | {"email": email, "secret": _secret(made["otpauth"])}
 
 
@@ -178,5 +178,5 @@ def test_the_last_administrator_stays(scratch, connect):
 @pytest.mark.parametrize("bad", [{"email": "nope"}, {"role": "KING"}, {"clearance": "PINK"}, {"name": " "}, {"sections": ["ALL"]}])
 def test_a_malformed_account_is_refused(tx, bad):
     with pytest.raises(Refused), tx() as conn:
-        accounts.create(conn, ledger.SYSTEM, **{"email": f"{uuid.uuid4().hex}@example.test", "name": "Dana",
+        accounts.create(conn, ledger.SYSTEM, **{"email": f"{uuid.uuid4().hex}@example.test", "name": f"Dana {uuid.uuid4().hex[:8]}",
                                                 "role": "ANALYST"} | bad)

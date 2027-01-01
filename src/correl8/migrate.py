@@ -88,6 +88,8 @@ def rotate_keys(owner_url: str | None = None) -> dict[str, int]:
                 if not bytes(u["totp_secret"]).startswith(active.encode() + b"\x00"):
                     conn.execute("UPDATE app_user SET totp_secret = %s WHERE id = %s",
                                  (accounts._seal_totp(accounts._open_totp(u["totp_secret"])), u["id"]))
+            from correl8 import signing
+            signing.rewrap(conn)            # the key that signs packs and exports, if one was made
             ledger.record(conn, ledger.SYSTEM, "KEYS_ROTATED", to_key=active)
         # The password of a dump that still waits to be read is under the key of the day it was given.
         return {r["kek"]: r["n"] for r in conn.execute("""SELECT payload->>'kek' AS kek, count(*) AS n FROM job

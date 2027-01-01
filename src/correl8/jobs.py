@@ -105,12 +105,17 @@ def run_all(limit: int = 1000) -> int:
 def work(stop: threading.Event) -> None:
     """The worker's loop: jobs as they come, upkeep once a day, and now and then what a killed process left behind."""
     _load()
-    sweep_at = 0.0
+    sweep_at = watch_at = 0.0
     while not stop.is_set():
         try:
             if time.monotonic() >= sweep_at:
                 sweep_at = time.monotonic() + 3600
                 store.sweep()
+            if time.monotonic() >= watch_at:       # the head of the ledger to locked storage when it is due, and alerts from new rows
+                from correl8 import audit, ledger
+                watch_at = time.monotonic() + 20
+                ledger.protect_quietly()
+                audit.watch_quietly()
             _daily()
             busy = run_one()
         except Exception:  # noqa: BLE001 - the database may be away for a moment
