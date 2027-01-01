@@ -35,6 +35,8 @@ vulnerability". If that button is missing, open an issue that says only that you
   evidence, and each reading is itself a row.
 - Behind Docker's port mapping, or a proxy that `CORREL8_TRUSTED_PROXIES` does not count, every request carries the same address. Settings,
   Health says so. The ledger then records that one address for everybody.
+- **Pillow.** GHSA-rr9w-vmjp-9cg9 (a division in `ImageMath` can stop the process) has no fixed release yet. Correl8 never calls `ImageMath`, and
+  pictures are opened only in the parser container. The dependency audit lists it as a reviewed exception.
 - **MinIO.** The release in the compose files has known holes: CVE-2026-41145 and CVE-2026-40344 (objects written without the secret key) and
   CVE-2025-62506 (a restricted account gaining rights). For the first no fixed open-source release is named. The compose files do not publish its port and give it a random access key. Never make port 9000 reachable from outside that network, and do
   not share the server with anything else. Another S3 server with a real object lock in compliance mode can take its place.

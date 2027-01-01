@@ -43,8 +43,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      # What the image installs, by exact version. A known hole in any of them stops the build.
-      - run: pip install pip-audit && pip-audit --strict -r requirements.txt
+      # What the image installs, by exact version. A known hole in any of them stops the build, unless it is listed here with
+      # the reason it cannot be reached:
+      #   GHSA-rr9w-vmjp-9cg9 (Pillow, ImageMath division can stop the process): no fixed release exists, and Correl8 never
+      #   calls ImageMath. Pictures are opened in the parser container only. Take this line out when Pillow ships a fix.
+      - run: pip install pip-audit && pip-audit --strict -r requirements.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
