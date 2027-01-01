@@ -151,6 +151,8 @@ test('create an actor and a group, and meet the duplicate warning', async ({ bro
   await p
     .getByLabel('Identifiers', { exact: true })
     .fill(jabber + '\n48123' + Date.now().toString().slice(-4))
+  // Typed here and found nowhere, so it is no evidence.
+  await p.getByLabel('Keep this text as evidence').uncheck()
   await btn(p, 'Create actor').click()
   await expect(p.getByRole('alert')).toContainText('Say what kind of identifier')
   await p.getByLabel(/^Type of/).selectOption({ label: 'ICQ number' })
