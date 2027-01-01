@@ -1,8 +1,7 @@
-# Correl8 UI: handoff
+# The portal: what it is and how it behaves
 
-You are building the web portal. The backend is being built at the same time by someone else, so you work against a written contract, not a running server.
-
-**Read in this order:** this file, `contract/types.ts` (every shape), `contract/ENDPOINTS.md` (every route), `contract/tokens.css` (colours, type, spacing). `../docs/PROJECT-MAP.md` explains why the product works as it does.
+The specification the portal is built and changed by. `contract/types.ts` has every shape, `contract/ENDPOINTS.md` every route, `contract/tokens.css` the colours,
+type and spacing. [../docs/PROJECT-MAP.md](../docs/PROJECT-MAP.md) says why the product works as it does.
 
 ## 1. The product in one minute
 
@@ -15,18 +14,11 @@ Two ideas shape every screen:
 
 Two confidences must never be mixed up: on an **item**, "is this about this actor?"; on a **claim**, "is this true?". Always print the question beside the value on an item.
 
-## 2. Boundaries
+## 2. Ground
 
-| | |
-|---|---|
-| Yours | Everything in `web/` except `web/contract/` |
-| Not yours | `src/`, `tests/`, `docs/`, `web/contract/`. If the contract blocks you, open an issue or say so in the pull request |
-| Branch | `ui`, with pull requests into `main` |
-| Stack | React, TypeScript (strict), Vite. Plain CSS using the tokens. Small, well-kept packages are fine: a router, a query cache, `d3-force` for the network chart, `@fontsource/ibm-plex-sans` and `-mono` with their Cyrillic subsets |
-| Output | `npm run build` writes `web/dist`, served by the backend at `/` |
-| Dev | `npm run dev` on 5173, proxying `/api` to `http://localhost:8080`, or to the mock |
-
-**Start here:** write typed fixtures against `types.ts` and a small mock server for `/api/v1`, so `tsc` proves your data matches the contract. Use invented people only. Include the awkward cases in section 9.
+React, strict TypeScript and Vite, with plain CSS on the tokens. Few, well-kept packages: a router, a query cache, `d3-force` for the network chart, and IBM Plex Sans and Mono
+with their Cyrillic subsets. `npm run dev` serves the portal on a typed mock with invented people in it, or proxies `/api` to a real server. `npm run build` writes `web/dist`,
+which the backend serves at `/`. The contract is shared with the backend: change it on both sides or not at all.
 
 **The server sends a strict content policy.** No inline scripts, no `<style>` tags added at run time (so no CSS-in-JS that injects them), no request to any other host: fonts, icons and libraries are bundled.
 
@@ -237,12 +229,18 @@ Plain, short, sentence case. Buttons say what happens ("Seal", "Submit for revie
 
 WCAG 2.2 AA. Everything works by keyboard, focus is always visible (2 px `--accent`, 2 px offset), targets are at least 24 px. Order: skip link, top bar, menu, page. Changes the server makes (a grade that dropped, an item that finished reading) are announced in a polite live region. Never rely on colour alone. `--quick` for hover and focus, `--move` for drawers; nothing else moves.
 
-## 11. Done means
+## 11. Taking evidence in
 
-1. `npm run build`, `npm run typecheck` and lint pass with no warnings.
-2. Every screen above exists against the mock, in both themes, with its empty, loading, failed and not-allowed states.
-3. These flows work end to end: sign in; create an actor and hit the duplicate warning; drop a file, link it, use it to support a claim, grade it, and see a grade above the cap refused with reasons; mark a section "Not assessed"; submit, review and download; import a group map; paste identifiers into the search bar.
-4. Section 9 has been tried, not assumed.
-5. Browser tests cover the flows in point 3.
+One dialog, reached from everywhere: the button, the Possibles tray, a drop or paste anywhere on a profile, Home, the Evidence page, the New menu and a claim. One row for each
+thing, with its kind guessed and open to change. A row that fails stays with its reason and never stops the others. Without an open profile it asks whose it is first.
+A file dropped on a claim asks the two questions every piece of evidence has to answer, and is attached when they are answered. The confidence is never preset.
 
-Build in this order, so the product is usable early: frame, search and sign-in; actors and groups lists; profile with overview, tray and item drawer; claims and grading; evidence and events; reports and review; groups and import; writing, behaviour, ideology and attribution; users, activity and settings.
+## 12. Branding
+
+The second tab of every actor and group: logos, avatars, banners, thread designs, advertisements and sites, in their true proportions. A picture that looks like one on another
+profile says so, dashed and marked Suggested.
+
+## 13. Custom report
+
+A page of its own beside the standard reports. What a standard report holds is ticked, everything else is not. Pictures, chats (whole, a stretch, or some speakers), texts and dump
+matches become appendices in the order chosen. An outline shows what will be printed, and what will be printed as left out.

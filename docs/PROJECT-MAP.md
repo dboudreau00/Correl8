@@ -1,7 +1,9 @@
-# Threat Actor Profiler: project map
+# Correl8: project map
 
-**Status:** design, nothing built. Revision 2: the Profiler stands alone first; integrations are parked and will be scoped later. Written 2026-12-31 against NocTORnal 0.9.8 (commit `d34faa2`), `pycti` 7.261229.0 and `stix2` 3.0.2.
-"Profiler" is a placeholder name.
+What the product is and the rules it keeps. This is the design it was built from, written on 2026-12-31 against NocTORnal 0.9.8 (commit `d34faa2`), `pycti`
+7.261229.0 and `stix2` 3.0.2. Phases 0 to 4 are built, and [STATUS.md](STATUS.md) says what was checked. The integrations in sections 12 and 13 are not,
+and neither are passkeys, `pgvector` and the JSON export.
+In this document the product is called the Profiler.
 
 Statements marked **[verified]** were checked in source code or package contents for this document. Statements marked **[confirm]** still need checking before you build on them. Every threshold is a proposed default, not a published standard.
 
@@ -135,7 +137,7 @@ Three searches matter most:
 
 **Its own database, never NocTORnal's.** The two talk over HTTP. Reading NocTORnal's Postgres directly would bypass its row-level security and access gate.
 
-**Stack.** Python 3.12, FastAPI, Postgres 16 with pgvector, S3 with object lock, and React with TypeScript and Vite. The backend matches NocTORnal, so its patterns and your knowledge carry over. NocTORnal's console has no bundler and is written as plain modules, which suits its panes; a portal built around reusable cards, trays and filters gains more from a component framework.
+**Stack.** Python 3.12, FastAPI, Postgres 16 with pgvector, S3 with object lock, and React with TypeScript and Vite. The backend matches NocTORnal, so its patterns carry over. NocTORnal's console has no bundler and is written as plain modules, which suits its panes; a portal built around reusable cards, trays and filters gains more from a component framework.
 
 **One package worth sharing:** `noctornal-ontology`. It holds the identifier normalisers and has a single dependency, `idna` **[verified]**. Using it means a Tox ID or wallet reduces to the same value in both systems, which is what makes matching work.
 
@@ -286,7 +288,8 @@ Completing a profile freezes a numbered version. Reports are always built from a
 | Second reviewer | ○ | ○ | ● | ○ |
 | Watermark | "WORKING, NOT ASSESSED" | None | None | n/a |
 
-**"Not assessed, because…" must pass the gate.** If a psychology section is compulsory with no way out, people will invent one to get their PDF. The reason is printed in the report.
+**"Not assessed, because…" must pass the gate.** If a psychology section is compulsory with no way out, people will invent one to get their PDF. The reason is printed in the report, except for a
+restricted section that the report leaves out.
 
 Some gates can be overridden with a name and a reason, which the report prints. Four cannot: subject basis, classification, hash verification, and the second reviewer on a real-world identity.
 
@@ -446,7 +449,7 @@ The two traps below also apply to the STIX files exported in phase 2, so they ma
 
 ### Two traps found in the client library
 
-1. **Same name, same actor.** `pycti` builds an actor's ID from the lower-cased name and type only. Two different people called `admin` become one record, silently. I reproduced this. The connector must send a distinguishing name such as `admin (forum-a)` and refuse to push stop-listed handles on their own.
+1. **Same name, same actor.** `pycti` builds an actor's ID from the lower-cased name and type only. Two different people called `admin` become one record, silently. This was reproduced. The connector must send a distinguishing name such as `admin (forum-a)` and refuse to push stop-listed handles on their own.
 2. **Individuals become groups.** If the type is missing, `pycti` treats a threat actor as an individual only when `resource_level` is `individual`. Otherwise it is stored as a group. The connector must always set `x_opencti_type`.
 
 ### Rules
@@ -480,7 +483,7 @@ The two traps below also apply to the STIX files exported in phase 2, so they ma
 7. Typing signature, with limits
 8. Behaviour, motivation and ideology, if included
 9. Attribution, including rejected hypotheses
-10. What is not known: gaps, sections not assessed and why, overrides
+10. What is not known: gaps, sections not assessed and why (for a restricted section only that it was not), overrides
 11. Evidence register with hashes
 12. How to read the confidence scale
 
@@ -580,7 +583,7 @@ Two are new to this project and need counsel:
 | May a profile join information across NocTORnal cases? | Yes |
 | Change NocTORnal to support this? | Yes, after the Profiler is built. Scoped then |
 
-### Using a default unless you say otherwise
+### Defaults
 
 These live in the policy file (M04), so changing one later is an edit and not a rebuild.
 
@@ -590,7 +593,6 @@ These live in the policy file (M04), so changing one later is an edit and not a 
 | How long are possibles kept? | 90 days, extendable with a reason |
 | How long are sealed items locked? | 365 days. It can be lengthened, never shortened |
 | May a language model see this material? | No. Local only, if added later |
-| Repository | New and private. AGPL-3.0 if published, to match NocTORnal |
 
 ---
 
@@ -598,7 +600,7 @@ These live in the policy file (M04), so changing one later is an edit and not a 
 
 NocTORnal facts come from its source at the commit named above. OpenCTI facts come from its documentation and the `pycti` package.
 
-The research figures come from abstracts and search summaries. I could not open the full papers from this environment, so read them before quoting a number in a report.
+The research figures come from abstracts and summaries, not from the full papers. Read those before quoting a number in a report.
 
 1. Afroz et al., *Doppelgänger Finder: Taking Stylometry to the Underground*, IEEE S&P 2014. <https://faculty.washington.edu/aylin/papers/oakland2014-underground.pdf>
 2. Narayanan et al., *On the Feasibility of Internet-Scale Author Identification*, IEEE S&P 2012. <https://collaborate.princeton.edu/en/publications/on-the-feasibility-of-internet-scale-author-identification/>

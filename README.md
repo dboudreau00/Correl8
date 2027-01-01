@@ -1,25 +1,153 @@
-# Correl8
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo.svg" alt="Correl8" width="340">
+  </picture>
+</p>
 
-A profile database and workspace for tracking threat actors: loose while you work, strict when you finish. Material is
-hashed when it arrives, sealed under an object lock when it matters, and every read, change and export goes into a
-hash-chained ledger. Claims carry a grade that the evidence under them has to allow.
+<p align="center"><b>Threat actor profiles that show their evidence.</b></p>
 
-**Status: version 0.1, phases 0 to 4 of the project map.** It has not been used on a real case. [docs/HANDOFF.md](docs/HANDOFF.md)
-says what was checked and what was not: the typing signature above all, which has never been measured on real writing.
+<p align="center">
+  <a href="https://github.com/dboudreau00/Correl8/actions/workflows/ci.yml"><img src="https://github.com/dboudreau00/Correl8/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/dboudreau00/Correl8/releases"><img src="https://img.shields.io/github/v/release/dboudreau00/Correl8?color=1D4ED0" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-1D4ED0" alt="AGPL-3.0"></a>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.webp">
+  <img src="docs/images/overview.webp" alt="An actor's profile: judgements with their grades, branding, identifiers and material waiting to be judged">
+</picture>
+
+Correl8 is a self-hosted workspace for analysts who track cybercriminals. Every actor and every crew has a page. Anything that might concern them can be dropped on it. What you
+conclude is graded, and the grade can never be higher than the evidence under it allows.
+
+**Loose while you work, strict when you finish.** Nobody is asked for a source while thinking. A report is another matter: it comes from a frozen version, names what it rests on, says what
+is not known, and can be checked years later.
+
+> The screenshots show the case that `correl8 demo` makes. Every person, crew, message and picture in it is invented.
+
+[Evidence](#get-evidence-in) · [Branding](#branding) · [Grades](#grades-that-have-to-be-earned) · [Analysis](#see-the-whole-picture) · [Reports](#reports) · [Run it](#run-it) · [Security](#built-to-be-doubted)
+
+## Get evidence in
+
+Drop files, paste a screenshot, paste five links. Anywhere on a profile, from Home, or straight onto the statement it proves. Each thing gets a row with its kind already guessed, and one bad
+file never stops the rest.
+
+![Four files of different kinds being added at once](docs/images/add.webp)
+
+Files from criminals are opened by a reader that has no network and no secrets. Pictures give up their text and metadata. Chats become conversations with a name for every speaker. **A dump
+leaves only the rows that concern your actor,** passwords masked, and everybody else's data is never stored.
+
+| A chat, with its speakers identified | A picture, with the text read from it |
+|---|---|
+| ![A Telegram export as a conversation](docs/images/chat.webp) | ![A sealed screenshot with recognised text](docs/images/picture.webp) |
+
+New material is a *possible*. It counts for nothing until somebody says how sure they are that it is about this actor, and why. A queue takes you through them by keyboard.
+
+![The queue of material waiting to be judged](docs/images/queue.webp)
+
+## Branding
+
+Crews care about how they look, and they reuse it. Logos, avatars, banners, thread designs, advertisements and site looks have a place of their own on every profile. Correl8 compares them all, and
+says when one **looks like the artwork of somebody else**: often the first sign of a rebrand.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/branding-dark.webp">
+  <img src="docs/images/branding.webp" alt="A crew's logo and banner, with a look-alike found on another crew's profile">
+</picture>
+
+![Two crews compared, with their near-identical marks side by side](docs/images/compare.webp)
+
+## Grades that have to be earned
+
+Write a statement, attach what supports it, choose a grade. Correl8 works out the ceiling and says what holds it there: one source, nothing sealed, only the actor's own word, a contradiction nobody
+answered. The same leak on nine sites is one source. When support falls away the grade drops at once, and every report that used it is marked superseded.
+
+| A grade, its evidence and its reason | What still stands between you and a report |
+|---|---|
+| ![The grade of a statement](docs/images/grade.webp) | ![The requirements, each leading to its next step](docs/images/requirements.webp) |
+
+## See the whole picture
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/network-dark.webp">
+  <img src="docs/images/network.webp" alt="A crew's network: members, hired help, a rival, and a suggested tie drawn dashed">
+</picture>
+
+| | |
+|---|---|
+| ![Competing explanations weighed against the evidence](docs/images/attribution.webp) **Attribution.** Competing explanations against the same evidence. The one with the least against it leads. | ![Everything about an actor in one line of time](docs/images/timeline.webp) **Timeline.** Events, evidence, accounts and ties in one line of time. |
+| ![Writing habits with examples and active hours](docs/images/writing.webp) **Typing signature.** Habits, active hours and comparisons that decline to answer when there is too little text. | ![An observation with dated quotes and the evidence against it](docs/images/behaviour.webp) **Behaviour.** Observations with three dated quotes and the evidence against them. Never a diagnosis. |
+
+Paste a message into the search field and every identifier in it is recognised, reduced to one form, and matched to whoever holds it.
+
+![Pasted text, with its identifiers matched to profiles](docs/images/search.webp)
+
+## Reports
+
+Standard reports are one click: a full profile, an attribution report, a single page, CSV, STIX 2.1, or an evidence pack that checks its own hashes. When you need something else, **build your own**. Tick the
+parts you want, pick pictures, chats and texts as appendices, put them in order, and see the outline as you go. Everything beyond the standard parts is off until you ask for it.
+
+![The report builder, with chosen appendices and a live outline](docs/images/builder.webp)
+
+| Take a stretch of a chat, or some of its speakers | What comes out |
+|---|---|
+| ![Choosing messages for an appendix](docs/images/messages.webp) | ![Pages of a finished custom report](docs/images/report.webp) |
+
+Every report carries its label, its review, the hash of the version it came from and the register of its evidence. A custom one also prints that it is a selection, and what was left out.
+
+## On a phone, and the rest
+
+| Overview | Branding | Chat | Queue |
+|---|---|---|---|
+| ![A profile on a phone](docs/images/overview-phone.webp) | ![Branding on a phone](docs/images/branding-phone.webp) | ![A chat on a phone](docs/images/chat-phone.webp) | ![The queue on a phone](docs/images/queue-phone.webp) |
+
+<details>
+<summary><b>More screens</b></summary>
+
+| | |
+|---|---|
+| ![What waits for you today](docs/images/home.webp) **Home.** What waits, and what changed. | ![The list of actors](docs/images/actors.webp) **Actors.** Every profile, with filters and CSV. |
+| ![Judging a possible](docs/images/judge.webp) **Judging.** One question, one reason. | ![Versions and finished reports](docs/images/reports.webp) **Reports.** Versions and every file made from them. |
+| ![The state of each service](docs/images/health.webp) **Health.** Storage lock, file reader, ledger and keys. | ![The sign-in page](docs/images/sign-in.webp) **Sign-in.** Password and a code, always. |
+
+</details>
+
+## Built to be doubted
+
+- **Sealed means sealed.** Evidence and reports sit under a storage lock that nobody can shorten, the storage administrator included.
+- **Everything leaves a trace.** Reads, changes and exports go into a hash-chained ledger that is checked against copies in locked storage.
+- **The rules are in the database,** not only in the code: an author cannot review their own work, a possible cannot support a grade, and Correl8's own output never counts as evidence.
+- **What you may not open does not exist.** No name, count or error gives a closed profile away.
+- **Encrypted at rest,** each file under its own key. Sign-in always takes a second factor.
+
+![The ledger, checked and intact](docs/images/activity.webp)
+
+Version 0.1 has not been audited by anybody outside the project. [SECURITY.md](SECURITY.md) says what is known and how to report a problem.
 
 ## Run it
 
-Linux, or Windows with WSL2 and Docker.
+You need Docker with Compose, on Linux or on Windows with WSL2.
 
 ```sh
+git clone https://github.com/dboudreau00/Correl8.git && cd Correl8
 docker build -t correl8:local .
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/srv correl8:local correl8 setup     # writes .env with new secrets
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/srv correl8:local correl8 setup      # writes .env with new secrets
 docker compose up -d --wait
-docker compose run --rm app correl8 create-user --email you@example.test --name "Your name" --role ADMIN --clearance RED
+docker compose run --rm app correl8 create-user --email you@example.test --name "Your name" --role ADMIN --clearance RED \
+  --section BEHAVIOUR --section IDEOLOGY --section IDENTITY
 ```
 
-Then open http://localhost:8080. Before images and files are accepted, an administrator declares the prohibited content
-policy and the person responsible under Settings. Keep a copy of `CORREL8_KEK` from `.env` somewhere safe.
+Put the `otpauth://` address it prints into an authenticator app, such as Aegis or any other that takes TOTP codes. Open http://localhost:8080, sign in with the temporary password
+and choose your own. Home tells you what to declare before files are accepted.
+
+**To look around first,** run `docker compose run --rm app correl8 demo` instead of `create-user`. It makes the case in the screenshots and prints three accounts. Use a throwaway deployment: it
+locks files that cannot be deleted before their date.
+
+> **Keep a copy of `CORREL8_KEK` from `.env` somewhere safe.** Without that key no stored file can ever be opened.
+
+<details>
+<summary><b>What runs, and what each part can see</b></summary>
 
 | Container | Does | Sees |
 |---|---|---|
@@ -29,53 +157,50 @@ policy and the person responsible under Settings. Keep a copy of `CORREL8_KEK` f
 | `migrate` | Applies schema changes, then stops | The database owner |
 | `postgres`, `minio` | Data and files | Not published outside the compose network |
 
-## Commands
+</details>
+
+<details>
+<summary><b>Commands</b></summary>
 
 | Command | Does |
 |---|---|
 | `correl8 setup` | Writes `.env`, readable by you alone. Never overwrites one |
 | `correl8 migrate` | Creates or updates the database and the buckets |
-| `correl8 create-user` | Makes an account and prints its sign-in details once |
+| `correl8 create-user`, `unlock-user` | Makes an account and prints its sign-in details once; opens one that wrong codes have locked |
 | `correl8 serve`, `worker`, `parser` | The three services |
 | `correl8 ledger verify` | Recomputes the ledger and compares it with its anchors. Exit 1 if anything was changed |
 | `correl8 ledger anchor` | Copies the head of the ledger to locked storage |
 | `correl8 policy load FILE` | Loads a new edition of the rules reports are held to |
-| `correl8 unlock-user` | Opens an account that wrong codes have locked |
 | `correl8 rotate-keys` | Wraps every file key again under a new `CORREL8_KEK` and `CORREL8_KEK_ID` |
-| `correl8 demo` | Fills an empty database with a fictional case. It writes locked files, so use a throwaway deployment |
+| `correl8 demo` | Fills an empty database with the invented case |
+
+</details>
 
 ## Know before you rely on it
 
-- **The key.** `CORREL8_KEK` wraps every file key and authenticator secret. It is not in the database. Lose it and the
-  stored files are gone.
-- **Locked means locked.** Sealed evidence and reports are held under a COMPLIANCE lock. Nobody, the storage
-  administrator included, can delete them before their date.
-- **The app holds the storage root credential.** The lock holds against it, but unsealed material does not have that
-  protection. Give it a narrower MinIO user if the machine is shared.
-- **Backups** are yours to arrange: the `database` volume, the `files` volume and, kept apart from both, the key.
-- **Link capture is off** unless `CORREL8_CAPTURE_PROXY` points at a separate exit (an `http://` proxy) and Playwright with Chromium is
-  installed (`pip install ".[capture]" && playwright install chromium`). The image does not include a browser. Capture
-  looks a name up locally to refuse private addresses, so the resolver it uses learns the name; the proxy should refuse
-  internal addresses as well. Pages are captured with scripts off.
-- The policy file's numbers are working defaults, not a published standard.
+- **The typing signature has never been measured on real writing.** Until an administrator calibrates it on accounts whose owner is known, every comparison answers "inconclusive".
+- **Backups are yours to arrange:** the `database` volume, the `files` volume and, kept apart from both, the key.
+- **The app holds the storage root credential.** The lock holds against it, but unsealed material does not have that protection. Give it a narrower one if the machine is shared.
+- **Link capture is off** unless `CORREL8_CAPTURE_PROXY` points at a separate exit (an `http://` proxy) and Playwright with Chromium is installed. Without it a link is kept as a reference.
+- **MinIO must stay on its private network.** The release used here has known holes, which [SECURITY.md](SECURITY.md) names.
+- **It names suspects and holds other people's data.** Have a lawful basis and a policy before the first real case. Nothing here is legal advice.
 
 ## Develop
 
+Python 3.12, FastAPI, Postgres 16, S3 with object lock, React and TypeScript. The identifier vocabulary is shared with [NocTORnal](https://github.com/dboudreau00/NocTORnal).
+
 ```sh
+sudo apt-get install -y libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core tesseract-ocr tesseract-ocr-rus
 python3.12 -m venv ~/venvs/correl8 && . ~/venvs/correl8/bin/activate && pip install -e ".[dev]"
 docker compose -f dev/compose.yml up -d --wait     # Postgres and a real MinIO, on this machine only
-bash dev/test.sh                                   # each run gets its own database and buckets
-ruff check .
-cd web && npm ci --ignore-scripts && npm run dev   # the portal on a mock; see web/README.md
+bash dev/test.sh && ruff check .
+cd web && npm ci --ignore-scripts && npm run dev    # the portal on a mock, see web/README.md
 ```
 
-The file reader needs Linux user namespaces. On Ubuntu 24.04 outside WSL:
-`sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`.
+On Ubuntu 24.04 outside WSL the file reader also needs `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`.
 
-| Read | For |
-|---|---|
-| [docs/PROJECT-MAP.md](docs/PROJECT-MAP.md) | What it does, every module, the rules it keeps |
-| [docs/MODULES.md](docs/MODULES.md) | Who owns what in the backend |
-| [docs/HANDOFF.md](docs/HANDOFF.md) | Backend: where the build stands |
-| [web/HANDOFF.md](web/HANDOFF.md) | Portal: screens, behaviour and design |
-| [web/contract/](web/contract/) | The API both sides are built to |
+[Status and decisions](docs/STATUS.md) · [Project map](docs/PROJECT-MAP.md) · [Modules](docs/MODULES.md) · [Portal design](web/DESIGN.md) · [API contract](web/contract/) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+
+## Licence
+
+[AGPL-3.0](LICENSE). If you change Correl8 and let others use it over a network, set `CORREL8_SOURCE_URL` to where your source is: the user menu links to it. [NOTICE.md](NOTICE.md) names what it builds on.

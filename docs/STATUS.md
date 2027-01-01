@@ -1,6 +1,6 @@
-# Backend handoff
+# Status
 
-Where the build stands and what is left. The portal is described in `web/HANDOFF.md`, and `docs/MODULES.md` says what each module offers the others.
+Where Correl8 stands, what was decided along the way, and what is left. The portal is described in `web/DESIGN.md`, and `docs/MODULES.md` says what each module offers the others.
 
 Read `docs/PROJECT-MAP.md` for the product, then `web/contract/types.ts` and `web/contract/ENDPOINTS.md`, which the API matches exactly because the portal is built against them.
 
@@ -8,15 +8,15 @@ Read `docs/PROJECT-MAP.md` for the product, then `web/contract/types.ts` and `we
 
 **Phases 0 to 4 are written and work together.** The backend, the worker, the confined reader, the command line, the container stack and the portal run as one. `correl8 demo` makes a fictional case through every phase.
 
-**Checked:** the test suite, on a real Postgres 16 and a real MinIO with object lock; the "done when" of each phase; the compose stack, driven over HTTP; the portal, in Chromium, on its mock and on the real server. Four reviewers then tried to break the backend. Their 60 findings are closed, each with a test.
+**Checked:** the test suite, on a real Postgres 16 and a real MinIO with object lock; the "done when" of each phase; the compose stack, driven over HTTP by CI at every change; the portal, in
+Chromium, on its mock and on the real server. Two rounds of review tried to break it, and what they found is closed, each with a test.
 
 **Not checked, and worth knowing:**
 
 - **The typing signature on real writing.** Its test writers are generated, so the tests prove the code and not the method. Until an administrator calibrates a language on accounts whose owner is known, every comparison answers "inconclusive".
 - Link capture through a real outside proxy.
-- PDF/A with a validator, and a STIX import into a real OpenCTI.
-- CI, which has never run, and Ubuntu's AppArmor restriction on the process sandbox.
-- Migrations 0012 to 0016 on a database that already holds cases.
+- A STIX import into a real OpenCTI.
+- Migrations from 0012 on, on a database that already holds cases.
 
 ## Running it
 
@@ -24,7 +24,7 @@ Linux, or Windows with WSL2 or Docker. The sandbox uses Linux process limits and
 
 - Python 3.12 or later: `python3.12 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"`
 - Postgres 16. No extensions beyond the bundled `pgcrypto` and `pg_trgm`.
-- An S3 server **with object lock**. Use a real MinIO: a mock does not prove the lock. The Docker Hub image could not be pulled when this was written, so use the build NocTORnal's compose file pins, `ghcr.io/dboudreau00/minio:RELEASE.2025-04-22T22-12-26Z`.
+- An S3 server **with object lock**. Use a real MinIO: a mock does not prove the lock. `dev/compose.yml` names the build that is used.
 - System packages: Pango for PDFs (`libpango-1.0-0 libpangoft2-1.0-0`), `tesseract-ocr`, `tesseract-ocr-rus`.
 
 Environment, which `correl8 setup` should write to `.env`:
@@ -54,19 +54,30 @@ Optional: `CORREL8_KEK_ID`, `CORREL8_KEK_RETIRED`, `CORREL8_S3_SECURE`, `CORREL8
 
 Things the code or the contract assumes that the project map does not spell out.
 
-- **Events** (migration `0006`). `event(id, title, kind, starts_on, ends_on, precision, summary, location, classification, confidence, reliability, credibility, rationale, created_by, created_at, updated_at, removed_at)`, `event_participant(event_id, profile_id null, name, part)` and `event_item(event_id, item_id)`. A graded event needs a reason and one accepted item, as a claim does. The migration files have not been deployed anywhere, so 0001 to 0005 may still be edited; once a real deployment exists, they may not.
+- **Events** (migration `0006`). `event(id, title, kind, starts_on, ends_on, precision, summary, location, classification, confidence, reliability, credibility, rationale, created_by, created_at, updated_at, removed_at)`, `event_participant(event_id, profile_id null, name, part)` and `event_item(event_id, item_id)`. A graded event needs a reason and one accepted item, as a claim does.
 - **A new key needs a new name.** Set `CORREL8_KEK_ID` as well, keep the old one in `CORREL8_KEK_RETIRED`, and run `correl8 rotate-keys`.
 - **A stricter policy lowers grades when it is loaded.** A milder one raises nothing.
 - **Events obey the source and seal ceilings of claims.**
 - **An identifier is readable only if the item it came from is.**
 - **Files are not read at all when the reader cannot be confined,** unless `CORREL8_ALLOW_WEAK_SANDBOX=1` accepts it. The health page then says so.
 - **A storage error is not tampering.** Only bytes that differ, or a file that is truly gone, mark an item as damaged.
+- **Branding is evidence.** A logo, avatar, banner, thread design or advertisement is an ordinary picture with a branding kind, so custody, clearance and sealing apply to it. Look-alikes are found by a
+  perceptual hash at a distance of 6 or less: re-encoded, resized and moderately recoloured copies, not crops or redrawn ones.
+- **A version goes out of date** when anything it says changed for the worse since: a claim, a contradiction (answered or not), an explanation, the summary, an account's standing, a typing result. It can
+  then no longer be approved or printed. Lost support and a changed explanation also supersede the reports already made and reopen the profile.
+- **A custom report comes from a frozen version,** like every other. It prints that it is a selection and what was left out. People in a chat marked "not a subject" are printed as "Speaker 1".
+- **The kind of a file can be corrected,** and a possible or linked item moved to another profile, where it has to be judged again. Sealed items can do neither.
+- **A dump keeps its deletion date** whatever kind it is given afterwards, and the date is shown. Sealing anything that is, was or may be a dump asks for a confirmation.
+- **One page is one source.** Material with the same address shares an origin, however often it was collected, until an analyst separates it.
 - **Every item has a stored file.** Pasted text is saved as UTF-8 bytes; a link is saved as a JSON record of the address, time and note. So everything can be hashed and sealed the same way.
 - **Uploads wait for two declarations:** `PROHIBITED_CONTENT_POLICY` and `RESPONSIBLE_PERSON`. Until both exist, file uploads answer 451. Text and links are accepted.
 - **Sealing a dump** needs an explicit flag, because it locks other people's data.
 - **A sealed item can still be ruled out.** The locked copy stays; the item stops supporting anything.
 - **Dump matches become one item per file inside the dump,** holding that file's matching rows, not one item per row. Secrets are masked inside the sandbox, so the real values never reach the database.
 - **Origin groups:** the same SHA-256, or text with a simhash distance of 3 or less, joins an existing group. An analyst can correct it.
+- **The kind of an uploaded file can be put right until it is sealed** (migration `0018`, in `item_guard`): only together with a new reading, and never while a claim, an indicator, an event, a hypothesis, a named speaker, a judged match or an open import rests on the old one.
+- **An item moved to another profile arrives as a possible,** with its matches and its origin group. What rested on it loses it. Sealed evidence does not move, nothing moves from a restricted profile to one that more people can open, and a copy there that the reader may not open is not mentioned.
+- **Joining a name in a relationship to its profile clears the grade,** and keeps the claim and its evidence: the grade was given to a name.
 - **Lowering is immediate, raising is only suggested.** `claims.recheck` must run after any change to an item's state, seal, or origin group, inside the same transaction. The database checks the result at commit.
 - **Editing a completed profile** returns it to `WORKING` and leaves its reports alone. Only losing support under a claim in a finished version sets `REOPENED` and supersedes reports.
 - **Naming a person.** A version contains identity claims only when `include_identity` is set. Then `names_person` is true, the review gate applies to an actor report too, and a self-review cannot approve it.
