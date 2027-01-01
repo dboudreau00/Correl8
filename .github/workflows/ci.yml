@@ -61,14 +61,31 @@ jobs:
 
   image:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - run: docker build -t correl8:local .
-      # Built is not the same as working: start all of it and take a case through every phase.
-      - run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/srv correl8:local correl8 setup
-      - run: docker compose up -d --wait --no-build
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the scripts
+        run: |
+          shellcheck install.sh scripts/package.sh scripts/tests/install_test.sh
+          bash scripts/tests/install_test.sh
+      # Built is not the same as working: install it the way a person does, then take a case through every phase.
+      - name: Install
+        shell: bash          # with pipefail, so the installer's own failure is not hidden by the filter
+        run: |
+          ./install.sh --yes --key-saved --email ci@example.test --name "CI" --backup-dir "$RUNNER_TEMP/correl8-backups" \
+            | sed -E '/Temporary password|Authenticator|Recovery codes/d'
+      - name: A second run changes nothing
+        run: |
+          before=$(sha256sum .env)
+          said=$(./install.sh --yes)
+          grep -q "already installed" <<< "$said"
+          [ "$before" = "$(sha256sum .env)" ]
       - run: docker compose run --rm -T app correl8 demo > /dev/null
       - run: curl -fsS http://127.0.0.1:8080/ | grep -q "<title>"
+      - name: The release package builds and compose reads it
+        run: |
+          bash scripts/package.sh 0.0.0 correl8:local "$RUNNER_TEMP/dist"
+          (cd "$RUNNER_TEMP/dist" && sha256sum -c SHA256SUMS && tar xzf correl8-0.0.0.tar.gz)
+          docker compose --project-directory "$RUNNER_TEMP/dist/correl8" -f "$RUNNER_TEMP/dist/correl8/compose.yml" --env-file .env config -q
       - if: failure()
         run: docker compose logs --tail 60

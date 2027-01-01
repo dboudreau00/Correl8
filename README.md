@@ -127,22 +127,59 @@ Version 0.1 has not been audited by anybody outside the project. [SECURITY.md](S
 
 ## Run it
 
-You need Docker with Compose on an x86-64 machine, with Linux or with Windows and WSL2. The storage image is not built for ARM.
+You need an x86-64 computer with at least 2 GB of memory (8 GB recommended), 5 GB of free disk, and Docker with Compose 2.17 or later. The storage image is not built for ARM.
+
+**On Windows, run Correl8 inside WSL2.** Open your Ubuntu window and type every command there. Keep the folder in your Linux home (`~`), not under `/mnt/c`.
+
+On Ubuntu, Docker is installed once with:
+
+```sh
+sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2
+sudo usermod -aG docker $USER      # then close the terminal and open a new one
+```
+
+### From a release package (recommended)
+
+Take the newest version from the [Releases page](https://github.com/dboudreau00/Correl8/releases) and put its number in the first line:
+
+```sh
+V=0.2.0
+curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/correl8-$V.tar.gz
+curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/SHA256SUMS
+sha256sum -c SHA256SUMS && tar xzf correl8-$V.tar.gz && cd correl8 && ./install.sh
+```
+
+The second check must say `OK`. It shows that the download arrived whole. The package names the program image by its digest, so that exact image is what runs.
+
+### From the source
 
 ```sh
 git clone https://github.com/dboudreau00/Correl8.git && cd Correl8
-docker build -t correl8:local .
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/srv correl8:local correl8 setup      # writes .env with new secrets
-docker compose up -d --wait
-docker compose run --rm app correl8 create-user --email you@example.test --name "Your name" --role ADMIN --clearance RED \
-  --section BEHAVIOUR --section IDEOLOGY --section IDENTITY
+./install.sh
 ```
 
-Put the `otpauth://` address it prints into an authenticator app, such as Aegis or any other that takes TOTP codes. Open http://localhost:8080, sign in with the temporary password
-and choose your own. Home tells you what to declare before files are accepted.
+This builds the image on your machine, which takes a few minutes the first time.
 
-**To look around first,** run `docker compose run --rm app correl8 demo` instead of `create-user`. It makes the case in the screenshots and prints three accounts. Use a throwaway deployment: it
-locks files that cannot be deleted before their date.
+### What the installer asks
+
+1. **Who can reach it:** this machine only (the default), or other machines through your own HTTPS reverse proxy. Plain HTTP over a network is not offered.
+2. **Backups:** the folder, how often and how many copies. This version does not yet run backups by itself: the installer records your answers and says so.
+3. **The key:** you confirm that you have stored a copy of `CORREL8_KEK` away from this machine.
+4. **The first administrator:** an email and a name. The temporary password, the authenticator code and the recovery codes are shown once.
+
+Then open http://localhost:8080, sign in and choose your own password. Record the declarations under Settings before files are accepted, and add a colleague who can review: nobody approves their own work.
+
+**To look around first,** run `./install.sh --demo`. It makes the case in the screenshots and prints three accounts. It is a throwaway: it locks files that cannot be deleted before their date. Remove it with `./install.sh --uninstall`.
+
+| Command | Does |
+|---|---|
+| `./install.sh` | Installs. Run again, it starts what is stopped and changes nothing else |
+| `./install.sh --status` | Says what is running and how it is set up |
+| `./install.sh --configure` | Changes the address, port or backup settings |
+| `./install.sh --update` | Moves to a new version and keeps the data. From a package, unpack the new one over the same folder first; from source, `git pull` first |
+| `./install.sh --uninstall` | Asks twice, then destroys the program's data, sealed evidence included |
+
+`./install.sh --help` lists the options for installing without being asked.
 
 > **Keep a copy of `CORREL8_KEK` from `.env` somewhere safe.** Without that key no stored file can ever be opened.
 
@@ -160,11 +197,13 @@ locks files that cannot be deleted before their date.
 </details>
 
 <details>
-<summary><b>Commands</b></summary>
+<summary><b>Commands inside the program</b></summary>
+
+Run them with `docker compose exec app correl8 ...` in the install folder.
 
 | Command | Does |
 |---|---|
-| `correl8 setup` | Writes `.env`, readable by you alone. Never overwrites one |
+| `correl8 setup` | Writes `.env`, readable by you alone. Never overwrites one. `install.sh` calls it for you |
 | `correl8 migrate` | Creates or updates the database and the buckets |
 | `correl8 create-user`, `unlock-user` | Makes an account and prints its sign-in details once; opens one that wrong codes have locked |
 | `correl8 serve`, `worker`, `parser` | The three services |

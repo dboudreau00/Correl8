@@ -14,6 +14,8 @@ dev
 docs
 tests
 *.log
+# Release packages built here.
+dist
 # The image builds the portal itself.
 web/dist
 web/test-results
