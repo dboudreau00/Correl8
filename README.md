@@ -163,7 +163,7 @@ This builds the image on your machine, which takes a few minutes the first time.
 ### What the installer asks
 
 1. **Who can reach it:** this machine only (the default), or other machines through your own HTTPS reverse proxy. Plain HTTP over a network is not offered.
-2. **Backups:** the folder, how often and how many copies. This version does not yet run backups by itself: the installer records your answers and says so.
+2. **Backups:** the folder, how often and how many copies. They are made by themselves from then on, encrypted with your key, and checked after they are written.
 3. **The key:** you confirm that you have stored a copy of `CORREL8_KEK` away from this machine.
 4. **The first administrator:** an email and a name. The temporary password, the authenticator code and the recovery codes are shown once.
 
@@ -176,7 +176,8 @@ Then open http://localhost:8080, sign in and choose your own password. Record th
 | `./install.sh` | Installs. Run again, it starts what is stopped and changes nothing else |
 | `./install.sh --status` | Says what is running and how it is set up |
 | `./install.sh --configure` | Changes the address, port or backup settings |
-| `./install.sh --update` | Moves to a new version and keeps the data. From a package, unpack the new one over the same folder first; from source, `git pull` first |
+| `./install.sh --update` | Makes a backup, then moves to a new version and keeps the data. From a package, unpack the new one over the same folder first; from source, `git pull` first |
+| `./install.sh --restore FOLDER` | Brings a whole installation back on a new machine from a backup folder and the key you stored: evidence, locks and audit log |
 | `./install.sh --uninstall` | Asks twice, then destroys the program's data, sealed evidence included |
 
 `./install.sh --help` lists the options for installing without being asked.
@@ -218,7 +219,7 @@ Run them with `docker compose exec app correl8 ...` in the install folder.
 ## Know before you rely on it
 
 - **The typing signature has never been measured on real writing.** Until an administrator calibrates it on accounts whose owner is known, every comparison answers "inconclusive".
-- **Backups are yours to arrange:** the `database` volume, the `files` volume and, kept apart from both, the key.
+- **Backups are made for you, and moving them off the machine is yours to do.** Copy the backup folder to another disk now and then, and keep the key apart from it: without the key nobody can open a backup, and neither can you. Anything deleted stays in older backups until they are thinned out.
 - **The app holds the storage root credential.** The lock holds against it, but unsealed material does not have that protection. Give it a narrower one if the machine is shared.
 - **Link capture is off** unless `CORREL8_CAPTURE_PROXY` points at a separate exit (an `http://` proxy) and Playwright with Chromium is installed. Without it a link is kept as a reference.
 - **MinIO must stay on its private network.** The release used here has known holes, which [SECURITY.md](SECURITY.md) names.
