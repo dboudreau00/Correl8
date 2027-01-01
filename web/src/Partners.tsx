@@ -1,0 +1,350 @@
+import { useState } from 'react'
+import type * as T from '../contract/types'
+import {
+  Action,
+  Age,
+  Confirm,
+  Copy,
+  Data,
+  date,
+  Empty,
+  Form,
+  Panel,
+  Popup,
+  request,
+  stamp,
+  Table,
+  TlpChip,
+  useSession,
+} from './core'
+const states: Record<T.PartnerState, string> = {
+  INVITED: 'Invited',
+  WAITING: 'To confirm',
+  ACTIVE: 'Connected',
+  PAUSED: 'Paused',
+  ENDED: 'Ended',
+}
+// In groups of four, so that two people can read it to each other.
+const Fingerprint = ({ value }: { value: string }) => (
+  <code className="fingerprint">{value.match(/.{4}/g)!.join(' ')}</code>
+)
+function MayLeave({ first = null }: { first?: T.MayLeave }) {
+  const { label } = useSession()
+  return (
+    <label>
+      May leave for this firm
+      <select name="most" defaultValue={first ?? ''}>
+        <option value="">Nothing</option>
+        {['CLEAR', 'GREEN', 'AMBER'].map((v) => (
+          <option key={v} value={v}>
+            Up to {label('classification', v)}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+function Secret({ title, text, way }: { title: string; text: string; way: string }) {
+  return (
+    <div className="stack tight">
+      <div className="between">
+        <strong>{title}</strong>
+        <Copy text={text} />
+      </div>
+      <code className="break secret">{text}</code>
+      <small>{way}</small>
+    </div>
+  )
+}
+function Made({ made, close }: { made: T.NewConnection; close: () => void }) {
+  return (
+    <div className="stack">
+      <div className="warning">Shown once. Send the two by two different ways.</div>
+      <Secret title="Invitation" text={made.invitation} way="By mail or chat" />
+      <Secret title="Shared secret" text={made.secret} way="By telephone, or in person" />
+      <small>Both lapse {date(made.partner.expires_at)}.</small>
+      <button className="primary" onClick={close}>
+        I have both
+      </button>
+    </div>
+  )
+}
+function Invite() {
+  const [made, set] = useState<T.NewConnection>()
+  return (
+    <Popup label="Connect a firm" title={made ? 'For ' + made.partner.name : 'Connect a firm'} primary step="connect">
+      {(close) =>
+        made ? (
+          <Made
+            made={made}
+            close={() => {
+              set(undefined)
+              close()
+            }}
+          />
+        ) : (
+          <Form
+            label="Make invitation"
+            save={async (v) =>
+              set(await request<T.NewConnection>('/partners', { name: v.name, most: v.most || null }))
+            }
+          >
+            <label>
+              Firm
+              <input name="name" required maxLength={120} autoComplete="off" />
+            </label>
+            <MayLeave />
+          </Form>
+        )
+      }
+    </Popup>
+  )
+}
+function Join() {
+  return (
+    <Popup label="Join with an invitation" title="Join with an invitation">
+      {(close) => (
+        <Form
+          label="Join"
+          done={close}
+          save={(v) =>
+            request('/partners/join', {
+              invitation: v.invitation,
+              secret: v.secret,
+              name: v.name,
+              most: v.most || null,
+            })
+          }
+        >
+          <label>
+            Invitation
+            <textarea name="invitation" required rows={4} spellCheck={false} />
+          </label>
+          <label>
+            Shared secret
+            <input name="secret" required autoComplete="off" spellCheck={false} className="mono" />
+          </label>
+          <label>
+            Name here
+            <input name="name" maxLength={120} placeholder="As they call themselves" autoComplete="off" />
+          </label>
+          <MayLeave />
+        </Form>
+      )}
+    </Popup>
+  )
+}
+function Compare({ p }: { p: T.Partner }) {
+  const key = p.offered_fingerprint ?? p.fingerprint!
+  return (
+    <Popup label={p.offered_fingerprint ? 'Compare new key' : 'Compare and confirm'} title={'Confirm ' + p.name} primary>
+      {(close) => (
+        <Form
+          label={'Confirm ' + p.name}
+          done={close}
+          save={() => request('/partners/' + p.id + '/confirm', { fingerprint: key })}
+        >
+          <div className="warning">
+            Ask {p.name} by telephone for their fingerprint. It is on their API access page.
+          </div>
+          <Fingerprint value={key} />
+          <label className="check">
+            <input type="checkbox" required /> They read out the same
+          </label>
+        </Form>
+      )}
+    </Popup>
+  )
+}
+function Renew({ p }: { p: T.Partner }) {
+  const [made, set] = useState<T.NewConnection>()
+  return (
+    <Popup label="Renew" title={made ? 'For ' + p.name : 'New token and secret'}>
+      {(close) =>
+        made ? (
+          <Made made={made} close={close} />
+        ) : (
+          <Form
+            label="Make new ones"
+            save={async () => set(await request<T.NewConnection>('/partners/' + p.id + '/renew', {}))}
+          >
+            <div className="warning">The old ones stop working now. {p.name} has to join again.</div>
+          </Form>
+        )
+      }
+    </Popup>
+  )
+}
+function Edit({ p }: { p: T.Partner }) {
+  return (
+    <Popup label="Edit" title={p.name}>
+      {(close) => (
+        <Form
+          label="Save"
+          done={close}
+          save={(v) => request('/partners/' + p.id, { name: v.name, most: v.most || null }, 'PATCH')}
+        >
+          <label>
+            Name here
+            <input name="name" required maxLength={120} defaultValue={p.name} />
+          </label>
+          <MayLeave first={p.most} />
+        </Form>
+      )}
+    </Popup>
+  )
+}
+function Buttons({ p, on }: { p: T.Partner; on: boolean }) {
+  const at = '/partners/' + p.id,
+    up = ['ACTIVE', 'PAUSED'].includes(p.state)
+  return (
+    <div className="row">
+      {on && ((p.state === 'WAITING' && p.we_invited) || p.offered_fingerprint) && <Compare p={p} />}
+      {p.state !== 'ENDED' && <Edit p={p} />}
+      {on && p.state === 'ACTIVE' && p.url && <Action doIt={() => request(at + '/call', {})}>Call now</Action>}
+      {p.state === 'ACTIVE' && <Action doIt={() => request(at + '/pause', {})}>Pause</Action>}
+      {on && p.state === 'PAUSED' && <Action doIt={() => request(at + '/resume', {})}>Resume</Action>}
+      {on && (up || p.state === 'ENDED' || p.expired) && <Renew p={p} />}
+      {p.state !== 'ENDED' && (
+        <Confirm
+          label="End"
+          title={'End the connection with ' + p.name}
+          reason="Why does it end?"
+          doIt={(reason) => request(at + '/end', { reason })}
+        >
+          The token and the secret are destroyed. What was shared stays, here and there.
+        </Confirm>
+      )}
+    </div>
+  )
+}
+function Firms({ rows, on }: { rows: T.Partner[]; on: boolean }) {
+  return (
+    <Table
+      look="partners"
+      cols={['Firm', 'State', 'May leave', 'Last heard', 'Calls', 'Actions']}
+      rows={rows.map((p) => [
+        <div className="stack tight">
+          <strong>{p.name}</strong>
+          {p.their_name && p.their_name !== p.name && <small>Calls itself {p.their_name}</small>}
+          {p.last_problem && <div className="problem">{p.last_problem}</div>}
+        </div>,
+        <>
+          <span className="chip">{p.expired ? 'Invitation lapsed' : states[p.state]}</span>
+          {p.state === 'WAITING' && !p.we_invited && <small>They have to confirm it</small>}
+        </>,
+        p.most ? <TlpChip value={p.most} /> : 'Nothing',
+        p.last_ok_at ? <Age at={p.last_ok_at} /> : 'Never',
+        p.state === 'INVITED' ? '' : p.calls === 'WE' ? 'We call them' : 'They call us',
+        <Buttons p={p} on={on} />,
+      ])}
+    />
+  )
+}
+function Ours({ self }: { self: T.PartnerSelf }) {
+  const { user } = useSession()
+  return (
+    <Panel
+      title="This firm"
+      action={
+        self.sharing ? (
+          user.master && (
+            <Confirm
+              label="Turn sharing off"
+              title="Turn sharing off"
+              doIt={() => request('/partners/self/sharing', { on: false })}
+            >
+              Every connection stops now, and none ends. Nothing is sent or received until it is on again.
+            </Confirm>
+          )
+        ) : user.master ? (
+          <Popup label="Allow sharing" title="Allow sharing with other firms" primary step="allow">
+            {(close) => (
+              <Form
+                label="Allow sharing"
+                done={close}
+                save={async (v) => {
+                  if (v.name.trim() !== self.name) await request('/partners/self', { name: v.name }, 'PATCH')
+                  await request('/partners/self/sharing', { on: true })
+                }}
+              >
+                <label>
+                  What other firms call you
+                  <input name="name" required maxLength={120} defaultValue={self.name} />
+                </label>
+                <ul>
+                  <li>Nothing is sent by this alone. Each firm is connected, and each profile sent, by hand.</li>
+                  <li>TLP:AMBER+STRICT, TLP:RED and the restricted sections never leave.</li>
+                </ul>
+              </Form>
+            )}
+          </Popup>
+        ) : undefined
+      }
+    >
+      <dl className="pad facts-of">
+        <dt>Sharing</dt>
+        <dd>
+          {self.sharing ? (
+            <>
+              On <small>{self.sharing_by + ', ' + stamp(self.sharing_at!)}</small>
+            </>
+          ) : (
+            <>Off {!user.master && <small>A master administrator can allow it</small>}</>
+          )}
+        </dd>
+        <dt>Name</dt>
+        <dd className="row">
+          {self.name || 'None'}
+          {!!self.name && (
+            <Popup label="Edit" title="What other firms call you">
+              {(close) => (
+                <Form
+                  label="Save"
+                  done={close}
+                  save={(v) => request('/partners/self', { name: v.name }, 'PATCH')}
+                >
+                  <label>
+                    Name
+                    <input name="name" required maxLength={120} defaultValue={self.name} />
+                  </label>
+                </Form>
+              )}
+            </Popup>
+          )}
+        </dd>
+        <dt>Address</dt>
+        <dd>{self.url ? <code>{self.url}</code> : 'None. You can join other firms, and not invite them.'}</dd>
+        <dt>Fingerprint</dt>
+        <dd className="row">
+          <Fingerprint value={self.fingerprint} />
+          <Copy text={self.fingerprint} />
+        </dd>
+      </dl>
+    </Panel>
+  )
+}
+export function Console() {
+  return (
+    <Data<T.Partners> path="/partners">
+      {({ self, partners }) => (
+        <div className="stack">
+          <Ours self={self} />
+          <Panel
+            title="Connections"
+            action={
+              self.sharing && (
+                <div className="row">
+                  <Join />
+                  {self.url && <Invite />}
+                </div>
+              )
+            }
+          >
+            {partners.length ? <Firms rows={partners} on={self.sharing} /> : <Empty>No firm is connected</Empty>}
+          </Panel>
+        </div>
+      )}
+    </Data>
+  )
+}

@@ -80,7 +80,8 @@ export interface User {
 /** GET /auth/me. Refresh after each change that could move a badge. */
 export interface Me {
   user: User;
-  counts: { alerts: number; possibles: number; reviews: number; tasks: number };
+  counts: { alerts: number; possibles: number; reviews: number; tasks: number; sharing: number };     // sharing: shared profiles with something to decide
+  sharing: boolean;                        // whether this firm shares with others at all. Off until a master administrator allows it
   notices?: { ledger_broken?: boolean };   // for administrators and reviewers: the last check of the ledger found changes
 }
 
@@ -267,7 +268,7 @@ export interface Gate {
 }
 export type ProfileTab =
   | "overview" | "branding" | "timeline" | "evidence" | "accounts" | "money" | "groups" | "writing" | "behaviour" | "ideology"
-  | "attribution" | "reports" | "history";
+  | "attribution" | "reports" | "history" | "sharing";
 
 export interface Assessment { section: "GROUPS" | "STYLE" | "BEHAVIOUR" | "IDEOLOGY"; assessed: boolean; reason: string; by: PersonRef; at: string }
 
@@ -482,6 +483,77 @@ export interface FirstSteps {
   steps: { key: string; label: string; detail: string; done: boolean; to: string }[];   // `to`: a page of the portal. "#step-x" is the control marked data-step="x"
 }
 export interface SavedView { id: string; name: string; kind: ProfileKind; params: Record<string, string>; shared: boolean; mine: boolean }
+
+// ------------------------------------------------------------------ sharing with other firms
+
+/** The labels that may leave for another firm. Null, as every connection starts: nothing may. */
+export type MayLeave = "CLEAR" | "GREEN" | "AMBER" | null;
+export type PartnerState = "INVITED" | "WAITING" | "ACTIVE" | "PAUSED" | "ENDED";
+/** What other firms are told of this installation, and whether it shares. */
+export interface PartnerSelf { name: string; sharing: boolean; sharing_at: string | null; sharing_by: string | null; url: string; fingerprint: string }   // url "": nobody can call us, so we join and cannot invite
+/** A connection. Administrators only. */
+export interface Partner {
+  id: string; name: string; their_name: string; state: PartnerState; we_invited: boolean; url: string; most: MayLeave;
+  calls: "WE" | "THEY";                   // who calls whom. Everything goes both ways on one call
+  expires_at: string | null; expired: boolean; created_at: string; confirmed_at: string | null; ended_at: string | null; last_ok_at: string | null; last_problem: string;
+  fingerprint: string | null;             // of the key their statements are signed with. WAITING: compare it with them, then confirm
+  offered_fingerprint: string | null;     // they sign with a new key. Nothing is accepted until somebody has compared and confirmed it
+  token_hint: string | null; threads: number;
+}
+export interface Partners { self: PartnerSelf; partners: Partner[] }
+/** Shown once. The two go to the other firm by two different ways. */
+export interface NewConnection { partner: Partner; invitation: string; secret: string }
+
+export type ShareType = "alias" | "id" | "status" | "summary" | "role" | "language" | "claim" | "event" | "tie" | "picture";
+/** One thing said about a subject. `words` is the line to show. `group`: entries with the same one answer the same question. */
+export interface ShareEntry {
+  key: string; type: ShareType; group: string; label: Tlp; words: string; origin: string[];       // who it began with: "us", or a firm by its name
+  value?: string; kind?: string; section?: ClaimSection; about?: string; confidence?: Confidence | null; sources?: number; title?: string; sha256?: string; branding?: BrandingKind;
+}
+export interface ShareVerdict { value: "ADEQUATE" | "NOT_ADEQUATE"; reason: string }
+/** What one firm has on one row. */
+export interface ShareCell {
+  thread_id: string; entry: ShareEntry | null; picture: { shown: boolean; note: string } | null;   // picture: GET /sharing/{thread}/pictures/{sha256} once shown
+  same: boolean; from_us: boolean;
+  decision: { decision: "TAKEN" | "DENIED"; reason: string; by: PersonRef; at: string; changed: boolean } | null;      // ours, on theirs. changed: they say something else since
+  offered: boolean; sent: boolean; stays: string | null;              // of our own entry: goes with the next release, was in the last one, why it cannot go
+  answer: { decision: "TAKEN" | "DENIED"; reason: string } | null;    // theirs, on ours
+  kept: { reason: string; by: PersonRef; at: string } | null;         // we keep ours against that
+  they_keep: string | null;                                           // they keep theirs against our denial, with the reason or ""
+  to_do: "DECIDE" | "ANSWER" | null;
+}
+export interface ShareRow { key: string; type: ShareType; group: string; ours: ShareEntry | null; cells: ShareCell[] }       // one cell for each thread, in their order
+export interface ShareSaid {
+  number: number; at: string | null; written: string; label: Tlp; verdict: ShareVerdict | null; note: string; withdrawn: string | null; closed: string | null;
+  entries: number; unread: number; by: PersonRef | null; kept_whole: string | null;       // kept_whole: they keep their profile although we call it not adequate
+}
+export type ShareStatus = "DRAFT" | "SENDING" | "UP_TO_DATE" | "TO_PLACE" | "TO_DECIDE" | "WITHDRAWN" | "CLOSED";
+/** One subject between us and one partner. */
+export interface ShareThread {
+  id: string; title: string; kind: ProfileKind; classification: Tlp; started_by_us: boolean; status: ShareStatus; attention: number; created_at: string; updated_at: string;
+  closed_at: string | null; closed_reason: string; profile: ProfileRef | null; delivered: boolean; theirs: ShareSaid | null; ours: ShareSaid | null;
+  partner: { id: string; name: string; state: PartnerState; most: MayLeave; problem: string };
+  similar: ProfileCard[];                 // until it is put to one of ours: profiles this reader may open that look like it, each with `match`
+}
+export interface ShareDraft {
+  offered: string[]; verdict: ShareVerdict["value"] | null; verdict_reason: string; note: string; withdrawn: boolean; label: Tlp; entries: number; mark: string;
+  held: { key: string; what: string; why: string }[]; changed: boolean;       // changed: what Send would say is not what they have
+  why_not: string | null;                 // why nothing can be sent now
+}
+export interface ShareList extends Page<ShareThread> { allowed: boolean; partners: { id: string; name: string; most: MayLeave }[] }
+/** All firms side by side on one subject. */
+export interface SharePage {
+  profile: ProfileRef | null; can_write: boolean; allowed: boolean; partners: ShareList["partners"]; rows: ShareRow[];
+  threads: (ShareThread & { draft: ShareDraft; verdict_to_answer: boolean; verdict_kept: { reason: string; by: PersonRef; at: string } | null })[];
+}
+export interface ShareTaken { taken: string[]; refused: { key: string; what: string; why: string }[] }
+/** Word for word what would leave. Send `mark` back to release exactly this. */
+export interface SharePreview {
+  partner: string; title: string; label: Tlp; mark: string; why_not: string | null; held: ShareDraft["held"];
+  entries: { type: ShareType; words: string; label: Tlp; confidence: Confidence | null; sources: number | null }[];
+  answers: { decision: "TAKEN" | "DENIED"; reason: string; words: string }[]; kept: { reason: string; words: string }[];
+  verdict: ShareVerdict | null; note: string; withdrawn: string | null; closed: string | null;
+}
 
 // ------------------------------------------------------------------ administration
 

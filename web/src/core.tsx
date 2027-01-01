@@ -831,6 +831,7 @@ const paths: Record<string, string> = {
   Events: 'M3 5h18v16H3zM3 10h18M7 3v4m10-4v4M7 14h2m3 0h2m-7 3h2',
   Evidence: 'M2 5h8l2 3h10v12H2zM2 11h20',
   Reports: 'M5 3h10l4 4v14H5zM9 11h6m-6 4h6M14 3v5h5',
+  Sharing: 'M8 7H3v14h12v-5M9 3h12v12H9zM12 9h6m-3-3 3 3-3 3',
   Users: 'M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6',
   Activity: 'M2 12h5l3-8 4 16 3-8h5',
   Settings: 'M3 6h5m4 0h9M3 18h9m4 0h5M8 4h4v4H8zM12 16h4v4h-4z',

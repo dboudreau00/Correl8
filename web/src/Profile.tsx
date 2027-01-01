@@ -42,6 +42,7 @@ import { bad, branded, EvidenceTab, excerpt, hashError, Tray } from './Items'
 import { BrandingCard, BrandingTab } from './Branding'
 import { Claims } from './Claims'
 import { Gates, later, notAssessed, ReportActions, ProfileReports, Submit, tabOf } from './Reports'
+import { SharingTab } from './Sharing'
 import { Groups } from './Groups'
 import { Writing, Behaviour, Ideology, Attribution } from './Analysis'
 import { AccountTools, Money, typed, Whose } from './Money'
@@ -856,7 +857,7 @@ function Workspace({ a }: Props) {
     intake = useIntake(),
     tab = params.tab || 'overview',
     p = a.profile,
-    { label } = useSession(),
+    { label, me } = useSession(),
     open = sections[tab as T.ProfileTab],
     skipped = open && a.assessments.find((x) => x.section === open && !x.assessed),
     [small, set] = useState(false)
@@ -884,7 +885,7 @@ function Workspace({ a }: Props) {
     (c) =>
       c.lowered_from && !(p.work_state === 'REOPENED' && p.reopened_reason?.includes('“' + c.label + '”')),
   )
-  const tabs: Record<T.ProfileTab, string> = {
+  const tabs: Partial<Record<T.ProfileTab, string>> = {
     overview: 'Overview',
     branding: 'Branding ' + a.items.filter(branded).length,
     timeline: 'Timeline',
@@ -897,6 +898,7 @@ function Workspace({ a }: Props) {
     ideology: 'Ideology',
     attribution: 'Attribution',
     reports: 'Reports',
+    ...(me.sharing && { sharing: 'Sharing' }),
     history: 'History',
   }
   const views: Record<string, Slot> = {
@@ -912,6 +914,7 @@ function Workspace({ a }: Props) {
       </section>
     ),
     reports: <ProfileReports a={a} />,
+    sharing: <SharingTab p={p} />,
     groups: <Groups a={a} />,
     writing: <Writing a={a} />,
     behaviour: <Behaviour a={a} />,
