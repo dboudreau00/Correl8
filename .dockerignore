@@ -1,0 +1,20 @@
+.git
+**/.env
+**/.env.*
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+**/node_modules
+**/.venv
+.pytest_cache
+.ruff_cache
+spool
+data
+dev
+docs
+tests
+*.log
+# The image builds the portal itself.
+web/dist
+web/test-results
+web/shots

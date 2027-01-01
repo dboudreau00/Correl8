@@ -1,32 +1,22 @@
 # Backend handoff
 
-Where the build stands, and what the next session needs to finish phases 0 to 4. The UI is a separate job: `web/HANDOFF.md`.
+Where the build stands and what is left. The portal is described in `web/HANDOFF.md`, and `docs/MODULES.md` says what each module offers the others.
 
-Read `docs/PROJECT-MAP.md` for the product, then `web/contract/types.ts` and `web/contract/ENDPOINTS.md`, which the API must match exactly because the UI is being built against them.
+Read `docs/PROJECT-MAP.md` for the product, then `web/contract/types.ts` and `web/contract/ENDPOINTS.md`, which the API matches exactly because the portal is built against them.
 
 ## State
 
-**Checked:** all five migrations apply to an empty Postgres 16. The Python modules listed below pass `ruff`, and the ones that do not need a server import cleanly. The default policy file validates.
+**Phases 0 to 4 are written and work together.** The backend, the worker, the confined reader, the command line, the container stack and the portal run as one. `correl8 demo` makes a fictional case through every phase.
 
-**Not checked:** nothing else has been run. There are no tests yet. Treat every module below as a first draft: encryption, storage, the ledger, sign-in, the parsers and the confidence engine have never been executed end to end.
+**Checked:** the test suite, on a real Postgres 16 and a real MinIO with object lock; the "done when" of each phase; the compose stack, driven over HTTP; the portal, in Chromium, on its mock and on the real server. Four reviewers then tried to break the backend. Their 60 findings are closed, each with a test.
 
-| Written | File |
-|---|---|
-| Schema and the seven database rules | `src/correl8/migrations/0001` to `0005` |
-| Settings, pool, JSON, errors | `config.py`, `db.py`, `jsonutil.py`, `errors.py` |
-| Migration runner and the least-privilege role | `migrate.py` |
-| Chunked file encryption, key wrapping | `crypto.py` |
-| Buckets, hashing, sealing, ledger anchors | `store.py` |
-| Hash-chained ledger and its verifier | `ledger.py` |
-| Passwords, TOTP, recovery codes, sessions, accounts | `security.py`, `accounts.py` |
-| Policy file, loading and validation | `policy/` |
-| Who may open what | `access.py` |
-| Alerts | `alerts.py` |
-| Claims, ceilings, automatic lowering, reopening | `claims.py` |
-| Confined reader and its five tasks | `sandbox/` (`image`, `text`, `chat`, `dump`, `roster`) |
-| Identifier types, normal forms, extraction | `identifiers.py`, and `src/noctornal_ontology` (vendored, do not edit) |
+**Not checked, and worth knowing:**
 
-**Not started:** `profiles.py`, `items.py`, `events.py`, `search.py`, `gates.py`, `versions.py`, `reports.py`, `exports.py`, `stix.py`, `groups.py`, `imports.py`, `style.py`, `behaviour.py`, `attribution.py`, `capture.py`, `jobs.py`, `api/`, `cli.py`, report templates, tests, Dockerfile, compose file, CI, demo data, README.
+- **The typing signature on real writing.** Its test writers are generated, so the tests prove the code and not the method. Until an administrator calibrates a language on accounts whose owner is known, every comparison answers "inconclusive".
+- Link capture through a real outside proxy.
+- PDF/A with a validator, and a STIX import into a real OpenCTI.
+- CI, which has never run, and Ubuntu's AppArmor restriction on the process sandbox.
+- Migrations 0012 to 0016 on a database that already holds cases.
 
 ## Running it
 
@@ -49,31 +39,28 @@ CORREL8_KEK=<base64 of 32 random bytes>     # losing it loses every file
 CORREL8_BASE_URL=http://localhost:8080
 ```
 
-Optional: `CORREL8_KEK_ID`, `CORREL8_KEK_RETIRED`, `CORREL8_S3_SECURE`, `CORREL8_BUCKET_PREFIX`, `CORREL8_MAX_UPLOAD_MB`, `CORREL8_SANDBOX` (`process` or `spool`), `CORREL8_SPOOL_DIR`, `CORREL8_INLINE_WORKER`, `CORREL8_CAPTURE_PROXY`, `CORREL8_TRUSTED_PROXIES`.
+Optional: `CORREL8_KEK_ID`, `CORREL8_KEK_RETIRED`, `CORREL8_S3_SECURE`, `CORREL8_BUCKET_PREFIX`, `CORREL8_MAX_UPLOAD_MB`, `CORREL8_SANDBOX` (`process` or `spool`), `CORREL8_ALLOW_WEAK_SANDBOX`, `CORREL8_SPOOL_DIR`, `CORREL8_INLINE_WORKER`, `CORREL8_CAPTURE_PROXY`, `CORREL8_TRUSTED_PROXIES`.
 
-## Next steps, in order
+## What is left
 
-**First, test what exists.** Locking and the ledger are the foundation, and nothing above has run.
-
-**Phase 0**
-1. `cli.py`: `setup`, `migrate`, `create-user`, `serve`, `worker`, `parser`, `ledger verify`, `ledger anchor`, `policy load`, `demo`.
-2. `jobs.py`: the `job` table with `FOR UPDATE SKIP LOCKED`; an in-process thread when `CORREL8_INLINE_WORKER` is on. Anchor the ledger daily.
-3. `api/`: app factory, session cookie and CSRF, `ApiError` for every failure, security headers, sign-in, users, settings, ledger.
-4. Done when: a file is uploaded and sealed; a delete **with the storage administrator's credentials** on that exact version is refused; editing a ledger row as a superuser with triggers off is caught by `ledger verify`; so are deleting the last rows and rebuilding the whole chain.
-
-**Phase 1.** `profiles.py` (cards, page, duplicates, merge with undo, split), `items.py` (intake, state changes, sealing, retention, purge), `events.py`, `search.py`, `capture.py`. Done when a profile can be created, filled and found by any identifier through the API.
-
-**Phase 2.** `gates.py`, `versions.py`, `reports.py` (WeasyPrint, PDF/A, no network fetches), `exports.py`, `stix.py`. Done when an incomplete profile is refused with reasons, a complete one gives a sealed PDF and a CSV, and ruling out a source lowers the claim, reopens the profile and marks the report superseded.
-
-**Phase 3.** `groups.py`, `imports.py`, dump and chat processing. Done when a Telegram export becomes a reviewed group map and a test dump leaves only matching rows.
-
-**Phase 4.** `style.py`, `behaviour.py`, `attribution.py`. Done when the typing signature declines on short text and reports a false-match rate measured on accounts whose owner is known.
+1. Calibrate the typing signature on real accounts, English and Russian apart, and write the measured rates down.
+2. Try link capture behind the exit it will really use.
+3. Restore from a backup once: the database, the three buckets and `CORREL8_KEK` belong together.
+4. The application uses the storage server's root credential. Give it one of its own that can write, read and lock, and nothing else.
+5. MinIO's community builds are archived. Move to a maintained store with object lock, and run `tests/test_storage.py` against it.
+6. Counsel on profiling a named person, and on who may receive a report that names one (`docs/PROJECT-MAP.md`, section 16).
 
 ## Decisions already made
 
 Things the code or the contract assumes that the project map does not spell out.
 
-- **Events need a migration.** `event(id, title, kind, starts_on, ends_on, precision, summary, location, classification, confidence, reliability, credibility, rationale, created_by, created_at, updated_at, removed_at)`, `event_participant(event_id, profile_id null, name, part)` and `event_item(event_id, item_id)`. A graded event needs a reason and one accepted item, as a claim does. Add it as `0006`. The migration files have not been deployed anywhere, so 0001 to 0005 may still be edited; once a real deployment exists, they may not.
+- **Events** (migration `0006`). `event(id, title, kind, starts_on, ends_on, precision, summary, location, classification, confidence, reliability, credibility, rationale, created_by, created_at, updated_at, removed_at)`, `event_participant(event_id, profile_id null, name, part)` and `event_item(event_id, item_id)`. A graded event needs a reason and one accepted item, as a claim does. The migration files have not been deployed anywhere, so 0001 to 0005 may still be edited; once a real deployment exists, they may not.
+- **A new key needs a new name.** Set `CORREL8_KEK_ID` as well, keep the old one in `CORREL8_KEK_RETIRED`, and run `correl8 rotate-keys`.
+- **A stricter policy lowers grades when it is loaded.** A milder one raises nothing.
+- **Events obey the source and seal ceilings of claims.**
+- **An identifier is readable only if the item it came from is.**
+- **Files are not read at all when the reader cannot be confined,** unless `CORREL8_ALLOW_WEAK_SANDBOX=1` accepts it. The health page then says so.
+- **A storage error is not tampering.** Only bytes that differ, or a file that is truly gone, mark an item as damaged.
 - **Every item has a stored file.** Pasted text is saved as UTF-8 bytes; a link is saved as a JSON record of the address, time and note. So everything can be hashed and sealed the same way.
 - **Uploads wait for two declarations:** `PROHIBITED_CONTENT_POLICY` and `RESPONSIBLE_PERSON`. Until both exist, file uploads answer 451. Text and links are accepted.
 - **Sealing a dump** needs an explicit flag, because it locks other people's data.

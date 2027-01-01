@@ -1,0 +1,119 @@
+# Correl8 on one machine. Secrets come from .env (`correl8 setup` writes it); only the web port is published, on 127.0.0.1.
+#   docker compose up -d --build --wait
+#   docker compose run --rm app correl8 create-user --email you@example.test --name "Your name" --role ADMIN --clearance RED
+name: correl8
+
+x-app: &app
+  image: correl8:local
+  build: .
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  # Files are held here, decrypted, only while they are being taken in or handed out.
+  tmpfs: ["/tmp:size=3g,mode=1777"]
+
+x-env: &env
+  # Its own role, which can only add to the ledger. The owner's password goes to `migrate` alone.
+  CORREL8_DATABASE_URL: postgresql://correl8_app:${CORREL8_APP_PASSWORD:?run correl8 setup}@postgres:5432/correl8
+  CORREL8_S3_ENDPOINT: minio:9000
+  CORREL8_S3_ACCESS_KEY: ${MINIO_ROOT_USER:?run correl8 setup}
+  CORREL8_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?run correl8 setup}
+  CORREL8_BUCKET_PREFIX: ${CORREL8_BUCKET_PREFIX:-correl8}
+  CORREL8_KEK: ${CORREL8_KEK:?run correl8 setup}
+  CORREL8_KEK_ID: ${CORREL8_KEK_ID:-k1}
+  CORREL8_KEK_RETIRED: ${CORREL8_KEK_RETIRED:-}
+  CORREL8_BASE_URL: ${CORREL8_BASE_URL:-http://localhost:8080}
+  CORREL8_MAX_UPLOAD_MB: ${CORREL8_MAX_UPLOAD_MB:-512}
+  CORREL8_TRUSTED_PROXIES: ${CORREL8_TRUSTED_PROXIES:-0}
+  CORREL8_CAPTURE_PROXY: ${CORREL8_CAPTURE_PROXY:-}
+  CORREL8_SANDBOX: spool
+  CORREL8_SPOOL_DIR: /var/spool/correl8
+  CORREL8_INLINE_WORKER: "0"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: correl8
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run correl8 setup}
+      POSTGRES_DB: correl8
+    volumes: ["database:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "correl8", "-d", "correl8"]
+      interval: 5s
+      retries: 30
+
+  minio:
+    # Object lock is what makes sealed evidence undeletable. The build NocTORnal pins.
+    image: ghcr.io/dboudreau00/minio:RELEASE.2025-04-22T22-12-26Z
+    restart: unless-stopped
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run correl8 setup}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run correl8 setup}
+    volumes: ["files:/data"]
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 5s
+      retries: 30
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["correl8", "migrate"]
+    environment:
+      <<: *env
+      CORREL8_OWNER_DATABASE_URL: postgresql://correl8:${POSTGRES_PASSWORD:?run correl8 setup}@postgres:5432/correl8
+    depends_on:
+      postgres: {condition: service_healthy}
+      minio: {condition: service_healthy}
+
+  app:
+    <<: *app
+    command: ["correl8", "serve", "--host", "0.0.0.0"]
+    environment: *env
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["spool:/var/spool/correl8"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      parser: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 3)"]
+      interval: 10s
+      retries: 12
+
+  worker:
+    <<: *app
+    command: ["correl8", "worker"]
+    # It finishes the job in hand before it stops. A large dump takes minutes.
+    stop_grace_period: 2m
+    environment: *env
+    volumes: ["spool:/var/spool/correl8"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      parser: {condition: service_started}
+
+  # Untrusted files are opened here: no network, no secrets, no privileges, only the shared spool. Leave `init` off: as the first
+  # process, the parser can end everything a file left running.
+  parser:
+    <<: *app
+    init: false
+    command: ["correl8", "parser"]
+    network_mode: none
+    environment:
+      CORREL8_SPOOL_DIR: /var/spool/correl8
+    volumes: ["spool:/var/spool/correl8"]
+    mem_limit: 4g
+    pids_limit: 256
+
+volumes:
+  database:
+  files:
+  # In memory, so nothing decrypted is written to disk on its way to the parser.
+  spool:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=4g,uid=10001,gid=10001,mode=0700

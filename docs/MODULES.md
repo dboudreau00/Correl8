@@ -1,0 +1,56 @@
+# Who owns what, and what each module offers the others
+
+The backend's seams. A signature here is a promise to the other modules: change it only together with them.
+
+## How a request works
+
+`api/core.py` gives every route `ctx: Signed` (or `Fresh` where the contract has the confirm sign): `ctx.conn`, one transaction that
+commits before the answer is sent, and `ctx.user`. A route parses, calls a service function, and returns `ok(...)` or `done()`.
+The service authorises (`access.open_profile(conn, user, id, write=True)`), changes, writes the ledger row, and raises `Refused` (`errors.py`) with words a
+person can act on. Request bodies extend `core.Body`. Lists take `page: Paged` and return `{"rows": [...], "total": n}`.
+`Refused` may carry extra fields for the error body in an attribute `more` (a dict), as `similar` on a `duplicate`.
+
+Work that opens a file runs as a job (`jobs.py`): `jobs.enqueue(conn, kind, payload)` and `@jobs.handler(kind)`.
+
+Shared shapes are in `views.py`, the words for codes in `vocab.py`.
+
+## Services
+
+| Module | Offers |
+|---|---|
+| `profiles.py` | `cards(conn, user, ids) -> list[ProfileCard]` in the order given, unreadable ones left out. `page(conn, user, id) -> ProfilePage`. `create(conn, user, **fields) -> dict` with `id`. `add_alias(conn, user, profile_id, value, note="")`. `add_account(conn, user, profile_id, *, type, value, platform="", control="OBSERVED", first_seen=None, last_seen=None, note="", item_id=None) -> dict` (Account; idempotent for one the profile already holds, and raises the shared-identifier alert). `similar(conn, user, name, kind=None, identifiers=()) -> list[ProfileCard]` |
+| `workspace.py` | notes, tasks, saved views, `home(conn, user) -> Home` |
+| `items.py` | `add_file(conn, user, profile_id, received, *, kind, media_type, filename, **fields) -> dict` (item row), `add_text(conn, user, profile_id, *, title, body, **fields) -> dict`, `add_generated(conn, user, profile_id, *, title, body, origin, derived) -> dict` (an ANALYSIS item, LINKED), `cards(conn, user, where, params, page) -> Page`, `open_item(conn, user, id, write=False) -> dict`, `detail(conn, user, id) -> ItemDetail`, `verify(conn, actor, item) -> bool` (re-hashes the stored file; on a mismatch marks it, tells the owner and admins) |
+| `events.py` | `cards(conn, user, *, profile_id=None, q=None, limit=5) -> list[EventCard]`, `for_profile(conn, user, profile_id)` for the timeline, CRUD, `recheck(conn, actor, item_ids)` which clears the grade of an event that lost its support |
+| `groups.py` | `for_profile(conn, user, profile_id) -> list[Relationship]`, `brief(conn, user, ids) -> {id: {"groups": [...], "member_count": n}}` for ProfileCard, `add`, `change`, `remove`, `network(conn, user, id, depth) -> Network` |
+| `imports.py` | `start`, `read`, `decide`, `apply`, `discard` |
+| `gates.py` | `evaluate(conn, profile_id, purpose, *, user=None, include_identity=False) -> list[Gate]`, `rehash(conn, ids)` and `rehashed(conn, user, rows)` (hash first, record last), `completeness(conn, ids) -> {id: int}` (cheap: no re-hashing, one query per gate at most, for lists of 200) |
+| `versions.py` | `outdated(...)`: the one test of whether a frozen version may still be approved or made into an output. `waiting_for(conn, user) -> list[Version]`, `for_profile(conn, user, id) -> list[Version]`, `submit`, `detail`, `review` |
+| `reports.py` | `is_ours(conn, sha256)`, `is_ours_text(conn, text)`: whether Correl8 made it, so that it never comes back as evidence. `for_profile(conn, user, id) -> list[ReportRow]`, `listing`, `make`, `make_working`, `download` |
+| `exports.py`, `stix.py` | CSV with neutralised cells (`exports.csv_response(name, header, rows)`), evidence pack, STIX 2.1 bundle |
+| `style.py` | `report(conn, user, id) -> StyleReport`, `comparison_between(conn, user, a, b) -> StyleComparison or None`, `calibrations(conn) -> list[Calibration]`, `calibrate` |
+| `behaviour.py` | `indicators(conn, user, id) -> list[Indicator]`, `motivations(conn, user, id) -> list[Motivation]`, `assess`, `assessments(conn, id)` |
+| `attribution.py` | `hypotheses(conn, user, id) -> list[Hypothesis]` and changes to them |
+| `search.py` | `everything(conn, user, q) -> SearchHits`, `identifiers(conn, user, text) -> list[IdentifierHit]` |
+| `capture.py`, `upkeep.py` | link capture, the daily job, `health(conn) -> list` for Settings |
+| `claims.py` | `supersede(conn, actor, *, claim_ids, item_ids, event_ids, profile_id, why)` marks every report whose version holds any of these. `lock_reach(...)` takes the locks that needs, before the first ledger row |
+| `alerts.py` | `shared_identifier(conn, profile_id, type_, norm, label, classification)`; alerts are worded again at each reading, for that reader |
+| `access.py` | `VISIBLE`, `ACCOUNT_SEEN`: the SQL conditions for a profile and for an identifier |
+
+## Locks
+
+Profiles by id, then items, then claims, then the ledger last. Nothing slow (storage, hashing, parsing) after the first ledger row of a transaction. Read a row again after waiting for its profile's lock. Whatever changes something outside the database calls `outside.changed` first.
+
+## Rules that are easy to miss
+
+- After any change to an item's state, seal or origin group, in the same transaction: `claims.recheck(conn, actor, claim_ids, why)` and
+  `events.recheck(conn, actor, [item_id])`. Taking support away also ends a claim's second review.
+- Every read, change or export of evidence writes a ledger row in the same transaction. Opening a profile page or an item is a read.
+- A thing above the reader's clearance, or in a section they may not open, is absent and, where the contract has a field for it, counted. Never say what it is.
+  404 covers "gone" and "not yours" alike.
+- Restricted sections (`BEHAVIOUR`, `IDEOLOGY`, `IDENTITY`) are checked with `user.sections` wherever a claim, excerpt, report or export could carry them.
+- Files are opened only in `correl8.sandbox`.
+
+## Migrations
+
+Numbered files, each applied once. Until the first deployment 0001 to 0006 may still be edited, by agreement.
