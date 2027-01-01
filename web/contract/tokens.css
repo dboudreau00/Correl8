@@ -1,8 +1,8 @@
 /* Correl8 design tokens. Every text pair below was checked: 4.5:1 or better in both themes, 3:1 for control edges. */
 :root {
   color-scheme: light;
-  --ground: #F1F3F5;  --surface: #FFFFFF;  --sunken: #E7EAED;  --line: #D2D7DC;  --edge: #76818C;
-  --ink: #14191F;     --ink-2: #444E58;    --ink-3: #5B6671;
+  --ground: #F1F3F5;  --surface: #FFFFFF;  --sunken: #E7EAED;  --line: #D2D7DC;  --edge: #697580;
+  --ink: #14191F;     --ink-2: #444E58;    --ink-3: #505B67;
   --accent: #1D4ED0;  --accent-soft: #E3EAFC;  --on-accent: #FFFFFF;
   --danger: #B3261E;  --danger-soft: #FBE8E6;
   --warn: #7A4F00;    --warn-soft: #FAEFD7;
@@ -16,15 +16,15 @@
   --mono: "IBM Plex Mono", ui-monospace, monospace;
   --t-xs: 12px;  --t-sm: 13px;  --t-md: 14px;  --t-lg: 16px;  --t-xl: 20px;  --t-2xl: 26px;
   --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px; --s-7: 48px;
-  --r-sm: 4px; --r-md: 6px; --r-lg: 10px;
-  --menu: 232px; --menu-min: 60px; --topbar: 56px; --drawer: 560px; --control: 34px;
+  --r-sm: 4px; --r-md: 6px; --r-lg: 8px;
+  --menu: 232px; --menu-min: 60px; --topbar: 56px; --drawer: 560px; --control: 36px;
   --quick: 120ms; --move: 200ms; --ease: cubic-bezier(.2, 0, 0, 1);
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ground: #0F1317;  --surface: #171C22;  --sunken: #0B0E11;  --line: #2A323A;  --edge: #73808C;
-  --ink: #E8ECEF;     --ink-2: #B3BDC6;    --ink-3: #929DA8;
-  --accent: #8FAEFF;  --accent-soft: #1B2947;  --on-accent: #0B1533;
+  --ground: #0F1317;  --surface: #1C232C;  --sunken: #10151B;  --line: #38434F;  --edge: #8495A6;
+  --ink: #E8ECEF;     --ink-2: #B3BDC6;    --ink-3: #A6B3BF;
+  --accent: #8FAEFF;  --accent-soft: #233456;  --on-accent: #0B1533;
   --danger: #FF9F96;  --danger-soft: #3A1B19;
   --warn: #F0BE63;    --warn-soft: #34270F;
   --ok: #7FD39B;      --ok-soft: #14301F;

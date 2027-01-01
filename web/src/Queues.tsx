@@ -26,6 +26,7 @@ import {
   StateChip,
   Tabs,
   TlpChip,
+  ItemTitle,
   useData,
   useParamsState,
   useSession,
@@ -89,7 +90,7 @@ function Queue({ rows, judge, due }: { rows: Row[]; judge: boolean; due: boolean
                   <ul className="terms">
                     {selected.map((r) => (
                       <li key={r.id}>
-                        <code>{r.title}</code> · {r.profile.display_name} · {date(r.retention_until)}
+                        <ItemTitle title={r.title} /> · <code>{r.profile.display_name}</code> · {date(r.retention_until)}
                       </li>
                     ))}
                   </ul>
@@ -343,7 +344,7 @@ function EventForm({ e, done }: { e?: T.EventDetail; done: (e: T.EventDetail) =>
                 checked={items.includes(id)}
                 onChange={(x) => choose(x.target.checked ? [...items, id] : items.filter((k) => k !== id))}
               />
-              <code>{title}</code>
+              <ItemTitle title={title} />
               {profile && <small>{profile.display_name}</small>}
             </label>
           ))}

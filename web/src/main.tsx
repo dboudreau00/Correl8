@@ -18,6 +18,7 @@ import {
   ProblemNote,
   request,
   TlpChip,
+  ItemTitle,
   useData,
   useDebounce,
   useParamsState,
@@ -330,7 +331,7 @@ function Results({
             h.items.map((i) =>
               option(
                 <>
-                  <code>{i.title}</code>
+                  <ItemTitle title={i.title} />
                   <TlpChip value={i.classification} />
                   <small>{excerpt(i)}</small>
                 </>,

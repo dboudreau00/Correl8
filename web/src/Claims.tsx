@@ -157,7 +157,7 @@ export function ClaimGrade({ c, write = false }: { c: T.Claim; write?: boolean }
               <div key={role}>
                 <h3>{role === 'SUPPORTS' ? 'Supporting evidence' : 'Contradicting evidence'}</h3>
                 {rows.map((i) => (
-                  <div className="between" key={i.id}>
+                  <div className="between support" key={i.id}>
                     <span>
                       <ItemLink i={i} />{' '}
                       <small>{[label('state', i.state), i.note].filter(Boolean).join(' · ')}</small>

@@ -619,14 +619,17 @@ export function Identifier({ a }: { a: Pick<T.Account, 'value' | 'strong'> & { t
     </span>
   )
 }
+export function ItemTitle({ title }: { title: string }) {
+  return /^[^\s]+\.[a-z0-9]{1,8}$/i.test(title) ? <code>{title}</code> : <bdi>{title}</bdi>
+}
 export function ItemLink({ i }: { i: Pick<T.ItemCard, 'id' | 'title'> }) {
   const { search } = useLocation(),
     nav = useNavigate(),
     q = new URLSearchParams(search)
   q.set('item', i.id)
   return (
-    <button className="text mono" onClick={() => nav('?' + q)}>
-      {i.title}
+    <button className="text item-title" onClick={() => nav('?' + q)}>
+      <ItemTitle title={i.title} />
     </button>
   )
 }

@@ -20,7 +20,8 @@ body {
   margin: 0;
   background: var(--ground);
   color: var(--ink);
-  font: 14px/20px var(--font);
+  font: var(--t-md)/20px var(--font);
+  font-variant-numeric: tabular-nums;
 }
 button,
 input,
@@ -44,12 +45,12 @@ select {
 }
 input[type='checkbox'],
 input[type='radio'] {
-  width: 17px;
-  min-width: 17px;
-  height: 17px;
-  min-height: 0;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
   accent-color: var(--accent);
-  margin: 2px;
+  margin: 0;
 }
 textarea {
   min-height: 76px;
@@ -62,7 +63,7 @@ textarea::placeholder {
 label {
   font-weight: 500;
   display: grid;
-  gap: 5px;
+  gap: 4px;
 }
 label:has([type='checkbox'], [type='radio']) {
   display: flex;
@@ -147,7 +148,8 @@ summary {
 .hit {
   background: none;
   border-color: transparent;
-  min-height: 26px;
+  min-height: 28px;
+  min-width: 24px;
   padding: 2px 4px;
 }
 .icon {
@@ -230,7 +232,7 @@ hr {
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--s-4);
 }
 .stack > button,
 .stack > .button {
@@ -245,17 +247,17 @@ hr {
   border-radius: var(--r-lg);
 }
 .pad {
-  padding: 18px;
+  padding: var(--s-4);
 }
 .panelhead {
-  padding: 13px 18px;
-  min-height: 52px;
+  padding: 10px var(--s-4);
+  min-height: 48px;
 }
 .panelhead + .pad {
   border-top: 1px solid var(--line);
 }
 .line {
-  padding: 12px 18px;
+  padding: 12px 16px;
   border-top: 1px solid var(--line);
   gap: 10px;
 }
@@ -264,8 +266,30 @@ hr {
   padding: 4px 8px;
   font-size: 13px;
 }
+.panel:has(> .panelhead + .empty:last-child) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  gap: 4px 12px;
+}
+.panel:has(> .empty:last-child:nth-child(2)) > .panelhead {
+  display: contents;
+}
+.panelhead:has(+ .empty:last-child) > button {
+  order: 1;
+  margin-left: auto;
+}
+.panelhead + .empty:last-child {
+  padding: 0;
+}
+.panelhead > button:not(.primary) {
+  font-size: var(--t-sm);
+  min-height: 28px;
+  padding: 3px 8px;
+}
 .empty {
-  padding: 24px;
+  padding: 12px 16px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -281,7 +305,7 @@ kbd {
   align-items: center;
   justify-content: center;
   background: var(--ground);
-  padding: 1px 7px;
+  padding: 0 6px;
   font-size: 12px;
   font-weight: 500;
   border-radius: 5px;
@@ -289,9 +313,9 @@ kbd {
 }
 .tlp {
   display: inline-block;
-  font: 600 12px/18px var(--mono);
-  border-radius: 3px;
-  padding: 1px 5px;
+  font: 400 var(--t-xs)/16px var(--mono);
+  border-radius: 2px;
+  padding: 0 3px;
   background: var(--tlp-ground);
   color: var(--tlp-clear);
   white-space: nowrap;
@@ -377,12 +401,32 @@ kbd {
   padding: 20px;
 }
 .login section {
-  width: min(100%, 384px);
-  padding: 32px;
-  gap: 22px;
+  width: min(100%, 424px);
+  padding: 0 36px 28px;
+  gap: 20px;
+  overflow: hidden;
 }
-.login button.primary {
+.login .brand {
+  margin: 0 -36px 8px;
+  height: 112px;
+  padding: 36px;
+  background: var(--ink);
+  color: var(--surface);
+}
+.login fieldset {
+  gap: 20px;
+}
+.login input, .login button.primary {
   width: 100%;
+  min-height: 42px;
+  font-size: var(--t-lg);
+}
+.login input[name='code'] {
+  font-family: var(--mono);
+  letter-spacing: 0.12em;
+}
+.login .text {
+  align-self: center;
 }
 .brand {
   height: 26px;
@@ -539,7 +583,7 @@ nav a.active b {
   padding: 6px 68px 6px 40px;
   background: var(--ground);
   height: 36px;
-  border-color: var(--line);
+  border-color: var(--edge);
 }
 .float {
   position: absolute;
@@ -583,6 +627,10 @@ nav a.active b {
   color: var(--ink-2);
   font: 600 12px var(--mono);
 }
+[data-theme='dark'] :is(.avatar, .chip) {
+  background: var(--line);
+  color: var(--ink);
+}
 header .avatar {
   background: var(--accent-soft);
   color: var(--accent);
@@ -615,7 +663,7 @@ header .avatar {
 dialog {
   border: none;
   box-shadow: var(--shadow);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   padding: 0;
   color: inherit;
   background: var(--surface);
@@ -637,7 +685,7 @@ dialog.drawer {
   border-radius: 0;
 }
 .dialoghead {
-  padding: 16px 18px;
+  padding: var(--s-4);
   border-bottom: 1px solid var(--line);
   position: sticky;
   top: 0;
@@ -727,8 +775,6 @@ tbody tr:hover {
     height: auto;
     padding: 16px 0 0;
     gap: 4px;
-  }
-  aside .between {
     flex-direction: column;
   }
   aside a {
@@ -776,7 +822,7 @@ tbody tr:hover {
     width: auto;
   }
   .frame main {
-    padding: 14px 12px;
+    padding: 12px;
   }
   .grid {
     grid-template-columns: 1fr;
@@ -929,20 +975,20 @@ table.cards td:first-child:before {
   z-index: 7;
 }
 .profilehead .tabs {
-  margin: 0 14px;
+  margin: 0 12px;
   border: 0;
-  gap: 14px;
+  gap: 16px;
 }
 .identity {
   display: flex;
-  gap: 18px;
+  gap: 16px;
   align-items: center;
-  padding: 18px 20px;
+  padding: 16px;
   border-bottom: 1px solid var(--line);
 }
 .identity .avatar {
-  width: 68px;
-  height: 68px;
+  width: 64px;
+  height: 64px;
   font-size: 24px;
   border-radius: 10px;
 }
@@ -958,8 +1004,37 @@ table.cards td:first-child:before {
   flex: none;
 }
 .profileactions {
-  max-width: 260px;
+  max-width: 252px;
+  gap: 4px;
   justify-content: flex-end;
+}
+.profileactions button:not(.primary),
+.controls button:not(.lead),
+.line button:not(.primary, .icon, .text),
+.support > button,
+.claim > .row > button,
+dialog .foot button:not(.primary) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent);
+}
+.profileactions button:not(.primary),
+.controls button:not(.lead),
+.support > button,
+.line button:not(.primary, .icon, .text) {
+  font-size: var(--t-sm);
+  padding: 4px 8px;
+  min-height: 28px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .line:not(:hover, :focus-within, .suggested) > button:not([class], .primary),
+  .line:not(:hover, :focus-within, .suggested) > .end button:not(.primary, .icon),
+  tr:not(:hover, :focus-within) td:last-child > button:not(.primary) {
+    color: var(--ink-3);
+    background: transparent;
+    border-color: transparent;
+  }
+
 }
 .small .identity {
   padding: 6px 16px;
@@ -993,8 +1068,8 @@ table.cards td:first-child:before {
 }
 .tray .item,
 .item {
-  padding: 14px;
-  gap: 7px;
+  padding: 12px 16px;
+  gap: 6px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -1007,7 +1082,15 @@ table.cards td:first-child:before {
   font-size: 13px;
   color: var(--ink-2);
 }
-.item .mono {
+.item-title {
+  text-align: left;
+  justify-content: flex-start;
+}
+.metadata {
+  gap: 4px 8px;
+}
+.item > .item-title {
+  font-size: var(--t-md);
   font-weight: 600;
 }
 .controls button {
@@ -1015,9 +1098,14 @@ table.cards td:first-child:before {
   padding: 3px 9px;
   min-height: 28px;
 }
-.controls .lead {
+.controls .lead:not(:disabled) {
+  background: var(--accent-soft);
   color: var(--accent);
   border-color: var(--accent);
+}
+.controls .lead:hover:not(:disabled) {
+  color: var(--on-accent);
+  background: var(--accent);
 }
 .due {
   color: var(--warn);
@@ -1157,7 +1245,7 @@ table.cards td:first-child:before {
 }
 
 .claim {
-  padding: 12px 18px;
+  padding: 12px 16px;
   border-top: 1px solid var(--line);
 }
 .claim > p {
@@ -1169,11 +1257,12 @@ table.cards td:first-child:before {
   font-size: 13px;
   padding: 3px 6px;
   min-height: 26px;
-  border-color: var(--line);
+  background: transparent;
+  border-color: transparent;
   color: var(--accent);
 }
-.claim > .between > button .confidence {
-  color: var(--ink);
+.claim > .between > button:hover {
+  border-color: var(--accent);
 }
 .claim > .row > button:first-of-type {
   margin-left: auto;
@@ -1188,7 +1277,34 @@ table.cards td:first-child:before {
   background: none;
 }
 .queue .item {
-  padding: 0 18px 14px;
+  padding: 0 16px 12px;
+}
+@media (min-width: 900px) {
+  .queue {
+    display: grid;
+    grid-template-columns: minmax(152px, 20%) 1fr;
+    align-items: start;
+  }
+  .queue > .line {
+    padding-right: 0;
+  }
+  .queue .item {
+    padding-top: 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .queue .item > * {
+    grid-column: 1;
+    justify-self: start;
+  }
+  .queue .item > .metadata {
+    grid-column: 1/-1;
+  }
+  .queue .item > .controls {
+    grid-column: 2;
+    grid-row: 2;
+    justify-content: end;
+  }
 }
 .filters label {
   flex: 1 1 160px;
@@ -1327,13 +1443,14 @@ table.cards td:first-child:before {
   .registry td:first-child:before {
     display: none;
   }
-  .profileactions button {
+  .profileactions button,
+  .profileactions button:not(.primary) {
     min-height: 30px;
     font-size: 13px;
-    padding: 4px 6px;
+    padding: 4px;
   }
   .profileactions {
-    gap: 5px;
+    gap: 2px;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -1382,7 +1499,7 @@ summary {
 }
 
 .refreshing {
-  opacity: 0.6;
+  cursor: progress;
 }
 .nowrap > button {
   flex: none;
@@ -1391,7 +1508,7 @@ summary {
   width: 240px;
 }
 .pager {
-  padding: 12px 18px;
+  padding: 12px 16px;
 }
 .narrow {
   max-width: 260px;

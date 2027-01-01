@@ -34,6 +34,7 @@ import {
   StateChip,
   Table,
   TlpChip,
+  ItemTitle,
   useAction,
   useData,
   useParamsState,
@@ -78,7 +79,7 @@ export function Decide({ i, action, close }: { i: T.ItemCard; action: Decision; 
     until = date(new Date(Date.now() + meta.policy.sealed_days * 86400000).toISOString())
   return (
     <Dialog title={action} close={close}>
-      <strong className="mono">{i.title}</strong>
+      <strong><ItemTitle title={i.title} /></strong>
       <Form
         label={action}
         done={close}
@@ -184,14 +185,14 @@ export function ItemRow({
   return (
     <article className="item stack">
       {i.integrity_failed && <div className="problem">This file no longer matches its hash</div>}
-      <div className="row">
+      <div className="row metadata">
         <KindIcon kind={i.kind} />
         {!compact && <StateChip value={i.state} />}
-        <TlpChip value={i.classification} />
         <small className="end">
           {i.pinned && 'Pinned · '}
           {age(i.created_at)}
         </small>
+        <TlpChip value={i.classification} />
       </div>
       <ItemLink i={i} />
       {i.purged_at ? (
