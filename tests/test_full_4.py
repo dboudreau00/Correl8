@@ -399,7 +399,9 @@ def test_every_rule_in_the_database_names_the_schemas_it_reads(tx):
 def test_injected_sql_cannot_send_while_sharing_is_off(tx):
     with tx() as conn:
         u = make.user(conn, "ADMIN")
-        conn.execute("INSERT INTO installation (name, sharing) VALUES ('Us', false) ON CONFLICT DO NOTHING")
+    # Off, whatever an earlier test left. No row is made for that: none means off as well, and a row would stay for the tests after this one.
+    with psycopg.connect(os.environ["CORREL8_OWNER_DATABASE_URL"], autocommit=True) as conn:
+        conn.execute("UPDATE installation SET sharing = false, sharing_by = NULL, sharing_at = NULL")
     with pytest.raises(psycopg.Error), tx() as conn:
         conn.execute("INSERT INTO partner (name, state, we_invited, token_hash, sealed, kek_id, created_by) VALUES ('Them', 'INVITED', true, %s, 'x', 'k1', %s)", (os.urandom(32), u.id))
     made_ = None

@@ -317,7 +317,8 @@ def test_a_connection_is_never_deleted(tx):
     import make
     with pytest.raises(psycopg.errors.InsufficientPrivilege), tx() as conn:
         u = make.user(conn, "ADMIN")
-        conn.execute("INSERT INTO installation (name, sharing, sharing_by, sharing_at) VALUES ('Ash', true, %s, now()) ON CONFLICT (one) DO UPDATE SET sharing = true", (u.id,))
+        conn.execute("""INSERT INTO installation (name, sharing, sharing_by, sharing_at) VALUES ('Ash', true, %s, now())
+                        ON CONFLICT (one) DO UPDATE SET sharing = true, sharing_by = EXCLUDED.sharing_by, sharing_at = now()""", (u.id,))
         conn.execute("INSERT INTO partner (name, state, we_invited, token_hash, sealed, kek_id, created_by) VALUES ('B', 'INVITED', true, sha256('q'), 'x', 'k1', %s)", (u.id,))
         conn.execute("DELETE FROM partner")
 
