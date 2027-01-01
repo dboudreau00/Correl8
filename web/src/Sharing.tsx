@@ -625,10 +625,10 @@ function Take({
   return (
     <Action
       doIt={async () => {
-        // A few hundred at a time: everybody else's work waits while they are written.
+        // A hundred at a time: everybody else's work waits while they are written.
         const got: T.ShareTaken = { taken: [], refused: [] }
-        for (let i = 0; i < keys.length; i += 200) {
-          const body = { keys: keys.slice(i, i + 200), number: t.theirs!.number, replace }
+        for (let i = 0; i < keys.length; i += 100) {
+          const body = { keys: keys.slice(i, i + 100), number: t.theirs!.number, replace }
           const part = await decide<T.ShareTaken>(at(t) + '/take', body)
           got.taken.push(...part.taken)
           got.refused.push(...part.refused)

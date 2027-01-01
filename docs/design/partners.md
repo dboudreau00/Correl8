@@ -40,15 +40,18 @@ There is no server in the middle. Each pair of firms connects, and each firm see
 
 1. A's administrator presses **Connect a firm**. Correl8 makes an **invitation** (A's address, A's key fingerprint and an access token) and, apart from it, a
    **shared secret** of 160 bits. Both are shown once. They go to B by two different channels, and lapse after seven days.
-2. B's administrator pastes both. B's Correl8 calls A. The answer can only come from somebody who holds the secret, so a false invitation fails here.
-3. A's administrator sees who joined and compares the fingerprint with B by another channel. Only after **Confirm** does anything flow.
+2. B's administrator pastes both. B's Correl8 calls A. The answer can only come from somebody who holds the secret, so a false invitation fails here. In the same
+   exchange both sides make a one-time key (X25519). Each signs its own signing key, the other's, both one-time keys and the address, so nobody can stand in between
+   with an invitation that was passed on.
+3. **Both** administrators compare the other's fingerprint by another channel, and each presses **Confirm**. Until both have, nothing flows.
 
-The token says which connection a call belongs to. The secret is never sent. From it both sides derive two keys, one for each direction, and every call
-and every answer is sealed with AES-256-GCM over the path, the time and a number used once. That is on top of HTTPS, which is required: a proxy that opens
+The token says which connection a call belongs to. The secret is never sent, and after joining it opens nothing: what the two sides keep is made from it and from the
+one-time keys, which are thrown away. From that come two keys, one for each direction, and every call and every answer is sealed with AES-256-GCM over the path, the time and a number used once. That is on top of HTTPS, which is required: a proxy that opens
 TLS on the way still reads nothing. A call more than five minutes off, or seen before, is refused.
 
 States are also signed with the installation's signing key, the one on its reports, and the other side pins that key when it connects. If it changes, nothing is
-accepted until an administrator has compared the new fingerprint.
+accepted until an administrator has compared the new fingerprint. That holds for a renewal too: a key that was compared is never replaced by one that was not. Every
+call proves that the caller holds the key it signs with.
 
 **Renew** makes a new token and secret for the same connection. **Pause** stops both directions. **End** destroys the token and the secret here; what was shared stays.
 
@@ -94,16 +97,21 @@ adequate**, with a reason.
 Every decision carries the number of the statement that was on the screen. If the partner has sent something since, nothing happens and the page says so: nobody
 accepts words they have not read.
 
-What we answer is sent when somebody presses Send, never before. The other side sees which of its entries were added and which were denied, and why. An
+What we answer is sent when somebody presses Send, never before. Until then the share stays on the list, marked **Not sent**. The other side sees which of its entries were added and which were denied, and why. An
 objection to ours asks for an answer: change it yourself, or **Keep ours**. That is remembered, sent, and not asked again unless the objection changes.
+
+The preview marks what is new to them and lists what they will no longer have from us. A share we closed stays closed, whatever they send, until somebody here opens it again.
 
 ## Taking something in
 
 An entry that is taken becomes ours, and rests on a text that says who told us what and when. That text is a possible, like any other material, until somebody
-judges it. A claim comes in **without a grade**: the partner's grade is written in the text, and ours has to be earned here.
+judges it, and it cannot be deleted while the entry that rests on it is there. Nothing of ours is replaced unless somebody chooses **Use theirs** for that one entry. A claim comes in **without a grade**: the partner's grade is written in the text, and ours has to be earned here.
 
 **One origin counts once.** Each entry carries the firm it began with. Everything that began with one firm shares one source group here, whoever passed it on. So if A tells B,
 and B tells C, and A tells C as well, C has one source and not two. Something that began with us comes back marked as ours and cannot be taken as support.
+
+Where an entry began is believed only when the firm it names told us the same itself. Otherwise it counts as the word of whoever sent it. A firm stays one source after it changes its
+key. What was ever taken from a partner is written down for good (`share_told`), so rewording it, merging the profile or denying a later version does not make it ours to pass on.
 
 ## What could go wrong
 
@@ -116,7 +124,9 @@ and B tells C, and A tells C as well, C has one source and not two. Something th
 | A false partner | The secret, then the fingerprint compared by people, then the pinned key |
 | They change what they say while somebody here is deciding | A decision names the statement it was made on, and is refused when there is a newer one |
 | A message is repeated, lost or late | States are numbered and whole. The newest counts, and an old one changes nothing |
-| We restore an older backup | The partner says which number it has, and ours goes on after it |
+| We restore an older backup | Sharing is off afterwards until the master administrator allows it. Each side says which number it has and its hash, and what was lost is sent again |
+| Something was released, and its label was raised before it was fetched | Label, choice and withdrawal are checked again at the moment of delivery |
+| A partner answers slowly, or without end | Each call has one time limit in all, a partner gets about a minute of the worker, and nothing large is read before the caller is known |
 | Somebody here shares what they should not | The label limit, the sections that never leave, the list of what is sent, the fresh code, a row in the ledger for each state, and the alert for many exports |
 | Withdrawing what was shared | The other side is told and shows it. We cannot make another firm delete anything, and the screen says so before the first release |
 

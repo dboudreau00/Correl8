@@ -417,8 +417,9 @@ def test_what_was_removed_again_is_not_told_to_them_as_added(pair):
     assert answer is None or answer["decision"] != "TAKEN", answer
 
 
-def test_the_record_of_adding_and_denying_says_how_many(pair):
+def test_the_record_of_adding_and_denying_says_how_many(pair, monkeypatch):
     a, b = pair
+    monkeypatch.setattr(sharing, "TAKE_AT_ONCE", 250)           # more than the record lists by name
     pa = _actor(a)
     with a.tx() as conn:
         from correl8 import profiles

@@ -849,6 +849,16 @@ def test_the_preview_says_what_is_new_to_them_and_what_they_lose(pair):
     assert a.good("GET", f"/sharing/{tid}/preview")["dropped"] == []
 
 
+def test_a_new_profile_can_begin_with_more_entries_than_are_added_in_one_go(pair, monkeypatch):
+    a, b = pair
+    tid = _share(a, _actor(a))
+    keys = [r["key"] for r in _rows(b, tid).values() if r["cells"][0]["entry"]]
+    monkeypatch.setattr(sharing, "TAKE_AT_ONCE", 1)
+    got = _decide(b, tid, "profile", {"subject_basis": "Shared by a partner, and active here.", "keys": keys})
+    assert len(keys) > 1 and not [r for r in got["refused"] if "at a time" in r["why"]]
+    assert set(got["taken"]) | {r["key"] for r in got["refused"]} >= set(keys)
+
+
 def test_a_paused_firm_is_named_and_nothing_is_prepared_for_it(pair):
     a, _ = pair
     pa = _actor(a)

@@ -14,6 +14,9 @@ package built in answer: `backup`, `evidence`, `audit`, `money`, `ease`. Three v
 
 **Version 0.3.0** added sharing between firms, off until a firm allows it (`docs/design/partners.md`). It was tried with three installations over HTTPS.
 
+**Version 0.4.0** limits each connection to the actors and groups that were chosen for it, and closes what five security reviews and three reviews by first-time users found in sharing.
+The reviewers' tests are `tests/test_review_*.py`.
+
 **Checked:** the test suite, on a real Postgres 16 and a real MinIO with object lock; the "done when" of each phase; the compose stack, driven over HTTP by CI at every change; the portal, in
 Chromium, on its mock and on the real server. Two rounds of review tried to break it, and what they found is closed, each with a test.
 

@@ -52,7 +52,7 @@ which the backend serves at `/`. The contract is shared with the backend: change
 | Events | `/events` | everyone |
 | Evidence | `/evidence` | everyone. Badge: possibles waiting |
 | Reports | `/reports` | everyone. Badge: reviews waiting for me |
-| Sharing | `/sharing` | everyone while the firm shares, and administrators always. Badge: shared profiles with something to decide |
+| Sharing | `/sharing` | everyone while the firm shares, and administrators always. Badge: shared profiles with something to decide or to send |
 | Users | `/users` | admin |
 | Activity | `/activity` | admin, reviewer |
 | Settings | `/settings` | everyone; most tabs are admin only |

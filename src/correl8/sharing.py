@@ -52,8 +52,8 @@ BODY, PICTURES = 2 * 1024 * 1024, 10 * 1024 * 1024
 #: New threads one partner may start in a day, states in one call, and how much of theirs is kept in a day: nothing of it is ever deleted.
 NEW_A_DAY, AT_ONCE, A_DAY = 500, 200, 256 * 1024 * 1024
 _UNNAMED = "Unnamed subject"
-#: The most entries added in one go.
-TAKE_AT_ONCE = 250
+#: The most entries added in one go: about a second, for which everybody else's ledger rows wait.
+TAKE_AT_ONCE = 100
 #: More pictures than this in one statement are none: no profile has them, and each one costs time here.
 PICTURES_A_STATE = 50
 #: A partner we can call is called this often, and at once after a release.

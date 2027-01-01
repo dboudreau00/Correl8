@@ -249,12 +249,13 @@ def new_profile(user: Who, id: UUID, body: NewFrom):
     with transaction() as conn:
         pid = sharing.new_profile(conn, user, id, **body.model_dump(exclude={"keys"}))
     got = {"taken": [], "refused": []}
-    if body.keys:
+    for i in range(0, len(body.keys), sharing.TAKE_AT_ONCE):
         try:
             with transaction() as conn:
-                got = sharing.take(conn, user, id, body.keys, number=body.number)
+                part = sharing.take(conn, user, id, body.keys[i:i + sharing.TAKE_AT_ONCE], number=body.number)
         except Refused as exc:
-            got = {"taken": [], "refused": [{"key": "", "what": "What you chose", "why": " ".join([exc.message, *exc.reasons])[:1000]}]}
+            part = {"taken": [], "refused": [{"key": "", "what": "What you chose", "why": " ".join([exc.message, *exc.reasons])[:1000]}]}
+        got = {k: got[k] + part[k] for k in got}
     return ok({"profile_id": pid} | got)
 
 
