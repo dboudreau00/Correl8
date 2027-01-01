@@ -421,11 +421,7 @@ function Row({
         )}
         {x.what === 'text' && (
           <label>
-            <input
-              type="checkbox"
-              checked={x.written}
-              onChange={(e) => set({ written: e.target.checked })}
-            />
+            <input type="checkbox" checked={x.written} onChange={(e) => set({ written: e.target.checked })} />
             Written by this actor
           </label>
         )}

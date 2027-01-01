@@ -25,16 +25,16 @@ async function fresh(p: Page, name: string, tab = 'overview') {
 }
 const page = (p: Page, id: string) => get<T.ProfilePage>(p, '/profiles/' + id)
 const pasteInto = (p: Page, label: string, text: string) =>
-  p
-    .getByLabel(label, { exact: true })
-    .evaluate((el, text) => {
-      const d = new DataTransfer()
-      d.setData('text', text)
-      if (el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }))) {
-        ;(el as HTMLTextAreaElement).focus()
-        document.execCommand('insertText', false, text)
-      }
-    }, text)
+  p.getByLabel(label, { exact: true }).evaluate((el, text) => {
+    const d = new DataTransfer()
+    d.setData('text', text)
+    if (
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }))
+    ) {
+      ;(el as HTMLTextAreaElement).focus()
+      document.execCommand('insertText', false, text)
+    }
+  }, text)
 const post = [
   'Hello all, back after a long break.',
   'Selling seats on three panels, ask for a price.',
@@ -147,7 +147,11 @@ test('a crew list on an actor takes a group name, and a line that does not read 
   await p.getByLabel('Why?').fill('Posted by the crew itself')
   const judged = p.waitForRequest('**/state')
   await create.click()
-  expect((await judged).postDataJSON()).toEqual({ state: 'LINKED', relevance: 'MODERATE', reason: 'Posted by the crew itself' })
+  expect((await judged).postDataJSON()).toEqual({
+    state: 'LINKED',
+    relevance: 'MODERATE',
+    reason: 'Posted by the crew itself',
+  })
   await expect(p).toHaveURL(new RegExp(id + '\\?tab=groups'))
 })
 test('ticked possibles are linked with one reason, by mouse and by keyboard', async ({ page: p }) => {
@@ -340,7 +344,9 @@ test('one reason serves what was not assessed, and the reviewer sees what approv
   await btn(ask, 'Submit for review').click()
   await expect(p.locator('h1')).toHaveText('Version 1')
   // What was signed past stands under Overrides and not among the open requirements as well.
-  await expect(p.locator('.panel', { hasText: 'Requirements' }).locator('.gate')).toHaveText([/Second reviewer/i])
+  await expect(p.locator('.panel', { hasText: 'Requirements' }).locator('.gate')).toHaveText([
+    /Second reviewer/i,
+  ])
   const open = p.locator('.panel', { hasText: 'Not covered by approval' })
   await expect(open).toContainText('A claim is reviewed by somebody who did not grade it.')
   const r = await browser.newPage()
@@ -362,15 +368,19 @@ test('one reason serves what was not assessed, and the reviewer sees what approv
   await expect(which.getByLabel('Actor profile')).toBeChecked()
   await which.getByLabel('One-page summary').check()
   await which.getByLabel(/STIX/).check()
-  await r.route(
-    '**/reports',
-    (route) =>
-      route.request().postData()?.includes('STIX')
-        ? route.fulfill({
-            status: 409,
-            json: { error: { code: 'conflict', message: 'This version cannot be exported as STIX.', reasons: ['Its label is too strict.'] } },
-          })
-        : route.fallback(),
+  await r.route('**/reports', (route) =>
+    route.request().postData()?.includes('STIX')
+      ? route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: 'conflict',
+              message: 'This version cannot be exported as STIX.',
+              reasons: ['Its label is too strict.'],
+            },
+          },
+        })
+      : route.fallback(),
   )
   await btn(which, 'Create 3 reports').click()
   await expect(which.getByRole('alert')).toContainText('1 of 3 could not be made')
@@ -431,7 +441,14 @@ test('help is one key away, except where a question mark is being typed', async 
   await expect(p.getByRole('dialog')).toHaveCount(0)
   await p.keyboard.press('?')
   await expect(p.locator('h1')).toHaveText('Help')
-  for (const word of ['Possible', 'Sealed', 'Ceiling', 'Second reviewer', 'TLP:AMBER+STRICT', 'Completely reliable'])
+  for (const word of [
+    'Possible',
+    'Sealed',
+    'Ceiling',
+    'Second reviewer',
+    'TLP:AMBER+STRICT',
+    'Completely reliable',
+  ])
     await expect(p.locator('main')).toContainText(word)
   await expect(p.locator('.shortcuts')).toContainText('Rule it out, or all that are ticked')
   await p.getByRole('button', { name: /^User menu/ }).click()
@@ -497,13 +514,20 @@ test('a claim rests on evidence from the moment it is written', async ({ page: p
   await expect(p.locator('.claim .rests')).toContainText('The offer itself')
   await expect(btn(p.locator('.claim'), 'Grade')).toBeVisible()
 })
-test('the grade of a source is a click away the next time, and how sure somebody is never is', async ({ page: p }) => {
+test('the grade of a source is a click away the next time, and how sure somebody is never is', async ({
+  page: p,
+}) => {
   await login(p)
   const id = await fresh(p, 'same_source')
   const item = await send(p, `/profiles/${id}/items/text`, { body: 'Their own advertisement' })
   await send(p, `/items/${item.id}/state`, { state: 'LINKED', relevance: 'HIGH', reason: 'Their own words' })
   for (const label of ['Role', 'Price'])
-    await send(p, `/profiles/${id}/claims`, { section: 'OVERVIEW', label, value: 'Sells seats', item_ids: [item.id] })
+    await send(p, `/profiles/${id}/claims`, {
+      section: 'OVERVIEW',
+      label,
+      value: 'Sells seats',
+      item_ids: [item.id],
+    })
   await p.reload()
   const claim = (label: string) => p.locator('.claim', { hasText: label }),
     ask = p.getByRole('dialog')
@@ -530,12 +554,19 @@ test('the grade of a source is a click away the next time, and how sure somebody
     Array(2).fill(['LOW', 'C', '3', 'SELF_CLAIM', 'They say so themselves']),
   )
 })
-test('a tie that still has to be graded is graded where the bar leads, or on the tie itself', async ({ page: p }) => {
+test('a tie that still has to be graded is graded where the bar leads, or on the tie itself', async ({
+  page: p,
+}) => {
   await login(p)
   const id = await fresh(p, 'tie_to_grade'),
     item = await send(p, `/profiles/${id}/items/text`, { body: 'The staff page' })
   await send(p, `/items/${item.id}/state`, { state: 'LINKED', relevance: 'HIGH', reason: 'Their own page' })
-  await send(p, `/profiles/${id}/claims`, { section: 'GROUPS', label: 'Is a member of', value: 'Tin Kestrel', item_ids: [item.id] })
+  await send(p, `/profiles/${id}/claims`, {
+    section: 'GROUPS',
+    label: 'Is a member of',
+    value: 'Tin Kestrel',
+    item_ids: [item.id],
+  })
   await p.goto('/actors/' + id + '?tab=groups')
   await btn(p, 'Claims graded').click()
   await expect(p.locator('[data-step=claims_graded]')).toBeFocused()
@@ -629,7 +660,10 @@ test('the new screens hold at both widths, in both themes', async ({ page: p }) 
     purpose: 'ACTOR',
     include_identity: true,
     request_review: true,
-    overrides: ['groups', 'typing_signature', 'behaviour', 'ideology'].map((gate) => ({ gate, reason: 'Not in scope here' })),
+    overrides: ['groups', 'typing_signature', 'behaviour', 'ideology'].map((gate) => ({
+      gate,
+      reason: 'Not in scope here',
+    })),
   })
   const check = async (what: string) => {
     for (const theme of ['light', 'dark']) {
@@ -641,7 +675,9 @@ test('the new screens hold at both widths, in both themes', async ({ page: p }) 
         broken.push([what, theme, v.id, v.nodes[0].target, v.nodes[0].failureSummary].join(' '))
     }
     const over = await p.evaluate(() =>
-      [document.documentElement, ...document.querySelectorAll('dialog[open]')].map((e) => e.scrollWidth - e.clientWidth),
+      [document.documentElement, ...document.querySelectorAll('dialog[open]')].map(
+        (e) => e.scrollWidth - e.clientWidth,
+      ),
     )
     if (over.some((n) => n > 0)) broken.push(what + ' is too wide')
   }

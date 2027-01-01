@@ -59,8 +59,8 @@ export function JudgeMany({
       </ul>
       {left > 0 && (
         <p className="warning">
-          {left} of the ticked {left === 1 ? 'is' : 'are'} left out: still being read, or a file that no longer
-          matches its hash.
+          {left} of the ticked {left === 1 ? 'is' : 'are'} left out: still being read, or a file that no
+          longer matches its hash.
         </p>
       )}
       <Form
@@ -75,11 +75,14 @@ export function JudgeMany({
             for (const [n, i] of rows.entries()) {
               go(n)
               try {
-                const r = await request<{ item: T.ItemCard; lowered: string[] }>('/items/' + i.id + '/state', {
-                  state: states[action],
-                  reason: v.reason,
-                  ...(v.relevance && { relevance: v.relevance }),
-                })
+                const r = await request<{ item: T.ItemCard; lowered: string[] }>(
+                  '/items/' + i.id + '/state',
+                  {
+                    state: states[action],
+                    reason: v.reason,
+                    ...(v.relevance && { relevance: v.relevance }),
+                  },
+                )
                 learned(r.item)
                 lowered.push(...r.lowered)
               } catch (e) {
@@ -94,7 +97,9 @@ export function JudgeMany({
           void refresh()
           const done = rows.length - wrong.length
           if (done)
-            announce((action === 'Link' ? 'Linked ' : 'Ruled out ') + done + (done === 1 ? ' item' : ' items'))
+            announce(
+              (action === 'Link' ? 'Linked ' : 'Ruled out ') + done + (done === 1 ? ' item' : ' items'),
+            )
           if (lowered.length) announce('Confidence lowered for ' + [...new Set(lowered)].join(', '))
           if (wrong.length)
             throw {

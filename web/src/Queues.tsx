@@ -205,9 +205,7 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
         </div>
       ))}
       {action && <Decide i={action.i} action={action.what} close={() => set(undefined)} />}
-      {many && (
-        <JudgeMany rows={selected} action={many} judged={select} close={() => several(undefined)} />
-      )}
+      {many && <JudgeMany rows={selected} action={many} judged={select} close={() => several(undefined)} />}
       {!rows.length &&
         (back ? (
           <Empty>
@@ -455,11 +453,7 @@ function EventForm({ e, done }: { e?: T.EventDetail; done: (e: T.EventDetail) =>
             {!w.profile_id && (
               <label>
                 Name
-                <input
-                  value={w.name}
-                  maxLength={200}
-                  onChange={(x) => change(n, { name: x.target.value })}
-                />
+                <input value={w.name} maxLength={200} onChange={(x) => change(n, { name: x.target.value })} />
               </label>
             )}
             <label>
@@ -543,11 +537,7 @@ export function Events() {
           {['from', 'to'].map((k) => (
             <label key={k}>
               {k === 'from' ? 'From' : 'To'}
-              <input
-                type="date"
-                value={params[k] || ''}
-                onChange={(e) => change({ [k]: e.target.value })}
-              />
+              <input type="date" value={params[k] || ''} onChange={(e) => change({ [k]: e.target.value })} />
             </label>
           ))}
           <label>

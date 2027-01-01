@@ -14,7 +14,13 @@ export function firstSteps(
     items = seen.flatMap((a) => a.items).filter((i) => !i.purged_at && i.kind !== 'ANALYSIS'),
     page = seen[0] && (seen[0].profile.kind === 'GROUP' ? '/groups/' : '/actors/') + seen[0].profile.id,
     declared = settings.declarations.filter((d) => d.value && (!fresh || d.by?.id === user.id)).length,
-    step = (key: string, label: string, to: string, done: boolean, detail = '') => ({ key, label, detail, done, to })
+    step = (key: string, label: string, to: string, done: boolean, detail = '') => ({
+      key,
+      label,
+      detail,
+      done,
+      to,
+    })
   return {
     hidden: hidden.has(user.id),
     steps: [
@@ -79,4 +85,5 @@ export function firstSteps(
     ],
   }
 }
-export const putAway = (user: T.User, away: boolean) => void (away ? hidden.add(user.id) : hidden.delete(user.id))
+export const putAway = (user: T.User, away: boolean) =>
+  void (away ? hidden.add(user.id) : hidden.delete(user.id))

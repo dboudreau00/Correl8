@@ -15,8 +15,8 @@ const flow: [string, Slot][] = [
   [
     'Judge it',
     <>
-      <Link to="/evidence">Evidence</Link>, To judge. Link what is about them, rule out what is not. Tick several to judge them
-      together. Seal what a report will rest on: it is locked, and nobody can undo that.
+      <Link to="/evidence">Evidence</Link>, To judge. Link what is about them, rule out what is not. Tick
+      several to judge them together. Seal what a report will rest on: it is locked, and nobody can undo that.
     </>,
   ],
   [
@@ -35,9 +35,15 @@ const flow: [string, Slot][] = [
 const words: [string, Slot, string?][] = [
   ['Actor, group', 'Somebody, or a crew or brand, with a page of its own.'],
   ['Item', 'One piece of evidence: a picture, a chat, a dump, a file, a text or an address.'],
-  ['Possible', 'An item nobody has judged yet. It supports nothing and is deleted after its time unless somebody accepts it.'],
+  [
+    'Possible',
+    'An item nobody has judged yet. It supports nothing and is deleted after its time unless somebody accepts it.',
+  ],
   ['Linked', 'Somebody said how sure they are that it is about this actor, and why. It can support a claim.'],
-  ['Sealed', 'Linked, and locked in storage until a date. Administrators cannot undo it or shorten the lock.'],
+  [
+    'Sealed',
+    'Linked, and locked in storage until a date. Administrators cannot undo it or shorten the lock.',
+  ],
   ['Ruled out', 'Not about this actor. It supports nothing, and the reason stays on record.'],
   ['Claim', 'One statement about an actor, such as their role, that rests on items.'],
   ['Key judgement', 'A claim a reader has to see first. Reports open with these.'],
@@ -46,18 +52,40 @@ const words: [string, Slot, string?][] = [
     'How sure somebody is that a claim is true: low, moderate or high, with a grade for the source and one for the information, and a reason.',
     'grades',
   ],
-  ['Ceiling', 'The highest grade the evidence allows today. Losing evidence lowers a grade by itself; raising one is up to a person.'],
-  ['Strong identifier', 'One that points at a single holder, such as a key or an account number. A weak one can be reused or shared.'],
+  [
+    'Ceiling',
+    'The highest grade the evidence allows today. Losing evidence lowers a grade by itself; raising one is up to a person.',
+  ],
+  [
+    'Strong identifier',
+    'One that points at a single holder, such as a key or an account number. A weak one can be reused or shared.',
+  ],
   ['Tie', 'How two actors or groups are connected: member, affiliate, guarantor, rival.'],
-  ['Suggested', 'Found by the program and not by a person. Drawn with a dashed line until somebody accepts it.'],
-  ['Version', 'The profile frozen as it was on the day it was submitted. Reports are made from versions, never from the live page.'],
-  ['Second reviewer', 'Somebody other than the author who approves or returns a version. A claim is reviewed on its own, by somebody who did not grade it.'],
+  [
+    'Suggested',
+    'Found by the program and not by a person. Drawn with a dashed line until somebody accepts it.',
+  ],
+  [
+    'Version',
+    'The profile frozen as it was on the day it was submitted. Reports are made from versions, never from the live page.',
+  ],
+  [
+    'Second reviewer',
+    'Somebody other than the author who approves or returns a version. A claim is reviewed on its own, by somebody who did not grade it.',
+  ],
   ['Working copy', 'Made from unfinished work. Every page carries a watermark.'],
   ['Superseded', 'A report whose evidence has changed since. It can still be read, and says so.'],
   ['Custody log', 'Who added, opened, judged, sealed or exported an item, and when. It cannot be edited.'],
   ['Clearance', 'The highest label a person may open. What lies above it is not shown to them at all.'],
-  ['Restricted section', 'Behaviour, ideology and real identity. Each has to be opened for a person by an administrator.'],
-  ['TLP', 'The label that says how far something may travel. A report carries the strictest label inside it.', 'tlp'],
+  [
+    'Restricted section',
+    'Behaviour, ideology and real identity. Each has to be opened for a person by an administrator.',
+  ],
+  [
+    'TLP',
+    'The label that says how far something may travel. A report carries the strictest label inside it.',
+    'tlp',
+  ],
 ]
 const reach: Record<T.Tlp, string> = {
   CLEAR: 'No limit.',
@@ -135,9 +163,7 @@ export function Help() {
   return (
     <>
       <Heading
-        actions={
-          steps?.hidden && <Action doIt={() => putAway(false)}>Show the first steps on Home</Action>
-        }
+        actions={steps?.hidden && <Action doIt={() => putAway(false)}>Show the first steps on Home</Action>}
       >
         Help
       </Heading>

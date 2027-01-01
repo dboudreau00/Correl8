@@ -30,7 +30,11 @@ export function FirstSteps({ steps }: { steps: T.FirstSteps['steps'] }) {
     >
       <ol className="steps">
         {steps.map((s, n) => (
-          <li key={s.key} className={s.done ? 'done' : s === next ? 'next' : ''} aria-current={s === next ? 'step' : undefined}>
+          <li
+            key={s.key}
+            className={s.done ? 'done' : s === next ? 'next' : ''}
+            aria-current={s === next ? 'step' : undefined}
+          >
             <span className="tick" aria-hidden="true">
               {s.done ? '✓' : n + 1}
             </span>

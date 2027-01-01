@@ -70,7 +70,8 @@ function useIdentifiers(
     act = useAction(),
     [held, hold] = useState<string[]>([]), // what kept it from being created the last time
     // Their name alone on a line is the name this profile has already.
-    plain = (line: string) => said(line) || line.replace(/^@/, '').toLowerCase() === name.trim().toLowerCase(),
+    plain = (line: string) =>
+      said(line) || line.replace(/^@/, '').toLowerCase() === name.trim().toLowerCase(),
     hits = read?.hits ?? [],
     // Text that was brought here with its identifiers known is on record where it came from.
     keeping = pasted(text) && (kept ?? !(given.length && text === initial)),
