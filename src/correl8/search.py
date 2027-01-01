@@ -5,7 +5,7 @@ import re
 from dataclasses import replace
 from types import SimpleNamespace
 
-from correl8 import access, ledger, ownership, payments, views
+from correl8 import access, forums, ledger, ownership, payments, views
 from correl8 import identifiers as ids
 from correl8.accounts import User
 from correl8.db import Conn, all_rows
@@ -80,7 +80,7 @@ def everything(conn: Conn, user: User, q: str) -> dict:
     from correl8 import events, items, profiles
     q = (q or "").strip()
     if not q:
-        return {"profiles": [], "events": [], "items": [], "identifiers": [],
+        return {"profiles": [], "events": [], "items": [], "identifiers": [], "forums": [],
                 "totals": {"actors": 0, "groups": 0, "events": 0, "items": 0}}
     if len(q) > 200:
         raise invalid("Search for up to 200 characters. Use Paste anything for longer text.")
@@ -92,6 +92,6 @@ def everything(conn: Conn, user: User, q: str) -> dict:
     hits = _hits(conn, user, q)
     if material["rows"]:
         ledger.record(conn, user, "EVIDENCE_SEARCHED", shown=len(material["rows"]))
-    return {"profiles": who, "events": happened["rows"], "items": material["rows"], "identifiers": hits,
+    return {"profiles": who, "events": happened["rows"], "items": material["rows"], "identifiers": hits, "forums": forums.find(conn, user, [q]),
             "totals": {"actors": found.get("INDIVIDUAL", 0), "groups": found.get("GROUP", 0), "events": happened["total"],
                        "items": material["total"]}}

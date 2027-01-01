@@ -19,7 +19,7 @@ ATTEMPTS, STUCK = 3, "30 minutes"
 #: Seconds to wait when the file reader or storage is away: longer each time, and a little under two hours in all.
 PAUSES = (15, 30, 60, 120, 240, 480) + (900,) * 6
 #: Modules whose import registers handlers.
-MODULES = ("correl8.items", "correl8.capture", "correl8.upkeep", "correl8.sharing")
+MODULES = ("correl8.items", "correl8.capture", "correl8.links", "correl8.upkeep", "correl8.sharing")
 #: A job that has run this long is said on the Health page: nothing reads a file for ten minutes.
 LONG = "10 minutes"
 #: What a running job holds for as long as its worker lives: a lock on this number, made from the job's id.

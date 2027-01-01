@@ -145,6 +145,12 @@ def make(type_: str, value: str) -> Found | None:
     return Found(type_, value.strip(), norm, t.is_strong) if norm and _valid(type_, norm) else None
 
 
+def on_forum(found: Found, forum: str) -> Found:
+    """A forum's user ID as compared. 4242 on one forum is not 4242 on another, so the forum is part of it (0029 does the same)."""
+    name = " ".join((forum or "").split()).lower()
+    return replace(found, norm=f"{name} {found.norm}") if found.type == "FORUM_UID" and name else found
+
+
 def handle(value: str) -> str:
     """A handle as compared: case, width and spacing folded."""
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip().lstrip("@").lower()

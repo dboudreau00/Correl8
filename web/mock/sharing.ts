@@ -48,7 +48,7 @@ const birch = firm('Birch Research', 2),
   cedar = firm('Cedar Team', 3, { url: '', calls: 'THEY', most: 'GREEN' }),
   firms = [birch, cedar, firm('Rowan Trust', 4, { state: 'WAITING', most: null, confirmed_at: null, last_ok_at: null })]
 
-const kinds: T.ShareType[] = ['alias', 'id', 'status', 'summary', 'role', 'language', 'claim', 'event', 'tie', 'picture']
+const kinds: T.ShareType[] = ['alias', 'id', 'forum', 'status', 'summary', 'role', 'language', 'claim', 'event', 'tie', 'picture']
 const entry = (type: T.ShareType, value: string, more: Partial<T.ShareEntry> = {}): T.ShareEntry => {
   const one = ['status', 'summary'].includes(type)
   return {

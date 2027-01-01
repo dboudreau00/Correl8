@@ -48,6 +48,7 @@ import {
   urlFor,
   Why,
 } from './core'
+import { StillThere } from './Forums'
 import { ActivityLink } from './Audit'
 import { Browse, useIntake } from './Intake'
 import { Custody, DeleteItem, GoingSoon, moment, occurred, Receipt, Repair, TimeFields, Trash } from './Kept'
@@ -1532,6 +1533,7 @@ function Content({
               <Copy text={d.source_url} />
             </div>
           )}
+          {d.source_url && <StillThere d={d} />}
           {d.description && d.kind !== 'LINK' && <p className="pre">{d.description}</p>}
           <Picture d={d} />
           {d.text && !d.chat && (

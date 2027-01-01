@@ -14,13 +14,13 @@ from correl8 import access, alerts, claims, ledger, ownership, policy, views, wh
 from correl8.accounts import TLP, User
 from correl8.db import Conn, Jsonb, all_rows, one, value
 from correl8.errors import Refused, conflict, invalid, not_found
-from correl8.identifiers import COMMON_HANDLES, TYPES, Found, handle, make
+from correl8.identifiers import COMMON_HANDLES, TYPES, Found, handle, make, on_forum
 from correl8.vocab import LABELS, MOTIVATIONS
 
 KINDS = ("INDIVIDUAL", "GROUP")
 VISIBILITY = ("TEAM", "RESTRICTED")
 SORTS = ("updated", "name", "last_seen", "completeness")
-TABLES = ("identifiers", "claims", "evidence", "timeline", "relationships", "payments", "indicators")
+TABLES = ("identifiers", "claims", "evidence", "timeline", "relationships", "payments", "indicators", "forums")
 #: Completeness is worked out per profile, so sorting or filtering by it is refused above this many matches.
 COMPLETENESS_CAP = 10_000
 EXPORT_CAP = 5000
@@ -52,6 +52,8 @@ _PLACES = (
     ("account", "x.value || CASE WHEN x.held_by = 'ACTOR' THEN '' ELSE ', not their own' END AS what, x.type", "{label} {what}", f"{_held('x')} AND (x.norm ILIKE %(nlike)s OR x.value ILIKE %(like)s)"),
     ("payment", "coalesce(x.txid, x.to_value, x.from_value) AS what", "payment {what}",
      "x.removed_at IS NULL AND x.classification <= %(clearance)s::tlp AND (x.txid ILIKE %(like)s OR x.from_value ILIKE %(like)s OR x.to_value ILIKE %(like)s)"),
+    ("forum_account", "'' AS what", "a forum account", """x.removed_at IS NULL AND EXISTS (SELECT 1 FROM forum_sighting s WHERE s.account_id = x.id AND s.removed_at IS NULL
+        AND s.classification <= %(clearance)s::tlp AND (s.uid_norm ILIKE %(nlike)s OR s.handle_norm ILIKE %(nlike)s OR s.url ILIKE %(like)s OR x.forum ILIKE %(like)s))"""),
     ("note", "'' AS what", "a note", "x.deleted_at IS NULL AND x.body ILIKE %(like)s"),
     ("claim", "x.label AS what", "claim “{what}”",
      f"x.withdrawn_at IS NULL AND {_claim_seen('x')} AND (x.label ILIKE %(like)s OR x.value ILIKE %(like)s)"),
@@ -502,6 +504,7 @@ def _insert_account(conn: Conn, user: User, profile_id, found: Found, *, platfor
                    access.params(user, item=item_id, id=profile_id, elsewhere=elsewhere)) if item_id else "CLEAR"
     if source is None:
         raise not_found("That item")
+    found = on_forum(found, platform)
     given = {"platform": platform.strip(), "value": found.value, "control": control, "first_seen": first_seen, "last_seen": last_seen,
              "note": note.strip(), "item_id": item_id, "created_by": user.id, "strong": strong, "held_by": held_by, "holder": holder,
              "cluster": ownership.label(cluster)}
@@ -580,6 +583,10 @@ def change_account(conn: Conn, user: User, account_id, changes: dict) -> dict:
     if "control" in new and new["control"] not in LABELS["control"]:
         raise invalid("Say whether the account is claimed, observed or confirmed.")
     new = {k: v for k, v in new.items() if v != row[k]}
+    if row["type"] == "FORUM_UID" and "platform" in new:
+        new["norm"] = on_forum(make(row["type"], row["value"]), new["platform"]).norm
+        if value(conn, "SELECT 1 FROM account WHERE profile_id = %s AND type = 'FORUM_UID' AND norm = %s AND id <> %s", (row["profile_id"], new["norm"], row["id"])):
+            raise conflict(f"User ID {row['value']} on {new['platform'] or 'a forum that is not named'} is on this profile already.")
     if new:
         _seen_dates(new.get("first_seen", row["first_seen"]), new.get("last_seen", row["last_seen"]))
         conn.execute(f"UPDATE account SET {', '.join(f'{k} = %({k})s' for k in new)} WHERE id = %(id)s", new | {"id": row["id"]})
@@ -698,7 +705,18 @@ def _item_rows(conn: Conn, user: User, profile_id) -> list[dict]:
 def page(conn: Conn, user: User, profile_id) -> dict:
     """ProfilePage."""
     p = access.open_profile(conn, user, profile_id)
-    from correl8 import attribution, behaviour, gates, groups, payments, reports, sharing, versions, workspace
+    from correl8 import (
+        attribution,
+        behaviour,
+        forums,
+        gates,
+        groups,
+        payments,
+        reports,
+        sharing,
+        versions,
+        workspace,
+    )
     pid = p["id"]
     creator = value(conn, "SELECT name FROM app_user WHERE id = %s", (p["created_by"],))
     profile = cards(conn, user, [pid])[0] | {
@@ -717,6 +735,7 @@ def page(conn: Conn, user: User, profile_id) -> dict:
         "claims": [views.claim(c) for c in groups.named(conn, user, claims.for_profile(conn, user, pid, content))],
         "relationships": groups.for_profile(conn, user, pid),
         "payments": payments.for_profile(conn, user, pid),
+        "forums": forums.for_profile(conn, user, pid),
         "notes": workspace.notes(conn, pid),
         "tasks": workspace.tasks_of(conn, user, pid),
         "assessments": behaviour.assessments(conn, pid, user),
@@ -752,7 +771,7 @@ def timeline(conn: Conn, user: User, profile_id) -> list[dict]:
 
 
 def _timeline(conn: Conn, user: User, pid) -> list[dict]:
-    from correl8 import events, groups, payments, workspace
+    from correl8 import events, forums, groups, payments, workspace
     out: list[tuple] = []
 
     def add(at, kind, title, detail, type_, id_, confidence=None, suggested=False) -> None:
@@ -782,6 +801,8 @@ def _timeline(conn: Conn, user: User, pid) -> list[dict]:
             ("First seen" if a["first_seen"] else "Added to the profile") + also, "account", a["id"])
     for at, title, detail, id_, counts, made in payments.timeline(conn, user, pid):
         add(at or made, "PAYMENT", title, detail if at else f"When it was paid is not known. {detail}".strip(), "payment", id_, suggested=not counts)
+    for at, title, detail, id_, counts in forums.timeline(conn, user, pid):
+        add(at, "FORUM", title, detail, "forum_account", id_, suggested=not counts)
     for r in groups.for_profile(conn, user, pid):
         confidence = r["claim"]["confidence"] if r["claim"] else None
         title = f"{r['label'][:1].upper()}{r['label'][1:]} {r['other']['name']}"
@@ -798,9 +819,9 @@ def _timeline(conn: Conn, user: User, pid) -> list[dict]:
     return [entry for _, entry in sorted(out, key=placed, reverse=True)]
 
 
-def _shown(table: str, alias: str, *conditions: str, join: str = "") -> str:
+def _shown(table: str, alias: str, *conditions: str, join: str = "", of: str = "") -> str:
     """Those of `ids` in a table whose rows belong to a profile, where that profile may be opened and the rest holds."""
-    return f"""SELECT {alias}.id FROM {table} {alias} {join} JOIN profile p ON p.id = {alias}.profile_id
+    return f"""SELECT {alias}.id FROM {table} {alias} {join} JOIN profile p ON p.id = {of or alias}.profile_id
                 WHERE {alias}.id = ANY(%(ids)s::uuid[]) AND {" AND ".join((access.VISIBLE, *conditions))}"""
 
 
@@ -824,6 +845,11 @@ _MAY_OPEN = {
                                AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(x.inputs) t JOIN item i ON i.id = t.value::uuid
                                                 WHERE i.classification > %(clearance)s::tlp)""",
     "payment": _shown("payment", "x", _CLEARED),
+    "forum_account": _shown("forum_account", "x", "EXISTS (SELECT 1 FROM forum_sighting s WHERE s.account_id = x.id AND s.classification <= %(clearance)s::tlp)"),
+    "forum_sighting": _shown("forum_sighting", "x", _CLEARED, join="JOIN forum_account fa ON fa.id = x.account_id", of="fa"),
+    "forum_link": _shown("forum_link", "x", """NOT EXISTS (SELECT 1 FROM forum_sighting s WHERE s.id IN (x.before_id, x.after_id) AND s.classification > %(clearance)s::tlp)""",
+                         join="JOIN forum_account fa ON fa.id = x.account_id", of="fa"),
+    "forum_remark": "SELECT x.id FROM forum_remark x WHERE x.id = ANY(%(ids)s::uuid[]) AND x.classification <= %(clearance)s::tlp",
     "indicator": _shown("indicator", "x", _WITH_CLAIM),
     "motivation": _shown("motivation", "x", _WITH_CLAIM),
     "hypothesis": _shown("hypothesis", "x", "(NOT x.names_person OR 'IDENTITY' = ANY(%(sections)s))"),
@@ -950,7 +976,7 @@ def export(conn: Conn, user: User, profile_id, table: str):
     """One table of a profile as CSV."""
     p = access.open_profile(conn, user, profile_id)
     if table not in TABLES:
-        raise invalid("Choose identifiers, claims, evidence, timeline, relationships, payments or indicators.")
+        raise invalid("Choose identifiers, claims, evidence, timeline, relationships, payments, indicators or forums.")
     from correl8 import exports, gates
     gates.need_intact(conn, p["id"])
     header, rows = _table(conn, user, p["id"], table)
@@ -970,6 +996,9 @@ def _table(conn: Conn, user: User, pid, table: str) -> tuple[list[str], list[lis
     elif table == "payments":
         from correl8 import payments
         header, rows = payments.HEADER, payments.table(conn, user, pid)
+    elif table == "forums":
+        from correl8 import forums
+        header, rows = forums.HEADER, forums.table(conn, user, pid)
     elif table == "indicators":
         from correl8 import indicators
         header, rows = indicators.HEADER, indicators.table(conn, user, pid, accounts_of(conn, user, pid))
@@ -1116,7 +1145,7 @@ def set_access(conn: Conn, user: User, profile_id, people: list[dict]) -> dict:
 # -- merging and splitting ------------------------------------------------------------------------------------
 
 #: Tables whose rows go from one profile to another as they are.
-_WHOLE = ("item", "payment", "claim", "note", "task", "indicator", "motivation", "hypothesis", "import_batch", "external_ref", "share_thread")
+_WHOLE = ("item", "payment", "forum_account", "claim", "note", "task", "indicator", "motivation", "hypothesis", "import_batch", "external_ref", "share_thread")
 
 
 def _returned(conn: Conn, sql: str, params: dict, column: str = "id") -> list:
@@ -1288,8 +1317,8 @@ def _untouched(conn: Conn, m: dict) -> bool:
 
 def undo_merge(conn: Conn, user: User, merge_id) -> None:
     """Moves back exactly the rows the merge recorded, where they are still on the winner."""
+    from correl8 import forums, payments
     from correl8 import items as items_mod
-    from correl8 import payments
     access.need_writer(user)
     access.need_fresh(user)
     m = one(conn, "SELECT * FROM profile_merge WHERE id = %s", (merge_id,))
@@ -1346,6 +1375,7 @@ def undo_merge(conn: Conn, user: User, merge_id) -> None:
     claims.supersede(conn, user, claim_ids=moved["claim"], item_ids=items, profile_id=winner["id"] if both else None, why="a merge was undone")
     _drop_stances(conn, user, [winner["id"], loser["id"]])
     payments.follow(conn, user, winner["id"], loser["id"], items, "a merge was undone")
+    forums.follow(conn, user, winner["id"], loser["id"], items, "a merge was undone")
     items_mod.end_parted(conn, user, [*items, *(i for i, _ in moved["speaker"])], "a merge was undone")
     # The label goes back down only if nothing was written under the higher one since.
     if untouched:
@@ -1364,8 +1394,8 @@ def undo_merge(conn: Conn, user: User, merge_id) -> None:
 def split(conn: Conn, user: User, profile_id, *, display_name: str, subject_basis: str, alias_ids=(), account_ids=(), item_ids=(),
           claim_ids=()) -> dict:
     """The chosen rows move to a new profile with the same label, visibility, owner and access as the one they left."""
+    from correl8 import forums, payments
     from correl8 import items as items_mod
-    from correl8 import payments
     access.need_writer(user)
     access.need_fresh(user)
     access.open_profile(conn, user, profile_id)
@@ -1412,6 +1442,7 @@ def split(conn: Conn, user: User, profile_id, *, display_name: str, subject_basi
     claims.supersede(conn, user, claim_ids=move["claims"], item_ids=items, profile_id=source["id"], why="part of the profile was split off")
     _drop_stances(conn, user, [source["id"], new])
     payments.follow(conn, user, source["id"], new, items, "part of the profile was split off")
+    forums.follow(conn, user, source["id"], new, items, "part of the profile was split off")
     items_mod.end_parted(conn, user, items, "a text it read was split off")
     ledger.record(conn, user, "PROFILE_SPLIT", "profile", source["id"], source["id"], new_profile=new)
     ledger.record(conn, user, "PROFILE_CREATED", "profile", new, new, source_profile=source["id"], kind=source["kind"],

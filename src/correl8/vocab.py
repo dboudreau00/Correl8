@@ -33,6 +33,12 @@ LABELS: dict[str, dict[str, str]] = {
     "control": {"CLAIMED": "They say it is theirs", "OBSERVED": "Seen in use", "CONFIRMED": "Confirmed"},
     "held_by": {"ACTOR": "Their own", "EXCHANGE": "An exchange's", "MIXER": "A mixer's", "PAYMENT_SERVICE": "A payment service's",
                 "PERSON": "Another person's", "OTHER": "Somebody else's"},
+    "forum_status": {"ACTIVE": "Active", "BANNED": "Banned", "DELETED": "Shown as deleted", "GONE": "Page not there", "UNKNOWN": "Not said"},
+    "forum_basis": {"SIGNED_KEY": "A message signed with the same key", "WALLET": "Control of a wallet that is theirs",
+                    "CONTACT": "Contact through an account outside the forum", "PROVIDER": "Records from a provider", "SEIZED": "A seized device or server",
+                    "CAPTURES": "Independent captures that agree", "JOINED": "The same join date", "POSTS": "The same posts or links",
+                    "KEY_SHOWN": "The same key shown on the page", "STYLE": "The same way of writing", "STAFF": "Staff said so"},
+    "link_result": {"THERE": "Still there", "CHANGED": "Changed", "GONE": "Gone", "ANSWERS": "The address answers", "NO_ANSWER": "The address does not answer"},
     "event_kind": {"ATTACK": "Attack", "LEAK": "Leak", "SALE": "Sale", "DISPUTE": "Dispute", "BAN": "Ban", "ARREST": "Arrest", "TAKEDOWN": "Takedown",
                    "REBRAND": "Rebrand", "SPLIT": "Split", "RECRUITMENT": "Recruitment", "MEETING": "Meeting", "OTHER": "Other"},
     "precision": {"DAY": "Day", "MONTH": "Month", "YEAR": "Year"},
@@ -70,7 +76,7 @@ LABELS |= {short: LABELS[name] for short, name in {
     "source": "import_source", "provenance": "provenance_class", "rank": "motivation_rank", "judgement": "hypothesis_stance",
     "report": "report_type"}.items()}
 LABELS["timeline"] = {"EVENT": "Event", "EVIDENCE": "Evidence", "ACCOUNT": "Account", "RELATIONSHIP": "Relationship", "CLAIM": "Claim", "NOTE": "Note",
-                      "PAYMENT": "Payment"}
+                      "PAYMENT": "Payment", "FORUM": "Forum"}
 
 _PEOPLE, _KINDS = {"IDENTITY", "PERSON"}, {"INDIVIDUAL", "GROUP"}
 
@@ -128,6 +134,10 @@ ACTIONS: dict[str, str] = {
     # accounts on a profile. ACCOUNT_CHANGED, above, is recorded for these and for sign-in accounts alike
     "ACCOUNT_ADDED": "Account added to a profile", "ACCOUNT_REMOVED": "Account removed from a profile",
     "PAYMENT_ADDED": "Payment recorded", "PAYMENT_CHANGED": "Payment changed", "PAYMENT_REMOVED": "Payment removed",
+    "FORUM_ACCOUNT_ADDED": "Forum account added", "FORUM_ACCOUNT_MOVED": "Forum account moved with its evidence", "FORUM_SEEN": "Forum sighting recorded",
+    "FORUM_TAKEN_BACK": "Forum sighting taken back", "FORUM_UNSUPPORTED": "Forum sighting lost its evidence", "FORUM_LINKED": "Said why a changed forum account is the same",
+    "FORUM_UNLINKED": "Took back why a forum account is the same", "FORUM_REMARKED": "Remark on a forum's staff", "FORUM_UNREMARKED": "Remark on a forum taken back",
+    "LINK_CHECKED": "Link checked again", "LINK_ASKED": "Asked whether a link still answers",
     # evidence
     "ITEM_ADDED": "Item added", "ITEM_READ": "Item read by the file reader", "ITEM_READ_FAILED": "Item could not be read",
     "ITEM_OPENED": "Item opened", "ITEM_IMAGE_SHOWN": "Picture shown", "ITEM_DOWNLOADED": "Original downloaded",

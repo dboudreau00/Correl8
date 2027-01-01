@@ -37,6 +37,7 @@ type Thread = T.SharePage['threads'][number]
 const kinds: Record<T.ShareType, string> = {
   alias: 'Names',
   id: 'Identifiers',
+  forum: 'Forums',
   status: 'About them',
   summary: 'About them',
   role: 'About them',

@@ -136,6 +136,31 @@ export interface Account {
   shared_with: ProfileRef[];          // other profiles holding the same identifier as their own
 }
 
+/** What a forum showed at one moment. Never changed afterwards: a slip is taken back with a reason. */
+export interface ForumSighting {
+  id: string; seen_at: string; precision: "TIME" | "DAY"; uid: string; handle: string; url: string;       // as shown, "" when it was not
+  status: "ACTIVE" | "BANNED" | "DELETED" | "GONE" | "UNKNOWN"; rank: string; posts: number | null; joined_on: string | null; key_fpr: string; note: string;
+  classification: Tlp; counts: boolean;       // counts: it rests on accepted evidence. Otherwise it stays out of versions and reports
+  item: { id: string; title: string; kind: ItemKind; state: ItemState } | null; created_by: PersonRef; created_at: string;
+}
+/** What differs between two sightings, and why somebody holds that it is still one account. */
+export interface ForumChange {
+  before: string; after: string; from: string; to: string; what: { name: string; was: string; now: string }[];
+  link: { id: string; basis: string[]; confidence: Confidence; reason: string; by: PersonRef; at: string } | null;
+}
+/** One account on one forum, as far as a person here thinks that it is one. None of it says by itself whose it is. */
+export interface ForumAccount {
+  id: string; forum: string; note: string; created_at: string;
+  sightings: ForumSighting[]; changes: ForumChange[];       // newest first
+  doubts: string[];                   // its weak points, in words. A report prints them too
+  remarks: { id: string; reason: string; classification: Tlp; by: PersonRef; at: string }[];       // what is known of this forum's staff
+  possible: { profile: ProfileRef; what: string[]; seen_at: string }[];       // seen on the same forum with the same ID or name. A possible, and no more
+}
+/** One look at the page behind an item. by_person false: Correl8 asked the address once, and knows only how it answered. */
+export interface LinkCheck {
+  id: number; at: string; result: "THERE" | "CHANGED" | "GONE" | "ANSWERS" | "NO_ANSWER"; by_person: boolean; status: number | null; note: string; by: PersonRef;
+}
+
 /** One end of a payment. `profiles` hold it as their own, and `belongs_to` says whose it is where a profile marks it as somebody else's. */
 export interface PaymentEnd {
   type: string; type_label: string; value: string; norm: string; profiles: ProfileRef[];
@@ -217,6 +242,7 @@ export interface ItemDetail extends ItemCard {
   chat: { kind: string; messages: number; notes: string[]; speakers: Speaker[] } | null;
   dump: { files: { path: string; lines: number | null; matches: number | null; note: string }[]; lines: number; matched: number;
           needles: string[]; skipped: string[]; truncated: boolean; original_deleted: boolean } | null;
+  checks: LinkCheck[];                // whether the page behind `source_url` was still there, newest first
   used_by: { claim_id: string; label: string; section: ClaimSection; role: "SUPPORTS" | "CONTRADICTS" }[];
   events: { id: string; title: string }[];
   custody: CustodyRow[];              // the newest 100, newest first
@@ -281,7 +307,7 @@ export interface ProfilePage {
     accounts_reviewed_at: string | null; merged_into: ProfileRef | null; merges: Merge[];
     can_write: boolean; can_manage: boolean;      // manage: change owner, visibility and access, merge
   };
-  aliases: Alias[]; accounts: Account[]; items: ItemCard[]; claims: Claim[]; relationships: Relationship[]; payments: Payment[];
+  aliases: Alias[]; accounts: Account[]; items: ItemCard[]; claims: Claim[]; relationships: Relationship[]; payments: Payment[]; forums: ForumAccount[];
   notes: Note[]; tasks: Task[]; assessments: Assessment[];
   gates: Gate[];                      // for an actor profile report. The "To complete" bar is the ones with ok=false
   versions: Version[]; reports: ReportRow[]; imports: { id: string; source: ImportSource; created_at: string }[];
@@ -303,9 +329,9 @@ export interface BrandAsset extends ItemCard {
 
 export interface TimelineEntry {
   at: string; precision: "time" | "day";
-  kind: "EVENT" | "EVIDENCE" | "ACCOUNT" | "RELATIONSHIP" | "CLAIM" | "NOTE" | "PAYMENT";
+  kind: "EVENT" | "EVIDENCE" | "ACCOUNT" | "RELATIONSHIP" | "CLAIM" | "NOTE" | "PAYMENT" | "FORUM";
   title: string; detail: string; confidence: Confidence | null; suggested: boolean;
-  ref: { type: "event" | "item" | "claim" | "relationship" | "account" | "note" | "payment"; id: string };
+  ref: { type: "event" | "item" | "claim" | "relationship" | "account" | "note" | "payment" | "forum_account"; id: string };
 }
 
 export interface Network {
@@ -456,7 +482,8 @@ export interface ReportTemplate { id: string; name: string; parts: ReportPart[];
 export interface SearchHits {
   profiles: ProfileCard[];            // both kinds
   events: EventCard[]; items: (ItemCard & { profile: ProfileRef })[];
-  identifiers: IdentifierHit[];       // filled when the text holds any
+  identifiers: IdentifierHit[];
+  forums: { profile: ProfileRef; forum: string; uid: string; handle: string; seen_at: string }[];       // accounts on forums with that user ID, name or address       // filled when the text holds any
   totals: { actors: number; groups: number; events: number; items: number };
 }
 /** POST /search/identifiers for pasted text of any length. */
@@ -507,7 +534,7 @@ export interface Partners { self: PartnerSelf; partners: Partner[] }
 /** Shown once. The two go to the other firm by two different ways. */
 export interface NewConnection { partner: Partner; invitation: string; secret: string }
 
-export type ShareType = "alias" | "id" | "status" | "summary" | "role" | "language" | "claim" | "event" | "tie" | "picture";
+export type ShareType = "alias" | "id" | "forum" | "status" | "summary" | "role" | "language" | "claim" | "event" | "tie" | "picture";
 /** One thing said about a subject. `words` is the line to show. `group`: entries with the same one answer the same question. */
 export interface ShareEntry {
   key: string; type: ShareType; group: string; label: Tlp; words: string; origin: string[];       // who it began with: "us", or a firm by its name

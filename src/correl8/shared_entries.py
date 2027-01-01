@@ -16,7 +16,7 @@ from correl8 import access, signing, views
 from correl8.accounts import TLP, User
 from correl8.db import Conn, all_rows
 from correl8.errors import Refused
-from correl8.identifiers import OFFERED, TYPES, handle, make
+from correl8.identifiers import OFFERED, TYPES, handle, make, on_forum
 from correl8.jsonutil import canonical
 from correl8.vocab import LABELS, RELATIONSHIPS
 
@@ -25,7 +25,7 @@ from correl8.vocab import LABELS, RELATIONSHIPS
 SECTIONS = ("OVERVIEW", "ACTIVITY", "CAPABILITY", "GROUPS", "STYLE")
 NOT_CHOSEN = "This profile was not chosen for this firm. An administrator chooses them under Sharing, API access."
 #: In the order they are shown.
-KINDS = ("alias", "id", "status", "summary", "role", "language", "claim", "event", "tie", "picture")
+KINDS = ("alias", "id", "forum", "status", "summary", "role", "language", "claim", "event", "tie", "picture")
 #: The most entries one state may hold, and the most a picture may weigh.
 MOST, PICTURE = 2000, 3 * 1024 * 1024
 #: What makes an entry say something else than before, beside its key: only what taking it would change on an entry that is there already. A grade, a
@@ -74,6 +74,9 @@ def key(e: dict) -> str:
         said = handle(_UNSEEN.sub("", e["value"]))
     elif kind == "id":
         said = f"{e['kind']}:{e['norm']}"
+    elif kind == "forum":
+        from correl8 import forums
+        said = f"{forums.key(e['forum'])}:{e['seen_on']}:{e['status']}:{forums.user_id(e['uid'])}:{handle(e['handle'])}:{_mark(e['url']) if e['url'] else ''}"
     elif kind in ("role", "language"):
         said = fold(e["value"])
     elif kind in ("status", "summary"):
@@ -107,6 +110,9 @@ def in_words(e: dict) -> str:
     if kind == "id":
         whose = "" if e["held_by"] == "ACTOR" else f" ({LABELS['held_by'][e['held_by']]}{': ' + e['holder'] if e['holder'] else ''})"
         return f"{views.type_label(e['kind'])} {e['value']}{whose}"
+    if kind == "forum":
+        shown = ", ".join(x for x in (e["uid"] and f"user ID {e['uid']}", e["handle"] and f"name {e['handle']}") if x) or e["url"]
+        return f"{e['forum']} showed {shown} on {e['seen_on']}"
     if kind == "claim":
         return f"{e['about']}: {e['value']}"
     if kind == "event":
@@ -122,16 +128,17 @@ def in_words(e: dict) -> str:
 
 
 #: What an entry says beside its one line, in the order it is shown.
-_DETAILS = (("summary", "What happened"), ("location", "Where"), ("part", "Their part"), ("platform", "Platform"), ("first_seen", "First seen"), ("last_seen", "Last seen"),
+_DETAILS = (("url", "Address"), ("status", "The forum says"), ("joined_on", "Joined"), ("key_fpr", "PGP key"), ("summary", "What happened"), ("location", "Where"), ("part", "Their part"), ("platform", "Platform"), ("first_seen", "First seen"), ("last_seen", "Last seen"),
             ("stance", "How it is known"), ("valid_from", "From"), ("valid_to", "Until"))
 #: What `in_words`, the grade beside it, its label and its origin say already, or what is only a name for the words.
-_SAID = {"type", "value", "kind", "held_by", "holder", "section", "about", "title", "starts_on", "ends_on", "relation", "direction", "name", "role", "branding", "sha256", "size",
+_SAID = {"type", "value", "kind", "held_by", "holder", "section", "about", "title", "starts_on", "ends_on", "relation", "direction", "name", "role", "branding", "sha256", "size", "forum", "uid", "handle", "seen_on",
          "label", "origin", "confidence", "sources"}
 
 
 def details(e: dict) -> list[dict]:
     """[{name, text}]: every word of an entry that its one line leaves out, so that nobody sends or takes what they were not shown."""
-    out = [{"name": name, "text": LABELS["stance"][e[k]] if k == "stance" else e[k]} for k, name in _DETAILS if e.get(k)]
+    out = [{"name": name, "text": LABELS["stance"][e[k]] if k == "stance" else LABELS["forum_status"][e[k]] if k == "status" else e[k]} for k, name in _DETAILS
+           if e.get(k) and (k != "status" or e["type"] == "forum")]
     if e["type"] == "event" and e["precision"] != "DAY":
         out.append({"name": "Known to the", "text": LABELS["precision"][e["precision"]].lower()})
     return out
@@ -204,12 +211,22 @@ def _read(raw: dict, kind: str) -> dict:
         found = make(_choice(raw.get("kind"), [t for t in OFFERED if t in TYPES]), text(raw.get("value"), 2000, need=True))
         if found is None:
             raise Unreadable("identifier")
+        found = on_forum(found, text(raw.get("platform"), 120))
         out = {"kind": found.type, "value": found.value, "norm": found.norm, "platform": text(raw.get("platform"), 120),
                "held_by": _choice(raw.get("held_by") or "ACTOR", LABELS["held_by"]), "holder": text(raw.get("holder"), 200),
                "first_seen": _day(raw.get("first_seen")), "last_seen": _day(raw.get("last_seen"))}
         _span(out["first_seen"], out["last_seen"])
         if out["held_by"] == "ACTOR" and out["holder"]:
             raise Unreadable("holder")
+        return out
+    if kind == "forum":
+        from correl8 import forums
+        out = {"forum": text(raw.get("forum"), 100, need=True), "uid": text(raw.get("uid"), 200), "handle": text(raw.get("handle"), 200), "url": text(raw.get("url"), 2000),
+               "seen_on": _day(raw.get("seen_on"), need=True), "status": _choice(raw.get("status"), LABELS["forum_status"]), "joined_on": _day(raw.get("joined_on")),
+               "key_fpr": text(raw.get("key_fpr"), 64)}
+        if not forums.key(out["forum"]) or not (out["uid"] or out["handle"] or out["url"]) or out["handle"] and not handle(out["handle"]) \
+                or out["url"] and not re.match(r"https?://[^\s/]", out["url"]) or out["key_fpr"] and make("PGP_FPR", out["key_fpr"]) is None:
+            raise Unreadable("forum")
         return out
     if kind == "claim":
         out = {"section": _choice(raw.get("section"), SECTIONS), "about": text(raw.get("about"), 200, need=True),
@@ -304,7 +321,8 @@ class _Told:
                                     WHERE t.profile_id = %(p)s OR d.object_id IN (
                                           SELECT id FROM alias WHERE profile_id = %(p)s UNION SELECT id FROM account WHERE profile_id = %(p)s
                                           UNION SELECT id FROM claim WHERE profile_id = %(p)s UNION SELECT id FROM relationship WHERE %(p)s IN (source_id, target_id)
-                                          UNION SELECT event_id FROM event_participant WHERE profile_id = %(p)s)""", {"p": pid}):
+                                          UNION SELECT event_id FROM event_participant WHERE profile_id = %(p)s
+                                          UNION SELECT s.id FROM forum_sighting s JOIN forum_account f ON f.id = s.account_id WHERE f.profile_id = %(p)s)""", {"p": pid}):
             if r["object_id"]:
                 self._by_object.setdefault(r["object_id"], []).append(r)
             if r["profile_id"] == pid:
@@ -336,7 +354,7 @@ class _Told:
 def of_profile(conn: Conn, user: User, p: dict) -> list[dict]:
     """Every entry of a profile the caller has opened, for this reader. `from_partner` lists what others told us that an entry rests on,
     and `stays` says why it can never leave."""
-    from correl8 import claims, events, groups, policy
+    from correl8 import claims, events, forums, groups, policy
     pid, home, us = p["id"], p["classification"], signing.current(conn).fingerprint
     told, out = _Told(conn, pid), {}
 
@@ -370,6 +388,11 @@ def of_profile(conn: Conn, user: User, p: dict) -> list[dict]:
         for w in words:
             add({"type": kind, "value": w})
 
+    seen = [(f["forum"], s) for f in forums.for_profile(conn, user, pid) for s in reversed(f["sightings"])]
+    rests = _rests(conn, "forum_sighting", "id", [s["id"] for _, s in seen])
+    for forum, s in seen:
+        add({"type": "forum", "forum": forum, "uid": s["uid"], "handle": s["handle"], "url": s["url"], "seen_on": _iso(s["seen_at"]), "status": s["status"],
+             "joined_on": _iso(s["joined_on"]), "key_fpr": s["key_fpr"]}, s["classification"], rests.get(s["id"]), is_=s["id"])
     ties = groups.for_profile(conn, user, pid)
     of_ties = {t["claim"]["id"] for t in ties if t["claim"]} | {r["claim_id"] for r in all_rows(
         conn, "SELECT r.claim_id FROM relationship r JOIN claim c ON c.id = r.claim_id WHERE c.profile_id = %s", (pid,))}

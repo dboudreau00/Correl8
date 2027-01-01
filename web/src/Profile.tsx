@@ -37,6 +37,7 @@ import {
   short,
   useTitle,
 } from './core'
+import { Forums } from './Forums'
 import { useIntake } from './Intake'
 import { bad, branded, EvidenceTab, excerpt, hashError, Tray } from './Items'
 import { BrandingCard, BrandingTab } from './Branding'
@@ -368,6 +369,7 @@ function Accounts({ a }: Props) {
         </small>
       </div>
       <AccountTools a={a} shown={shown} clusters={clusters} cluster={cluster} pick={pick} />
+      <Forums a={a} />
       {shelves.map((title, n) => (
         <Panel title={title} key={title} action={n === 0 && <AddAccount a={a} step="primary_identifier" />}>
           {shown
@@ -890,7 +892,7 @@ function Workspace({ a }: Props) {
     branding: 'Branding ' + a.items.filter(branded).length,
     timeline: 'Timeline',
     evidence: 'Evidence ' + a.items.length,
-    accounts: 'Accounts ' + a.accounts.length,
+    accounts: 'Accounts ' + (a.accounts.length + a.forums.length),
     money: 'Money ' + a.payments.length,
     groups: 'Groups ' + a.relationships.length,
     writing: 'Writing',

@@ -102,7 +102,7 @@ def _parts(user: User, v: dict, version: dict, content: dict, offer: dict | None
     c = reports.select(content, (), identity=False)
     shut = "" if versions.cleared(user, c["classification"], c["sections"]) else "This version holds material you are not cleared for."
     inside = lambda section: sum(x["section"] == section for x in c["claims"])  # noqa: E731
-    counts = {"KEY_JUDGEMENTS": len(c["key_judgements"]), "IDENTIFIERS": len(c["accounts"]) + len(c["aliases"]), "BRANDING": len(c["branding"]),
+    counts = {"KEY_JUDGEMENTS": len(c["key_judgements"]), "IDENTIFIERS": len(c["accounts"]) + len(c["aliases"]) + len(c["forums"] or ()), "BRANDING": len(c["branding"]),
               "TIMELINE": len(c["events"]) + inside("ACTIVITY"), "PAYMENTS": len(c["payments"] or ()), "GROUPS": len(c["relationships"]), "CAPABILITY": inside("CAPABILITY"),
               "STYLE": len(c["fingerprints"]), "ATTRIBUTION": len(c["hypotheses"]) + inside("ATTRIBUTION"), "NOTES": len(notes),
               "REJECTED": len(c["rejected"]),
@@ -239,7 +239,7 @@ def _selected(content: dict, parts) -> dict:
     if not key:
         c["key_judgements"], c["claims"] = [], [x | {"key_judgement": False} for x in c["claims"]]
     kept = {x["id"] for x in c["claims"]}
-    for part, names in (("IDENTIFIERS", ("accounts", "aliases")), ("TIMELINE", ("events",)), ("PAYMENTS", ("payments",)), ("STYLE", ("fingerprints", "comparisons")),
+    for part, names in (("IDENTIFIERS", ("accounts", "aliases", "forums")), ("TIMELINE", ("events",)), ("PAYMENTS", ("payments",)), ("STYLE", ("fingerprints", "comparisons")),
                         ("ATTRIBUTION", ("hypotheses",)), ("REJECTED", ("rejected",))):
         if part not in parts:
             c |= {name: [] for name in names}

@@ -41,7 +41,7 @@ from correl8 import (
 from correl8.accounts import TLP, User
 from correl8.db import Conn, Jsonb, all_rows, one, transaction, value
 from correl8.errors import Refused, conflict, invalid, not_found
-from correl8.identifiers import make
+from correl8.identifiers import handle, make
 from correl8.jsonutil import bounded, canonical
 from correl8.shared_entries import KINDS, MOST, PICTURE, Unreadable, in_words, why_not
 from correl8.vocab import LABELS
@@ -906,7 +906,7 @@ def take(conn: Conn, user: User, thread_id, keys: list[str], *, number: int, rep
     batches: dict = {}
     for e in go:
         here = mine.get(e["key"])
-        if here and here["digest"] == e["digest"] and (e["type"] in _BARE or e["type"] in ("id", "tie", "event", "picture") and e["type"] != "claim"):
+        if here and here["digest"] == e["digest"] and (e["type"] in _BARE or e["type"] in ("id", "forum", "tie", "event", "picture") and e["type"] != "claim"):
             # It is on the profile already. Words of our own stay ours, and nothing is made a second time.
             if here["from_partner"]:
                 _told(conn, t["id"], e, here.get("object"), us)
@@ -1046,7 +1046,7 @@ def _pictures(conn: Conn, user: User, t: dict, es: list[dict]) -> dict:
 
 def _apply(conn: Conn, user: User, t: dict, pid, e: dict, receipt: dict | None, group: uuid.UUID, pictures: dict) -> None:
     """One entry onto the profile, through the same functions a person's own work goes through. Gives the row it became, where it became one."""
-    from correl8 import claims, events, groups
+    from correl8 import claims, events, forums, groups
     kind, rests = e["type"], [receipt["id"]] if receipt else []
     if kind == "alias":
         return profiles.add_alias(conn, user, pid, e["value"], f"From {t['partner_name']}.")["id"]
@@ -1058,6 +1058,15 @@ def _apply(conn: Conn, user: User, t: dict, pid, e: dict, receipt: dict | None, 
         else:
             return profiles.add_account(conn, user, pid, type=e["kind"], value=e["value"], platform=e["platform"], held_by=e["held_by"], holder=e["holder"],
                                  first_seen=_day(e["first_seen"]), last_seen=_day(e["last_seen"]), item_id=rests[0])["id"]
+    elif kind == "forum":
+        # Added to the account of ours that the forum showed the same ID or name for, and otherwise as one of its own. Nobody is merged by it.
+        seen = {"uid": e["uid"], "handle": e["handle"], "url": e["url"], "status": e["status"], "joined_on": _day(e["joined_on"]), "key_fpr": e["key_fpr"],
+                "seen_at": dt.datetime.combine(_day(e["seen_on"]), dt.time(), dt.UTC), "item_id": rests[0], "classification": receipt["classification"]}
+        had = next((f["id"] for f in forums.for_profile(conn, user, pid) if forums.key(f["forum"]) == forums.key(e["forum"]) and any(
+            e["uid"] and forums.user_id(s["uid"]) == forums.user_id(e["uid"]) or not e["uid"] and e["handle"] and handle(s["handle"]) == handle(e["handle"])
+            for s in f["sightings"])), None)
+        made = forums.see(conn, user, had, **seen) if had else forums.add(conn, user, pid, forum=e["forum"], **seen)
+        return next(s["id"] for s in made["sightings"] if s["item"] and str(s["item"]["id"]) == str(rests[0]) and (s["uid"], s["handle"], s["url"]) == (e["uid"], e["handle"], e["url"]))
     elif kind in ("role", "language"):
         column = {"role": "roles", "language": "languages"}[kind]
         profiles.change(conn, user, pid, {column: [*value(conn, f"SELECT {column} FROM profile WHERE id = %s", (pid,)), e["value"]]})
@@ -1328,7 +1337,7 @@ def _tell(conn: Conn, firm: dict, s: dict, home, waits: int) -> None:
         targets, message = [home], f"{firm['name']} {said}. See it under Sharing."
     else:
         names, found = _names(s)
-        from correl8.identifiers import COMMON_HANDLES, handle
+        from correl8.identifiers import COMMON_HANDLES
         strong, told = [f for f in found if f.strong], [h for h in map(handle, names) if h and h not in COMMON_HANDLES]
         targets = [r["id"] for r in all_rows(conn, """
             SELECT p.id FROM profile p WHERE p.merged_into_id IS NULL AND (
