@@ -1624,7 +1624,9 @@ dialog .foot button:not(.primary) {
     padding: 4px;
   }
   .profileactions {
-    gap: 2px;
+    gap: 1px;
+    justify-content: space-between;
+    width: 100%;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -1929,10 +1931,13 @@ legend {
     grid-template-columns: 1fr;
   }
   .speaker {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto 45%;
+    gap: 6px;
+    padding: 4px 6px;
   }
-  .speaker select {
-    grid-column: 1/-1;
+  .speaker .avatar {
+    width: 24px;
+    height: 24px;
   }
   .drawer:has(.speakers) .grid {
     grid-template-columns: 1fr 1fr;
@@ -1946,19 +1951,50 @@ legend {
   }
 }
 
+.record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+}
+.record small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.record summary {
+  min-height: 28px;
+  padding: 4px;
+  font-size: var(--t-sm);
+}
+.record details[open] {
+  grid-column: 1/-1;
+}
+.record pre {
+  max-height: 240px;
+  overflow: auto;
+  background: var(--ground);
+  padding: 8px;
+}
 @media (min-width: 768px) {
+  .ledger {
+    table-layout: fixed;
+  }
+  .ledger th:nth-last-child(2):nth-child(4) {
+    width: 20%;
+  }
+  .ledger thead th:first-child {
+    width: 150px;
+  }
+  .ledger thead th:nth-child(2) {
+    width: 16%;
+  }
+  .ledger thead th:nth-child(3) {
+    width: 22%;
+  }
   .ledger td:first-child {
     white-space: nowrap;
-    width: 150px;
-  }
-  .ledger td:nth-child(2) {
-    width: 150px;
-  }
-  .ledger td:nth-child(3) {
-    width: 190px;
-  }
-  .ledger td .profilelink {
-    min-width: 120px;
   }
   .ledger td {
     padding-block: 8px;

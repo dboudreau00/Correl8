@@ -40,29 +40,65 @@ import { Gates, later, ReportActions, ProfileReports } from './Reports'
 import { Groups } from './Groups'
 import { Writing, Behaviour, Ideology, Attribution } from './Analysis'
 type Props = { a: T.ProfilePage }
-function said(detail: Record<string, unknown>) {
-  return Object.entries(detail)
-    .filter(([, v]) => v !== null && v !== '' && !(Array.isArray(v) && !v.length))
-    .map(
-      ([k, v]) => k.replaceAll('_', ' ') + ': ' + (typeof v === 'object' ? JSON.stringify(v) : String(v)),
-    )
-    .map(defang)
-    .join(' · ')
+function ledgerSummary(d: T.LedgerRow['detail']) {
+  const words = (value: unknown) =>
+    typeof value === 'string' && /^[a-z_ ]+$/i.test(value)
+      ? value.toLowerCase().replaceAll('_', ' ').replace(/^./, c => c.toUpperCase())
+      : ''
+  if (typeof d.intact === 'boolean') return d.intact ? 'Intact' : 'Changed'
+  if (typeof d.matches === 'boolean') return d.matches ? 'Matches' : 'Does not match'
+  if (typeof d.shared === 'boolean') return d.shared ? 'Shared' : 'Private'
+  if (typeof d.grade === 'string' && /^[A-F][1-6]$/.test(d.grade))
+    return [d.grade, words(d.confidence)].filter(Boolean).join(' · ')
+  const parts = []
+  if (typeof d.number === 'number' || typeof d.version === 'number')
+    parts.push('Version ' + (typeof d.number === 'number' ? d.number : d.version))
+  const subject = d.label || d.statement
+  if (typeof subject === 'string') parts.push(defang(subject))
+  else parts.push(words(d.stance || d.now || d.type || d.purpose || d.kind || d.role || d.table || d.dimension))
+  for (const key of ['shown', 'matched', 'created', 'messages', 'parties', 'depth', 'items', 'exhibits']) {
+    const value = d[key]
+    const count = Array.isArray(value) ? value.length : value
+    if (typeof count === 'number') {
+      const unit = count === 1 ? ({ messages: 'message', parties: 'party', items: 'item', exhibits: 'exhibit' }[key] || key) : key
+      parts.push(key === 'depth' ? 'Depth ' + count : count.toLocaleString('en-US') + ' ' + unit)
+    }
+  }
+  return parts.filter(Boolean).slice(0,2).join(' · ')
 }
-export function Ledger({ path, one = false }: { path: string; one?: boolean }) {
+function LedgerDetail({ row, name }: { row: T.LedgerRow; name?: string }) {
+  const text = [name && defang(name), ledgerSummary(row.detail)].filter(Boolean).join(' · ')
+  return (
+    <div className="record">
+      <small title={text}>{text}</small>
+      <details>
+        <summary>Details</summary>
+        <pre>{defang(JSON.stringify({
+          seq: row.seq, at: row.at, action: row.action, object_type: row.object_type,
+          object_id: row.object_id, detail: row.detail,
+        }, null, 2))}</pre>
+      </details>
+    </div>
+  )
+}
+export function Ledger({ path, profile }: { path: string; profile?: T.ProfilePage }) {
+  const names = new Map([
+    ...(profile?.items.map(i => [i.id, i.title] as const) ?? []),
+    ...(profile?.claims.map(c => [c.id, c.label] as const) ?? []),
+  ])
   return (
     <Paged<T.LedgerRow> path={path}>
       {(rows) =>
         rows.length ? (
           <Table
             look="ledger"
-            cols={['Time (UTC)', 'User', 'Action', ...(one ? [] : ['Profile']), 'Details']}
+            cols={['Time (UTC)', 'User', 'Action', ...(profile ? [] : ['Profile']), 'Details']}
             rows={rows.map((l) => [
               l.at.slice(0, 16).replace('T', ' '),
               l.actor,
               l.label,
-              ...(one ? [] : [l.profile && <ProfileLink p={l.profile} />]),
-              <small>{said(l.detail)}</small>,
+              ...(profile ? [] : [l.profile && <ProfileLink p={l.profile} />]),
+              <LedgerDetail key={l.seq} row={l} name={names.get(l.object_id ?? '')} />,
             ])}
           />
         ) : (
@@ -749,7 +785,7 @@ function Workspace({ a }: Props) {
     evidence: <EvidenceTab a={a} />,
     history: (
       <section className="panel">
-        <Ledger one path={'/profiles/' + p.id + '/history'} />
+        <Ledger profile={a} path={'/profiles/' + p.id + '/history'} />
       </section>
     ),
     reports: <ProfileReports a={a} />,
