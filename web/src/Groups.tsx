@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useRef, useLayoutEffect } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { forceSimulation, forceManyBody, forceLink, forceCenter, forceCollide } from 'd3-force'
+import { layout } from './network'
 import type * as T from '../contract/types'
 import {
   Action,
@@ -57,33 +57,23 @@ function outline(points: Point[]) {
 function Graph({ network: n }: { network: T.Network }) {
   const [selected, set] = useState(''),
     nav = useNavigate(),
-    large = n.nodes.length > 60
-  const { points, box } = useMemo(() => {
-    const nodes = n.nodes.map((o) => ({ ...o, x: 0, y: 0 })),
-      links = n.edges.map((e) => ({ ...e }))
-    const sim = forceSimulation(nodes)
-      .force(
-        'links',
-        forceLink<(typeof nodes)[number], (typeof links)[number]>(links)
-          .id((d) => d.id)
-          .distance(112),
-      )
-      .force('charge', forceManyBody().strength(-140))
-      .force('collide', forceCollide(large ? 14 : 46))
-      .force('centre', forceCenter(0, 0))
-      .stop()
-    sim.tick(120)
-    const xs = nodes.map((n) => n.x),
-      ys = nodes.map((n) => n.y),
-      x = Math.min(...xs) - 95,
-      y = Math.min(...ys) - 45
-    return {
-      points: new Map(nodes.map((n) => [n.id, n])),
-      box: [x, y, Math.max(...xs) - x + 95, Math.max(...ys) - y + 45].join(' '),
-    }
-  }, [n, large])
-  const edge = n.edges.find((e) => e.id === selected),
-    crowded = n.nodes.length > 12
+    graph = useRef<SVGSVGElement>(null),
+    [width, resize] = useState(720),
+    height = n.nodes.length > 12 ? 480 : 320
+  useLayoutEffect(() => {
+    const svg = graph.current
+    if (!svg) return
+    const measure = () => resize(svg.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(svg)
+    return () => observer.disconnect()
+  }, [n])
+  const { points, labels, suggestions, clusters } = useMemo(
+    () => layout(n, width, height),
+    [n, width, height],
+  )
+  const edge = n.edges.find((e) => e.id === selected)
   if (!n.edges.length) return <Empty>No ties yet</Empty>
   const describe = (e: T.Network['edges'][number]) => (
     <span>
@@ -96,26 +86,30 @@ function Graph({ network: n }: { network: T.Network }) {
     (node.kind === 'GROUP' ? '/groups/' : '/actors/') + node.id
   return (
     <div className="stack pad">
-      <svg className={'graph ' + (large ? 'large' : '')} viewBox={box} aria-hidden="true">
-        {n.clusters.map((c, i) => {
-          const members = c.ids.map((id) => points.get(id)!).filter(Boolean),
-            top = members.reduce((a, b) => (b.y < a.y ? b : a), members[0])
-          return (
-            members.length > 0 && (
+      <svg
+        ref={graph}
+        className="graph"
+        height={height}
+        viewBox={`0 0 ${width} ${height}`}
+        aria-hidden="true"
+      >
+        {clusters.map(
+          (cluster, i) =>
+            cluster && (
               <g key={i}>
-                <path d={outline(members)} fill="none" stroke="var(--edge)" strokeDasharray="5 4" />
-                <text x={top.x} y={top.y - 32} textAnchor="middle">
+                <path d={outline(cluster.members)} fill="none" stroke="var(--edge)" strokeDasharray="5 4" />
+                <text x={cluster.label.x} y={cluster.label.y + 4} textAnchor="middle">
                   Suggested cluster
                 </text>
               </g>
-            )
-          )
-        })}
+            ),
+        )}
         {n.edges.map((e) => {
           const p = points.get(e.source)!,
             q = points.get(e.target)!,
             x = (p.x + q.x) / 2,
-            y = (p.y + q.y) / 2
+            y = (p.y + q.y) / 2,
+            note = suggestions.get(e.id)
           return (
             <g
               key={e.id}
@@ -123,15 +117,17 @@ function Graph({ network: n }: { network: T.Network }) {
               stroke={e.sign < 0 ? 'var(--danger)' : e.id === selected ? 'var(--accent)' : 'var(--edge)'}
               strokeWidth={e.id === selected ? 3 : 1.6}
             >
+              <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke="transparent" strokeWidth="24" />
               <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} strokeDasharray={e.suggested ? '5 4' : undefined} />
               {e.sign < 0 && <path d={'M' + (x - 5) + ' ' + (y - 5) + 'l10 10m-10 0 10-10'} />}
-              {e.suggested && !crowded && (
+              {note && (
                 <text
                   stroke="var(--surface)"
                   strokeWidth="5"
                   paintOrder="stroke"
-                  x={x}
-                  y={y - 9}
+                  className={note.hover ? 'on-hover' : ''}
+                  x={note.x}
+                  y={note.y + 4}
                   textAnchor="middle"
                 >
                   Suggested
@@ -140,34 +136,41 @@ function Graph({ network: n }: { network: T.Network }) {
             </g>
           )
         })}
-        {[...points.values()].map((p) => (
-          <g
-            className="node"
-            key={p.id}
-            onClick={() => set(n.edges.find((e) => e.target === p.id || e.source === p.id)?.id || '')}
-            onDoubleClick={() => {
-              if (p.profiled) nav(profile(p))
-            }}
-          >
-            <title>{p.name}</title>
-            <circle
-              cx={p.x}
-              cy={p.y}
-              r={p.centre ? 10 : 7}
-              fill={p.profiled ? 'var(--accent)' : 'var(--surface)'}
-              stroke="var(--accent)"
-              strokeWidth="2"
-            />
-            <text x={p.x} y={p.y + (p.y < -60 ? -14 : 25)} textAnchor="middle">
-              {p.name.length > 20 ? p.name.slice(0, 18) + '…' : p.name}
-            </text>
-          </g>
-        ))}
+        {[...points.values()].map((p) => {
+          const label = labels.get(p.id)!
+          const r = p.centre ? 14 : 10
+          return (
+            <g
+              className="node"
+              key={p.id}
+              onClick={() => set(n.edges.find((e) => e.target === p.id || e.source === p.id)?.id || '')}
+              onDoubleClick={() => {
+                if (p.profiled) nav(profile(p))
+              }}
+            >
+              <title>{p.name}</title>
+              <circle cx={p.x} cy={p.y} r={16} fill="transparent" />
+              <g
+                fill={p.profiled ? 'var(--accent)' : 'var(--surface)'}
+                stroke="var(--accent)"
+                strokeWidth="2"
+              >
+                {p.kind === 'GROUP' ? (
+                  <rect x={p.x - r} y={p.y - r} width={2 * r} height={2 * r} rx="3" />
+                ) : (
+                  <circle cx={p.x} cy={p.y} r={r} />
+                )}
+              </g>
+              <text className={label.hover ? 'on-hover' : ''} x={label.x} y={label.y + 4} textAnchor="middle">
+                {label.text}
+              </text>
+            </g>
+          )
+        })}
       </svg>
       {n.clusters.map((c, i) => (
         <p className="suggested pad" key={i}>
-          Suggested cluster · {c.explanation}{' '}
-          <code>{c.ids.map((k) => points.get(k)?.name).join(', ')}</code>
+          Suggested cluster · {c.explanation} <code>{c.ids.map((k) => points.get(k)?.name).join(', ')}</code>
         </p>
       ))}
       {edge && (
@@ -177,6 +180,13 @@ function Graph({ network: n }: { network: T.Network }) {
           <code>{points.get(edge.target)?.name}</code>
         </div>
       )}
+      <div className="row graph-key">
+        <span>● Actor</span>
+        <span>■ Group</span>
+        {n.edges.some((e) => e.suggested && !suggestions.has(e.id)) && (
+          <span className="suggested">Suggested</span>
+        )}
+      </div>
       <details>
         <summary>Network table</summary>
         <Table
@@ -326,8 +336,8 @@ function EditTie({ r }: { r: T.Relationship }) {
         )}
       </Popup>
       <Confirm label="Remove" title="Remove tie" doIt={() => request(path, undefined, 'DELETE')}>
-        The tie to <code>{r.other.name}</code> goes, and its claim is withdrawn. If it has only ended, give
-        it an end date instead.
+        The tie to <code>{r.other.name}</code> goes, and its claim is withdrawn. If it has only ended, give it
+        an end date instead.
       </Confirm>
     </>
   )

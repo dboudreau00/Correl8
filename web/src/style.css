@@ -1405,17 +1405,24 @@ dialog .foot button:not(.primary) {
 }
 .graph {
   width: 100%;
-  height: 310px;
 }
 .graph text {
-  font: 12px var(--mono);
+  font: var(--t-sm) var(--mono);
   fill: var(--ink);
+  stroke: var(--surface);
+  stroke-width: 5px;
+  paint-order: stroke;
 }
 .graph g {
   cursor: pointer;
 }
-.graph.large .node:not(:hover) text {
+.graph g:not(:hover) > .on-hover {
   display: none;
+}
+.graph-key {
+  gap: 16px;
+  font-size: var(--t-sm);
+  color: var(--ink-2);
 }
 .suggested {
   border-style: dashed;
