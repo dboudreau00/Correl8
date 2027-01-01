@@ -1023,6 +1023,7 @@ def _need_rereadable(conn: Conn, user: User, item: dict) -> None:
             "indicator": "The behaviour indicator “{}” quotes it. Remove the indicator first.",
             "event": "The event “{}” uses it. Take it off the event first.",
             "hypothesis": "It was weighed for the hypothesis “{}”. Take that answer back first.",
+            "payment": "A payment of {} rests on it. Take it off the payment first.",
             "speaker": "Somebody has said who “{}” is, or set those words aside. Take that back first.",
             "match": "The match “{}” was judged. Return it to possible first.",
             "import": "The group map read from it is still under review. Apply or discard it first."}
@@ -1034,6 +1035,8 @@ def _need_rereadable(conn: Conn, user: User, item: dict) -> None:
           FROM t JOIN event_item ei ON ei.item_id = t.id JOIN event e ON e.id = ei.event_id WHERE e.removed_at IS NULL
         UNION SELECT 'hypothesis', h.statement, t.classification <= %(clearance)s::tlp AND (NOT h.names_person OR 'IDENTITY' = ANY(%(sections)s))
           FROM t JOIN hypothesis_item x ON x.item_id = t.id JOIN hypothesis h ON h.id = x.hypothesis_id WHERE h.removed_at IS NULL
+        UNION SELECT 'payment', coalesce(x.amount::text || ' ' || x.asset, 'an amount not known'), x.classification <= %(clearance)s::tlp
+          FROM t JOIN payment_item pi ON pi.item_id = t.id JOIN payment x ON x.id = pi.payment_id WHERE x.removed_at IS NULL
         UNION SELECT 'speaker', s.speaker, s.profile_id IS NULL OR EXISTS (SELECT 1 FROM profile p WHERE p.id = s.profile_id AND {access.VISIBLE})
           FROM chat_speaker s WHERE s.item_id = %(item)s AND (s.profile_id IS NOT NULL OR s.incidental)
         UNION SELECT 'match', t.title, t.classification <= %(clearance)s::tlp

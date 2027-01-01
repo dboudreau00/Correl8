@@ -348,7 +348,10 @@ def _words(values) -> list[str]:
 def _not_one(type_: str, text: str) -> str:
     if type_ not in TYPES:
         return f"There is no identifier type called {type_[:40]}."
-    return f"“{text[:80]}” is not a {TYPES[type_].display_name}. Check it for a typing slip."
+    if type_ == "WALLET":
+        return f"Put the chain in front of “{text[:80]}”, like Cardano: addr1..."
+    name = TYPES[type_].display_name
+    return f"“{text[:80]}” is not {'an' if name[0] in 'AEIO' else 'a'} {name}. Check it for a typing slip."
 
 
 def create(conn: Conn, user: User, *, kind: str, display_name: str, subject_basis: str, classification: str = "AMBER",
@@ -364,16 +367,20 @@ def create(conn: Conn, user: User, *, kind: str, display_name: str, subject_basi
     if len(names) > 200 or any(len(a) > 200 for a in names.values()):
         raise invalid("Use up to 200 aliases of up to 200 characters each.")
     found, bad = [], []
+    whose = {}              # of those that are somebody else's, which say nothing of who this is
     for i in identifiers:
         type_, text = (i.type, i.value) if isinstance(i, Found) else (i["type"], i["value"])
         f = _found(i)
         if f:
             found.append(f)
+            if isinstance(i, dict) and i.get("held_by"):
+                whose[f.type, f.norm] = ownership.said(i["held_by"], i.get("holder"))
         else:
             bad.append(_not_one(type_, text))
     if bad:
         raise invalid("Some identifiers could not be read, so nothing was created. Correct or remove them, then try again.", bad[:20])
-    if not force and (others := _alike(conn, user, [name, *names.values()], kind, found)):
+    own = [f for f in found if whose.get((f.type, f.norm), (ownership.OWN,))[0] == ownership.OWN]
+    if not force and (others := _alike(conn, user, [name, *names.values()], kind, own)):
         refused = Refused(409, "A profile like this may already exist. Check it first, or create this one anyway.",
                           [f"{c['display_name']}: {c['match']}." for c in others], code="duplicate")
         refused.more = {"similar": others}
@@ -387,7 +394,8 @@ def create(conn: Conn, user: User, *, kind: str, display_name: str, subject_basi
     for norm, text in names.items():
         _insert_alias(conn, user, row["id"], text, norm, "")
     for f in found:
-        _insert_account(conn, user, row["id"], f)
+        held_by, holder = whose.get((f.type, f.norm), (ownership.OWN, ""))
+        _insert_account(conn, user, row["id"], f, held_by=held_by, holder=holder)
     return {"id": row["id"]}
 
 

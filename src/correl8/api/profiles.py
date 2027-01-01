@@ -30,6 +30,8 @@ Ids = Annotated[list[UUID], Field(max_length=1000)]
 class Identifier(Body):
     type: str = Field(max_length=40)
     value: str = Field(max_length=2000)
+    held_by: Literal["ACTOR", "EXCHANGE", "MIXER", "PAYMENT_SERVICE", "PERSON", "OTHER"] | None = None
+    holder: str | None = Field(None, max_length=200)
 
 
 class NewProfile(Body):

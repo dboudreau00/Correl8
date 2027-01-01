@@ -1,6 +1,6 @@
 # Money: whose wallet, what was paid, and what a SOC can match on
 
-Closes issues 8 and 9. Migration `0025_money.sql`, modules `checksums.py`, `ownership.py`, `payments.py`, `techniques.py`, routes in `api/money.py`.
+Closes issues 8 and 9. Migration `0025_money.sql`, modules `checksums.py`, `ownership.py`, `payments.py`, `paste.py`, `indicators.py`, routes in `api/money.py`.
 
 ## For whom, and what it does
 
@@ -51,8 +51,8 @@ label, which is never below the profile, the other holders its author could see,
 - **A closed profile is given away.** An end is named only to a reader who may open the profile that holds it; to others it is a bare address,
   exactly as if nobody held it. A payment is never hidden because of who holds an end, or anybody could test addresses by recording one.
   Recording a payment on a page that more people can open than the other holder's page is refused, with the page to use.
-- **Something nobody checked counts.** A payment without an accepted item is shown on its page as not counting yet and is left out of the network,
-  versions, reports, CSV counts and STIX. Nothing Correl8 exported can support one (trigger). Ruling the item out marks the reports superseded.
+- **Something nobody checked counts.** A payment without an accepted item is shown on its page as not counting yet, is marked so in its CSV, and is
+  left out of the network, versions, reports and STIX. Nothing Correl8 exported can support one (trigger). Ruling the item out marks the reports superseded.
 - **A report goes on saying that a wallet is the actor's.** Saying that it belongs to somebody else, or changing a payment, marks every report whose
   version holds it superseded, and the version can no longer be used.
 - **Two people get the same wrong answer twice.** An address already marked as somebody else's on a profile the reader may open is offered with that

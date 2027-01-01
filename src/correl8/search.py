@@ -44,6 +44,8 @@ def _hits(conn: Conn, user: User, text: str) -> list[dict]:
     found += [f for f in _listed(conn, user, text, found) if (f.type, f.norm) not in seen]
     if not found:
         return []
+    places = {f.value: text.find(f.value) for f in found}
+    found.sort(key=lambda f: places[f.value] if places[f.value] >= 0 else len(text))        # as the reader of the text meets them
     pairs = [(f.type, f.norm) for f in found]
     holders = views.holders(conn, user, pairs)
     counts = {(r["type"], r["norm"]): r["n"] for r in all_rows(conn, f"""

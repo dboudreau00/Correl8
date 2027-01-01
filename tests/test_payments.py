@@ -131,6 +131,15 @@ def test_amounts_as_people_write_them(said, amount, asset):
     assert payments._amount_in(f"he paid {said} that day") == (amount, asset)
 
 
+def test_a_hostile_paste_is_read_in_reasonable_time():
+    import time
+    start = time.perf_counter()
+    for text in ("111 " * 50_000, "1,111" * 40_000, "1" * 200_000, "Jan 1 " * 33_000, "2026-11-03 " * 18_000, "from " * 40_000):
+        payments._amount_in(text)
+        payments._time_in(text)
+    assert time.perf_counter() - start < 5
+
+
 def test_one_address_is_the_sender_when_it_is_their_own_and_the_words_decide_before_that():
     b = browser()
     a, mine = new(b), wallets.btc(word())
@@ -141,6 +150,10 @@ def test_one_address_is_the_sender_when_it_is_their_own_and_the_words_decide_bef
     d = read(f"to {mine} from {other}, 2026-11-03 14:22")
     assert d["receiver"]["value"] == mine and d["sender"]["value"] == other and d["asset"] == "BTC" and "read as UTC" in d["notes"][0]
     assert read("nothing in here")["sender"] is None
+    d = read(f"from {mine} to {wallets.tron(word())}")
+    assert "different chains, Bitcoin and Tron" in d["notes"][0]
+    assert read("Cardano: addr1inventedinvented")["receiver"]["type"] == "WALLET" and read("Cardano: addr1inventedinvented")["chain"] == "Cardano"
+    assert pay(b, a, mine, "Cardano: addr1inventedinvented")["receiver"]["norm"] == "cardano:addr1inventedinvented"
 
 
 # -- what is refused --------------------------------------------------------------------------------------------
@@ -259,13 +272,16 @@ def test_reports_give_payments_in_a_section_of_their_own(tx):
 def test_a_payment_leaves_as_stix(tx):
     u, p, other, made, _, mine, theirs = finished(tx)
     lost = pay(Browser(u), p["id"], mine, None, asset="ETH", amount="1")          # nothing supports it, and it has one end
+    with tx() as conn:
+        red = stored(conn, p, u, word().encode(), title="An informer's receipt", classification="RED")
+    secret = pay(Browser(u), p["id"], mine, theirs, asset="ETH", amount="77", item_ids=[str(red["id"])])
     o = objects(fetch(u, order(u, submit(u, p), "STIX")))
     (rel,) = [r for r in o["relationship"] if "Paid" in r.get("description", "")]
     ends = {x["id"]: x["user_id"] for x in o["user-account"] if "user_id" in x}
     assert (ends[rel["source_ref"]], ends[rel["target_ref"]]) == (mine.lower(), theirs.lower())
     assert "1,200 USDT on Ethereum" in rel["description"] and rel["start_time"] == dt.datetime(2026, 11, 3, 14, 22, tzinfo=stix2.utils.STIXdatetime.now(dt.UTC).tzinfo)
     assert {r["source_name"]: r["external_id"] for r in rel["external_references"]} == {"correl8": made["id"], "transaction": made["txid"]}
-    assert lost["id"] not in str(o)
+    assert lost["id"] not in str(o) and secret["classification"] == "RED" and secret["id"] not in str(o) and "77 ETH" not in str(o), "nothing above AMBER leaves"
 
 
 def test_ruling_out_the_receipt_ends_it_everywhere(tx):
@@ -352,6 +368,16 @@ def test_an_item_that_moves_to_another_profile_no_longer_supports_it(tx):
     assert left["id"] == p["id"] and not left["counts"] and left["items"] == []
     with tx() as conn:
         assert value(conn, "SELECT count(*) FROM payment_item WHERE payment_id = %s", (p["id"],)) == 0
+
+
+def test_the_kind_of_a_file_it_rests_on_stays(tx):
+    b = browser()
+    a, _, mine, theirs = pair(b)
+    with tx() as conn:
+        i = stored(conn, one(conn, "SELECT * FROM profile WHERE id = %s", (a,)), b.user, b"half now", kind="FILE")
+    pay(b, a, mine, theirs, item_ids=[str(i["id"])])
+    refused = error(b.patch(f"/items/{i['id']}", json={"kind": "IMAGE"}), 409)
+    assert refused["reasons"] == ["A payment of 0.4821 BTC rests on it. Take it off the payment first."]
 
 
 # -- the network ------------------------------------------------------------------------------------------------

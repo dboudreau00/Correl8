@@ -72,7 +72,7 @@
 <h2>Payments</h2>
 {% if c.payments %}
 <table>
-  <thead><tr><th style="width:24mm">When</th><th>From</th><th>To</th><th style="width:28mm">Amount</th><th style="width:17mm">Evidence</th></tr></thead>
+  <thead><tr><th style="width:31mm">When</th><th>From</th><th>To</th><th style="width:26mm">Amount</th><th style="width:17mm">Evidence</th></tr></thead>
   {% for x in c.payments %}{% set a, b = end_of(x, "sender"), end_of(x, "receiver") %}<tr><td>{% if x.paid_at %}{{ x.paid_at | day if x.precision == "DAY" else x.paid_at | time }}{% else %}Not known{% endif %}</td>{% for e in (a, b) %}<td><b>{{ e.name }}</b>{% if e.value %}<br><span class="mono">{{ e.value }}</span><br><span class="small">{{ e.kind }}</span>{% endif %}</td>{% endfor %}<td>{{ how_much(x) }}{% if x.chain %}<br><span class="small">{{ x.chain }}</span>{% endif %}</td><td>{% if x["items"] %}{{ part.cites(x["items"], exhibit) }}{% elif x.recorded_on %}<span class="small">On the profile of {{ x.recorded_on.display_name }}</span>{% else %}None{% endif %}</td></tr>
   {% if x.txid or x.note %}<tr><td class="small">{% if x.txid %}Transaction{% endif %}</td><td colspan="4">{% if x.txid %}<span class="mono">{{ x.txid }}</span>{% endif %}{% if x.note %}{% if x.txid %}<br>{% endif %}<span class="pre">{{ x.note }}</span>{% endif %}</td></tr>{% endif %}{% endfor %}
 </table>

@@ -233,7 +233,7 @@ def _found(end: dict | None, side: str) -> ids.Found | None:
     if not end or not (end.get("value") or "").strip():
         return None
     text, type_ = end["value"].strip(), end.get("type")
-    found = ids.make(type_, text) if type_ else next((f for f in ids.extract(text) if f.type in PAYABLE), None)
+    found = ids.make(type_, text) if type_ else next((f for f in ids.extract(text) if f.type in PAYABLE), None) or ids.make("WALLET", text)
     if found and found.type not in PAYABLE:
         raise invalid(f"A {ids.TYPES[found.type].display_name} cannot send or receive a payment. Give the {side}'s wallet or account.")
     if found is None:
@@ -588,7 +588,7 @@ def table(conn: Conn, user: User, profile_id) -> list[list]:
 # -- reading a pasted payment -------------------------------------------------------------------------------------
 
 _ASSETS = "BTC|XBT|ETH|USDT|USDC|DAI|BUSD|TRX|SOL|XMR|LTC|BCH|BNB|TON|XRP|DOGE|ADA|DOT|MATIC|POL|EUR|USD|GBP|CAD|CHF|RUB|sats?|satoshis?"
-_NUMBER = r"\d{1,3}(?:[ ,\u00a0]\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?"
+_NUMBER = r"\d{1,3}(?:[ ,\u00a0]\d{3}){1,7}(?:\.\d{1,30})?|\d{1,30}(?:[.,]\d{1,30})?"
 _AMOUNT = re.compile(rf"(?i)(?<![\w.,:/-])(?:(?P<n>{_NUMBER})\s?(?P<a>{_ASSETS})|(?P<b>{_ASSETS})\s?(?P<m>{_NUMBER}))(?![\w])")
 _MONTHS = {m: n for n, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
 _MONTH = "(?P<mon>" + "|".join(_MONTHS) + r")[a-z]{0,6}\.?"
@@ -634,6 +634,8 @@ def read(conn: Conn, user: User, profile_id, text: str) -> dict:
     if len(text) > 200_000:
         raise invalid("That is more text than one payment needs. Paste the part that says who paid whom.")
     found = ids.extract(text)
+    if len(text) < 300 and not any(f.type in PAYABLE for f in found) and (other := ids.make("WALLET", text)):
+        found.append(other)         # one wallet typed by hand, with its chain in front
     places = {f.value: text.find(f.value) for f in found}
     ends = sorted((f for f in found if f.type in PAYABLE), key=lambda f: places[f.value])
     txid = next((f for f in found if f.type == "TXID"), None) or next((r for f in found for r in ids.readings(f) if r.type == "TXID"), None)
@@ -654,6 +656,9 @@ def read(conn: Conn, user: User, profile_id, text: str) -> dict:
     chain, paid_in = next((ids.WALLETS[f.type] for f in picked.values() if f and ids.WALLETS.get(f.type, ("",))[0]), ("", ""))
     other = next((f.value.split(":")[0].strip() for f in picked.values() if f and f.type == "WALLET"), "")
     notes = ["No time zone was given, so the time was read as UTC."] if no_zone else []
+    on = {ids.WALLETS[f.type][0] for f in picked.values() if f and ids.WALLETS.get(f.type, ("",))[0]} - {"Lightning"}
+    if len(on) > 1:
+        notes.append(f"The two are on different chains, {' and '.join(sorted(on))}, so this may be two payments.")
     if len(ends) > 2:
         notes.append(f"There are {len(ends)} wallets in the text. Check that the right two were taken.")
     return {**{side: f and {"type": f.type, "type_label": views.type_label(f.type), "value": f.value, "norm": f.norm, "profiles": held[f.type, f.norm],

@@ -162,6 +162,24 @@ def test_pasted_identifiers_keep_the_text_they_came_from(tx):
     error(browser("VIEWER").post(f"/profiles/{pid}/accounts/paste", json=body), 403)
 
 
+def test_a_new_profile_can_say_at_once_that_an_address_is_an_exchange(tx):
+    """The first way in, and where the wrong attribution was found: a post pasted into New actor."""
+    b, address = browser(), wallets.tron(word())
+    body = {"kind": "INDIVIDUAL", "subject_basis": "Cashes out for others, in this story.", "classification": "AMBER",
+            "identifiers": [{"type": "TRON_ADDR", "value": address, "held_by": "EXCHANGE", "holder": "Example Exchange"}]}
+    first = b.post("/profiles", json=body | {"display_name": word()}).json()["id"]
+    a = page(b, first)["accounts"][0]
+    assert (a["held_by"], a["belongs_to"], a["strong"]) == ("EXCHANGE", "Example Exchange, an exchange", False)
+    # The same exchange address does not make the next one look like a duplicate. A wallet of their own would.
+    second = b.post("/profiles", json=body | {"display_name": word()})
+    assert second.status_code == 200, second.text
+    own = wallets.tron(word())
+    body["identifiers"] = [{"type": "TRON_ADDR", "value": own}]
+    assert b.post("/profiles", json=body | {"display_name": word()}).status_code == 200
+    error(b.post("/profiles", json=body | {"display_name": word()}), 409, "duplicate")
+    assert "Put the chain in front" in error(b.post("/profiles", json=body | {"display_name": word(), "identifiers": [{"type": "WALLET", "value": "addr1x"}]}), 400)["reasons"][0]
+
+
 def test_a_label_for_a_set_of_wallets(tx):
     b = browser()
     pid, other = new(b), new(b)
