@@ -50,6 +50,7 @@ import { ReportBuilder } from './ReportBuilder'
 import { ImportPage } from './Groups'
 import { ComparePage } from './Analysis'
 import { Users, Activity, Settings } from './Admin'
+import { AlertLink, LedgerNotice } from './Audit'
 import { Password, Theme } from './Account'
 // A file that misses its place must never take the page away. What can take it says so after this.
 for (const name of ['dragover', 'drop'] as const)
@@ -602,6 +603,7 @@ function Home() {
         Home
       </Heading>
       {!meta.files_accepted && write && <Closed />}
+      <LedgerNotice />
       <Data<T.Home> path="/home">
         {(h) => {
           const known = new Map([...h.recent, ...h.reopened].map((p) => [p.id, p]))
@@ -758,6 +760,7 @@ function Alerts() {
                         Open evidence
                       </Link>
                     )}
+                    <AlertLink a={a} />
                   </span>
                   <small>
                     {!a.read && 'Unread · '}

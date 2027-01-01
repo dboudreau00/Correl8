@@ -48,6 +48,7 @@ import {
   urlFor,
   Why,
 } from './core'
+import { ActivityLink } from './Audit'
 import { Browse, useIntake } from './Intake'
 import { CreateProfile } from './Registry'
 export const possible = (i: T.ItemCard) => i.state === 'POSSIBLE' && !i.purged_at
@@ -1474,6 +1475,7 @@ function Content({ d, keys, judged }: { d: T.ItemDetail; keys: boolean; judged?:
         </>
       )}
       <h2>Custody log</h2>
+      <ActivityLink id={d.id} />
       <div className="log" role="region" aria-label="Custody log" tabIndex={0}>
         {d.custody.map((l) => (
           <div key={l.seq}>

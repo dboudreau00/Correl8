@@ -152,8 +152,15 @@ code, `POST /auth/confirm`, then repeat the request.
 | GET, POST | `/users` | `{name, email, role, clearance, sections}` ⟲ | `UserRow[]`, `NewCredentials`. Admin |
 | PATCH | `/users/{id}` ⟲ | `{role?, clearance?, sections?, is_active?}` | `UserRow` |
 | POST | `/users/{id}/reset` ⟲ | | `NewCredentials` |
-| GET | `/ledger` | `action, actor, profile_id, from, to` | `Page<LedgerRow>`. Admin and reviewer |
+| POST | `/users/{id}/unlock` ⟲ | | `UserRow`. Ends a sign-in lock. Admin |
+| GET | `/ledger` | `action` (repeat for more), `view, actor, profile_id, object_id, address, session, from, to` | `Page<LedgerRow>`. Admin and reviewer, each row as far as their clearance goes. A master administrator gets every row whole. 400 for a filter it does not know. Reading it is recorded |
+| GET | `/ledger/state` | | `LedgerState`. Admin and reviewer |
 | POST | `/ledger/verify` | | `LedgerVerdict` |
+| POST | `/ledger/anchor` | | `LedgerState & {anchored: number \| null}`. Copies the head to locked storage now. Admin |
+| GET | `/ledger/export` ⟲ | the filters of `/ledger` | a ZIP, as an attachment, with `X-Correl8-SHA256`. Master administrator |
+| GET | `/ledger/exports` | `limit, offset` | `Page<LedgerExport>`. Master administrator |
+| GET | `/profiles/ownerless` | | `OwnerlessProfile[]`. Master administrator |
+| POST | `/profiles/{id}/owner` ⟲ | `{reason, owner_id?}` | `{id, owner: PersonRef}`. Only while the owner's account is off. Master administrator |
 | GET | `/settings` | | `Settings` |
 | POST | `/settings/policy` ⟲ | `{text}` | `Settings`. 400 with each problem |
 | POST | `/settings/declarations` ⟲ | `{key, value}` | `Settings` |

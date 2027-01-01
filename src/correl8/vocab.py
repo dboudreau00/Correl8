@@ -118,7 +118,7 @@ ACTIONS: dict[str, str] = {
     "VIEW_SAVED": "View saved", "VIEW_REMOVED": "View removed",
     "IDENTIFIERS_SEARCHED": "Identifiers looked up", "EVIDENCE_SEARCHED": "Evidence searched",
     "PROFILES_LISTED": "Profile list read", "EVENTS_LISTED": "Event list read", "REPORTS_LISTED": "Report list read",
-    "SEARCHED": "Searched, nothing found", "OWNER_TAKEN": "Profile given to a new owner",
+    "SEARCHED": "Searched", "OWNER_TAKEN": "Profile given to a new owner",
     # written by the trash, which the deletions view and the alerts watch for
     "ITEM_TRASHED": "Item put in the trash", "ITEM_RESTORED": "Item taken out of the trash",
     # accounts on a profile. ACCOUNT_CHANGED, above, is recorded for these and for sign-in accounts alike

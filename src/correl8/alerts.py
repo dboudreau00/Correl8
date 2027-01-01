@@ -2,6 +2,7 @@
 after it was written, one about a shared identifier or a look-alike picture is put into words again each time it is read."""
 from __future__ import annotations
 
+import logging
 import uuid
 
 from correl8 import access, branding, views
@@ -25,7 +26,13 @@ def _waits(conn: Conn, kind: str, profile_id, ending: str) -> bool:
                  (profile_id, kind, ending, ending)) is not None
 
 
+log = logging.getLogger("correl8.alerts")
+
+
 def tell_admins(conn: Conn, kind: str, message: str, profile_id=None) -> None:
+    """Every active administrator, the master among them. The service log gets the kind and nothing of the message, which can
+    name people: a site that forwards its logs hears that there is something to read, and reads it in the portal."""
+    log.warning("alert for the administrators: %s", kind)
     conn.execute("""INSERT INTO alert (user_id, profile_id, kind, message, dedupe)
                     SELECT id, %(p)s, %(k)s, %(m)s, %(d)s FROM app_user WHERE role = 'ADMIN' AND is_active
                     ON CONFLICT (user_id, dedupe) WHERE read_at IS NULL DO NOTHING""",

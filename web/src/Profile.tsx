@@ -120,7 +120,7 @@ export function Ledger({ path, profile }: { path: string; profile?: T.ProfilePag
             look="ledger"
             cols={['Time (UTC)', 'User', 'Action', ...(profile ? [] : ['Profile']), 'Details']}
             rows={rows.map((l) => [
-              l.at.slice(0, 16).replace('T', ' '),
+              l.at.slice(0, 19).replace('T', ' '),
               l.actor,
               l.label,
               ...(profile ? [] : [l.profile && <ProfileLink p={l.profile} />]),

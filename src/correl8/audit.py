@@ -503,13 +503,15 @@ def take_over(conn: Conn, user: User, profile_id, reason: str, to=None) -> dict:
     conn.execute("UPDATE profile SET owner_id = %s WHERE id = %s", (new["id"], p["id"]))
     listed = [r["user_id"] for r in all_rows(conn, "SELECT user_id FROM profile_access WHERE profile_id = %s", (p["id"],))]
     ledger.record(conn, user, "OWNER_TAKEN", "profile", p["id"], p["id"], was=str(p["owner_id"]), now=str(new["id"]), reason=reason.strip()[:2000])
-    message = (f"{user.name}, a master administrator, gave this profile to {new['name']} because the account of its owner, "
+    # The profile is not named in the words. Those it concerns get it with the profile, which the portal names for whoever
+    # may open it. The administrators get the words alone: not every one of them may know that the profile exists.
+    message = (f"{user.name}, a master administrator, gave a profile to {new['name']} because the account of its owner, "
                f"{p['owner_name']}, is switched off. The reason given: {reason.strip()[:300]}")
     for reader in {p["owner_id"], new["id"], *listed}:
         conn.execute("""INSERT INTO alert (user_id, profile_id, kind, message, dedupe) VALUES (%s, %s, 'OWNER_TAKEN', %s, %s)
                         ON CONFLICT (user_id, dedupe) WHERE read_at IS NULL DO NOTHING""",
                      (reader, p["id"], message, f"OWNER_TAKEN:{p['id']}:{new['id']}"))
-    alerts.tell_admins(conn, "OWNER_TAKEN", message, p["id"])
+    alerts.tell_admins(conn, "OWNER_TAKEN", message)
     return {"id": p["id"], "owner": views.person(new["id"], new["name"])}
 
 
