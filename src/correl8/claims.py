@@ -112,7 +112,8 @@ def ceiling(claim: dict, items: list[dict], caps: dict, person: dict | None = No
 # -- reading --------------------------------------------------------------------------------------------------
 
 _ITEMS = """SELECT ci.claim_id, ci.role, ci.note, i.id, i.title, i.kind, i.state, i.origin, i.origin_group, i.relevance,
-                   i.classification, i.classification <= %(clearance)s::tlp AS readable
+                   i.classification, i.classification <= %(clearance)s::tlp AS readable,
+                   i.purged_at IS NULL AND (SELECT b.deleted_at IS NOT NULL FROM blob b WHERE b.id = coalesce(i.sealed_blob_id, i.blob_id)) AS original_deleted
               FROM claim_item ci JOIN item i ON i.id = ci.item_id WHERE ci.claim_id = ANY(%(ids)s) ORDER BY ci.created_at"""
 
 
@@ -228,8 +229,19 @@ def supersede(conn: Conn, actor, *, claim_ids=(), item_ids=(), event_ids=(), oth
     `why` goes into the ledger and the alert, so it never names the thing: "a source was ruled out". Call this before
     `access.touched`, which turns a finished profile into work in progress."""
     _end(conn, actor, [*claim_ids, *item_ids, *event_ids, *other_ids], why, profile_id=profile_id,
-         said="A claim in this version changed." if claim_ids or item_ids else "An event in this version changed." if event_ids else
-         "An identifier or a payment in this version changed." if other_ids else "The profile this version describes changed.")
+         said=_BECAUSE.get(why.removeprefix("a claim dropped because ")) or (
+             "A claim in this version changed." if claim_ids or item_ids else "An event in this version changed." if event_ids else
+             "An identifier or a payment in this version changed." if other_ids else "The profile this version describes changed."))
+
+
+#: What a superseded report says of itself when the cause was an exhibit, for everybody who may list it: the cause, and no name.
+_BECAUSE = {"a source was ruled out": "An exhibit this version cites was ruled out.",
+            "a source went back to possible": "An exhibit this version cites is no longer accepted as evidence.",
+            "a source was moved to another profile": "An exhibit this version cites was moved to another profile.",
+            "a source is being read again": "An exhibit this version cites is being read again as another kind of file.",
+            "a source was given a stricter label": "An exhibit this version cites was given a stricter label.",
+            "the original of a dump was deleted when its time was up": "The original of a dump this version cites was deleted when its time was up.",
+            "what it rests on was found to be one source": "Exhibits this version counts as separate sources were found to be one."}
 
 
 def supersede_above(conn: Conn, actor, confidence: str, *, claim_id=None, event_id=None) -> None:

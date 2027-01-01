@@ -44,6 +44,7 @@ import {
   typing,
   uncounted,
 } from './Items'
+import { ExpiringSoon, fromOffset, toOffset, Trash } from './Kept'
 import { GradeForm } from './Claims'
 type Row = T.ItemCard & { profile: T.ProfileRef }
 function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: boolean }) {
@@ -133,7 +134,7 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
                     }}
                     save={async (v) => {
                       const { refused } = await request<{ refused: { id: string; why: string }[] }>(
-                        '/items/purge',
+                        '/items/trash',
                         { ids: selected.map((i) => i.id), reason: v.reason },
                       )
                       if (!refused.length) return
@@ -147,7 +148,7 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
                     }}
                   >
                     <div className="warning">
-                      The content is deleted for good. The title, the hash and the history stay.
+                      They go to the trash and out of sight. They can be restored from there until they are purged.
                     </div>
                     <label>
                       Why?
@@ -247,11 +248,15 @@ export function Evidence() {
         Evidence
       </Heading>
       <Tabs
-        current={judge ? 'judge' : 'all'}
-        items={{ judge: 'To judge', all: 'All' }}
+        current={params.tab === 'trash' ? 'trash' : judge ? 'judge' : 'all'}
+        items={{ judge: 'To judge', all: 'All', trash: 'Trash' }}
         on={(tab) => change({ ...none, tab, profile_id: params.profile_id, expiring: params.expiring })}
       />
+      {params.tab === 'trash' ? (
+        <Trash />
+      ) : (
       <div className="stack">
+        <ExpiringSoon />
         {judge && <p className="muted">{uncounted}</p>}
         <div className="row narrowed">
           {!judge && (
@@ -332,12 +337,14 @@ export function Evidence() {
           {(r) => <Queue rows={r} judge={judge} due={due} />}
         </Paged>
       </div>
+      )}
     </>
   )
 }
 const when = (e: T.EventCard) => {
   const one = (s: string) =>
     e.precision === 'DAY' ? date(s) : e.precision === 'MONTH' ? month(s) : s.slice(0, 4)
+  if (e.when) return e.when // a time of day, as it was entered and in UTC
   return one(e.starts_on) + (e.ends_on && e.ends_on !== e.starts_on ? ' to ' + one(e.ends_on) : '')
 }
 type Who = { profile_id: string; name: string; part: string; known?: string }
@@ -372,6 +379,9 @@ function EventForm({ e, done }: { e?: T.EventDetail; done: (e: T.EventDetail) =>
           title: v.title,
           starts_on: v.starts_on,
           ends_on: v.ends_on || null,
+          starts_time: v.starts_time || null,
+          ends_time: (v.starts_time && v.ends_time) || null,
+          utc_offset: v.starts_time ? toOffset(v.utc_offset || '+00:00') : null,
           precision: v.precision,
           summary: v.summary,
           location: v.location,
@@ -405,6 +415,25 @@ function EventForm({ e, done }: { e?: T.EventDetail; done: (e: T.EventDetail) =>
           <input name="ends_on" type="date" defaultValue={e?.ends_on ?? ''} />
         </label>
         <Choice group="precision" title="The date is exact to the" initial={e?.precision ?? 'DAY'} />
+        <label>
+          Time of day
+          <input name="starts_time" type="time" defaultValue={e?.starts_time ?? ''} />
+        </label>
+        <label>
+          Ended at
+          <input name="ends_time" type="time" defaultValue={e?.ends_time ?? ''} />
+        </label>
+        <label>
+          UTC offset
+          <input
+            name="utc_offset"
+            className="mono"
+            pattern="[+\-](0\d|1[0-4]):[0-5]\d"
+            placeholder="+00:00"
+            defaultValue={e?.starts_time ? fromOffset(e.utc_offset) : ''}
+            title="The clock the times were read on, such as +02:00. Leave it empty for UTC."
+          />
+        </label>
         <label>
           Place
           <input name="location" maxLength={300} defaultValue={e?.location} />

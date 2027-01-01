@@ -64,6 +64,7 @@ def item_cards(conn: Conn, rows: list[dict], user: User | None = None) -> list[d
                (SELECT count(*) FROM item_identifier f WHERE f.item_id = i.id) AS identifiers,
                (SELECT count(*) FROM item s JOIN profile p ON p.id = s.profile_id
                  WHERE s.origin_group = i.origin_group AND s.id <> i.id AND {seen}) AS shared
+               , (SELECT b.deleted_at IS NOT NULL FROM blob b WHERE b.id = coalesce(i.sealed_blob_id, i.blob_id)) AS original_deleted
           FROM item i WHERE i.id = ANY(%(ids)s)""", access.params(user, ids=ids) if user else {"ids": ids})}
     out = []
     for r in rows:
@@ -77,7 +78,10 @@ def item_cards(conn: Conn, rows: list[dict], user: User | None = None) -> list[d
             "children": n["children"], "identifiers": n["identifiers"], "sources_shared_with": n["shared"],
             # What was linked as a dump is on the clock as well: its original goes, and the matches stay.
             "retention_until": r["retention_until"] if not gone and r["state"] != "SEALED" else None,
-            "integrity_failed": r["integrity_failed_at"] is not None, "created_by": person(r["created_by"], r["created_by_name"])})
+            "integrity_failed": r["integrity_failed_at"] is not None, "created_by": person(r["created_by"], r["created_by_name"]),
+            # The force's own number for it, the offset its time of day was read at, and whether the clock took its original.
+            "exhibit_ref": r.get("exhibit_ref") or "", "occurred_offset": r.get("occurred_offset"),
+            "original_deleted": bool(n["original_deleted"]) and not gone})
     return out
 
 
@@ -90,7 +94,9 @@ def claim(row: dict) -> dict:
                                "valid_from", "valid_to", "classification", "techniques", "hidden_items", "created_at")},
         "graded_by": person(row["graded_by"], row.get("graded_by_name")),
         "second_review": person(row["second_review_by"], row.get("second_review_name")),
-        "items": [{k: i[k] for k in ("id", "title", "kind", "state", "role", "note")} for i in row["items"]]}
+        # original_deleted: the clock took the file this claim names, and its hash, listing and matches are what is left.
+        "items": [{k: i[k] for k in ("id", "title", "kind", "state", "role", "note")} | {"original_deleted": bool(i.get("original_deleted"))}
+                  for i in row["items"]]}
 
 
 def ledger_rows(conn: Conn, user: User, rows: list[dict]) -> list[dict]:

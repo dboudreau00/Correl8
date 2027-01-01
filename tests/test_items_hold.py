@@ -277,7 +277,7 @@ def test_a_dump_keeps_its_clock_whatever_it_is_called(tx, desk):  # noqa: F811
     good(b.patch(at, json={"kind": "FILE"}))
     run_jobs()
     good(b.post(f"{at}/retention", json={"until": soon(5).isoformat(), "reason": "The trial is next week."}))
-    set_to(tx, card, retention_until=soon(-1))
+    set_to(tx, card, retention_until=soon(-1), retention_warned_at=soon(-8))
     items.drop_dump_originals()
     with tx() as conn:
         assert value(conn, "SELECT b.deleted_at FROM blob b JOIN item i ON i.blob_id = b.id WHERE i.id = %s", (card["id"],))

@@ -1,0 +1,421 @@
+// Evidence that is kept: the trash, what is going soon, the custody of one exhibit, and the checks an administrator runs.
+import { useState } from 'react'
+import type * as T from '../contract/types'
+import {
+  Action,
+  announce,
+  Copy,
+  date,
+  Download,
+  Empty,
+  failure,
+  Form,
+  ItemTitle,
+  Loading,
+  Panel,
+  Popup,
+  ProblemNote,
+  ProfileLink,
+  refresh,
+  request,
+  stamp,
+  Table,
+  useAction,
+  useData,
+  useSession,
+} from './core'
+
+type Refused = { refused: { id: string; why: string }[] }
+const day = 86400000
+// "4 Mar 2026, 01:30 UTC+02:00 (3 Mar 2026, 23:30 UTC)": a time of day as it was entered and in UTC. A date alone stays a date.
+export const offsetWords = (minutes: number) =>
+  'UTC' +
+  (minutes < 0 ? '-' : '+') +
+  String(Math.floor(Math.abs(minutes) / 60)).padStart(2, '0') +
+  ':' +
+  String(Math.abs(minutes) % 60).padStart(2, '0')
+export function moment(at?: string | null, offset?: number | null) {
+  if (!at) return ''
+  if (offset === null || offset === undefined) return date(at)
+  const local = new Date(Date.parse(at) + offset * 60000).toISOString()
+  const utc = new Date(at).toISOString()
+  if (!offset) return date(utc) + ', ' + utc.slice(11, 16) + ' UTC'
+  const same = local.slice(0, 10) === utc.slice(0, 10)
+  return (
+    date(local) + ', ' + local.slice(11, 16) + ' ' + offsetWords(offset) +
+    ' (' + (same ? '' : date(utc) + ', ') + utc.slice(11, 16) + ' UTC)'
+  )
+}
+// "+02:00" or "-03:30" as minutes, and the other way for a field's first value.
+export const toOffset = (text: string) => {
+  const m = /^([+-])(\d\d):(\d\d)$/.exec(text.trim())
+  return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0
+}
+export const fromOffset = (minutes?: number | null) => offsetWords(minutes ?? 0).slice(3)
+// The instant a date, a time of day and an offset name together, as the server takes it.
+export const instant = (on: string, time: string, offset: number) =>
+  new Date(Date.parse(on + 'T' + time + ':00Z') - offset * 60000).toISOString()
+export function TimeFields({ at, offset }: { at?: string | null; offset?: number | null }) {
+  const timed = at && offset !== null && offset !== undefined
+  const local = timed ? new Date(Date.parse(at) + offset * 60000).toISOString() : ''
+  return (
+    <div className="grid thirds">
+      <label>
+        Date of the material
+        <input name="occurred" type="date" defaultValue={(local || at || '').slice(0, 10)} />
+      </label>
+      <label>
+        Time of day
+        <input name="occurred_time" type="time" defaultValue={local.slice(11, 16)} />
+      </label>
+      <label>
+        UTC offset
+        <input
+          name="occurred_offset"
+          className="mono"
+          pattern="[+\-](0\d|1[0-4]):[0-5]\d"
+          placeholder="+00:00"
+          defaultValue={timed ? fromOffset(offset) : ''}
+          title="The clock the time was read on, such as +02:00. Leave it empty for UTC."
+        />
+      </label>
+    </div>
+  )
+}
+// What a form with `TimeFields` sends: the instant and its offset, a day alone, or null for no date.
+export function occurred(v: Record<string, string>) {
+  if (!v.occurred) return { occurred_at: null, occurred_offset: null }
+  if (!v.occurred_time) return { occurred_at: v.occurred + 'T12:00:00Z', occurred_offset: null }
+  const offset = toOffset(v.occurred_offset || '+00:00')
+  return { occurred_at: instant(v.occurred, v.occurred_time, offset), occurred_offset: offset }
+}
+
+// -- deleting, and the trash ------------------------------------------------------------------------------------
+async function restore(ids: string[]) {
+  const r = await request<{ restored: number } & Refused>('/items/restore', { ids })
+  if (r.refused.length) throw { ...failure('It was not restored'), reasons: r.refused.map((x) => x.why) }
+  announce(r.restored === 1 ? 'Restored' : r.restored + ' restored')
+}
+export function DeleteItem({ i, done }: { i: T.ItemCard; done?: () => void }) {
+  return (
+    <Popup label="Delete" title="Delete item">
+      {(close) => (
+        <Form
+          label="Move to trash"
+          done={() => {
+            close()
+            done?.()
+          }}
+          save={async (v) => {
+            const r = await request<{ trashed: number; purge_after: string | null } & Refused>('/items/trash', {
+              ids: [i.id],
+              reason: v.reason,
+            })
+            if (r.refused.length) throw { ...failure('It was not deleted'), reasons: r.refused.map((x) => x.why) }
+            announce('In the trash until ' + date(r.purge_after), {
+              label: 'Restore',
+              run: () => void restore([i.id]).then(refresh),
+            })
+          }}
+        >
+          <div className="warning">
+            It goes to the trash and out of sight. It can be restored from there until it is purged.
+          </div>
+          <label>
+            Why?
+            <input required name="reason" pattern=".*\S.*" />
+          </label>
+        </Form>
+      )}
+    </Popup>
+  )
+}
+function PurgeNow({ r }: { r: T.TrashRow }) {
+  return (
+    <Popup label="Purge now" title="Purge now">
+      {(close) => (
+        <Form
+          label="Destroy the file"
+          done={close}
+          save={async (v) => {
+            const out = await request<{ purged: number } & Refused>('/items/purge', { ids: [r.id], reason: v.reason })
+            if (out.refused.length) throw { ...failure('It was not purged'), reasons: out.refused.map((x) => x.why) }
+            announce('Purged')
+          }}
+        >
+          <div className="warning">
+            The file is destroyed for good, today. The title, the hash and the history stay.
+          </div>
+          <label>
+            Why can it not wait until {date(r.purge_after)}?
+            <input required name="reason" pattern=".*\S.*" />
+          </label>
+        </Form>
+      )}
+    </Popup>
+  )
+}
+export function Trash({ profile }: { profile?: string }) {
+  const { write } = useSession(),
+    r = useData<T.TrashPage>('/items/trash?limit=200' + (profile ? '&profile_id=' + profile : ''))
+  if (r.isPending) return <Loading />
+  if (!r.data) return <ProblemNote error={r.error} retry={() => void r.refetch()} />
+  const t = r.data
+  return (
+    <section aria-label="Trash" className="stack">
+      <div className="between">
+        <h2>
+          Trash <span className="chip">{t.total}</span>
+        </h2>
+        <small>Purged {t.days} days after deletion</small>
+      </div>
+      {t.rows.length ? (
+        t.rows.map((x) => (
+          <div className="panel queue" key={x.id}>
+            <div className="between">
+              <strong>
+                <ItemTitle title={x.title} />
+              </strong>
+              <div className="row">
+                {write && <Action doIt={() => restore([x.id])}>Restore</Action>}
+                {t.can_purge_now && <PurgeNow r={x} />}
+              </div>
+            </div>
+            <small>
+              {!profile && (
+                <>
+                  <ProfileLink p={x.profile} /> ·{' '}
+                </>
+              )}
+              Deleted {stamp(x.trashed_at)} by {x.trashed_by.name} · Purged after {date(x.purge_after)}
+            </small>
+            <p>{x.trash_reason}</p>
+          </div>
+        ))
+      ) : (
+        <Empty>The trash is empty</Empty>
+      )}
+    </section>
+  )
+}
+
+// -- going soon -------------------------------------------------------------------------------------------------
+const soon = (i: T.ItemCard) =>
+  !!i.retention_until && !i.purged_at && !i.original_deleted && Date.parse(i.retention_until) <= Date.now() + 14 * day
+export function GoingSoon({ items, names = false }: { items: (T.ItemCard & { profile?: T.ProfileRef })[]; names?: boolean }) {
+  const { write } = useSession(),
+    due = items.filter(soon)
+  if (!due.length) return null
+  return (
+    <section aria-label="Going soon" className="panel">
+      <h2>
+        Going soon <span className="chip">{due.length}</span>
+      </h2>
+      {due.map((i) => (
+        <div className="line" key={i.id}>
+          <span>
+            <ItemTitle title={i.title} />
+            <small>
+              {names && i.profile && (
+                <>
+                  {' '}
+                  <ProfileLink p={i.profile} />
+                </>
+              )}{' '}
+              {i.kind === 'DUMP' || i.state === 'LINKED' ? 'The original is deleted after ' : 'Due for deletion on '}
+              {date(i.retention_until)}
+            </small>
+          </span>
+          {write && <KeepLonger i={i} />}
+        </div>
+      ))}
+    </section>
+  )
+}
+export function ExpiringSoon() {
+  const r = useData<{ rows: (T.ItemCard & { profile: T.ProfileRef })[]; total: number }>('/items?expiring=true&limit=20')
+  if (r.error) return <ProblemNote error={r.error} retry={() => void r.refetch()} />
+  return r.data ? <GoingSoon items={r.data.rows} names /> : null
+}
+export function KeepLonger({ i }: { i: T.ItemCard }) {
+  return (
+    <Popup label="Keep 90 days longer" title="Keep 90 days longer">
+      {(close) => (
+        <Form
+          label="Keep it"
+          done={close}
+          save={(v) =>
+            request('/items/' + i.id + '/retention', {
+              until: new Date(Math.max(Date.now(), Date.parse(i.retention_until!)) + 90 * day).toISOString(),
+              reason: v.reason,
+            })
+          }
+        >
+          <label>
+            Why?
+            <input name="reason" required pattern=".*\S.*" />
+          </label>
+        </Form>
+      )}
+    </Popup>
+  )
+}
+
+// -- one exhibit's record ---------------------------------------------------------------------------------------
+function CustodyRows({ rows }: { rows: T.CustodyRow[] }) {
+  return (
+    <>
+      {rows.map((l) => (
+        <div key={l.seq}>
+          <time>{stamp(l.at)}</time> {l.label} · {l.actor}
+        </div>
+      ))}
+    </>
+  )
+}
+export function Custody({ d }: { d: T.ItemDetail }) {
+  const [all, show] = useState(false),
+    whole = useData<{ rows: T.CustodyRow[]; total: number }>('/items/' + d.id + '/custody?limit=200', all),
+    name = 'custody-' + (d.exhibit_ref || d.title)
+  return (
+    <>
+      <div className="between">
+        <h2>
+          Custody log <span className="chip">{d.custody_total}</span>
+        </h2>
+        <div className="row">
+          <Download path={'/items/' + d.id + '/custody.pdf'} filename={name + '.pdf'}>
+            Custody record PDF
+          </Download>
+          <Download path={'/items/' + d.id + '/custody.csv'} filename={name + '.csv'}>
+            Custody record CSV
+          </Download>
+        </div>
+      </div>
+      <div className="log" role="region" aria-label="Custody log" tabIndex={0}>
+        {all && whole.data ? (
+          <CustodyRows rows={[...whole.data.rows].reverse()} />
+        ) : (
+          <>
+            <CustodyRows rows={d.custody} />
+            {!!d.custody_first.length && (
+              <>
+                <div>
+                  <small>{d.custody_total - d.custody.length - d.custody_first.length} rows between</small>
+                </div>
+                <CustodyRows rows={[...d.custody_first].reverse()} />
+              </>
+            )}
+          </>
+        )}
+      </div>
+      {d.custody_total > d.custody.length && !all && (
+        <div className="row">
+          <button onClick={() => show(true)}>Show the first 200 rows</button>
+          <small>The downloads hold every row.</small>
+        </div>
+      )}
+    </>
+  )
+}
+export function Receipt({ d }: { d: T.ItemDetail }) {
+  return (
+    <span className="row nowrap">
+      <small>Intake receipt</small>
+      <Copy text={d.receipt} />
+    </span>
+  )
+}
+export function Repair({ d }: { d: T.ItemDetail }) {
+  const { admin } = useSession()
+  if (!admin || !d.integrity_failed || d.purged_at) return null
+  return (
+    <Popup label="Repair from a copy" title="Repair from a copy">
+      {(close) => (
+        <Form
+          label="Put the file back"
+          done={close}
+          save={(_, f) => request('/items/' + d.id + '/repair', f)}
+        >
+          <p>Only a file with the SHA-256 and the BLAKE3 taken when it arrived is accepted.</p>
+          <label>
+            The copy
+            <input name="file" type="file" required />
+          </label>
+        </Form>
+      )}
+    </Popup>
+  )
+}
+
+// -- for an administrator: the keys, and a check of every file ---------------------------------------------------
+export function KeysAndChecks() {
+  const keys = useData<T.KeyInfo[]>('/evidence/keys'),
+    check = useData<T.EvidenceCheck>('/evidence/check', true, { poll: (d) => !!d?.running }),
+    a = useAction(),
+    last = check.data?.last
+  return (
+    <>
+      <Panel title="Encryption keys">
+        <ProblemNote error={keys.error} />
+        {keys.data && (
+          <Table
+            cols={['Key', 'Check value', 'Stored files', 'State']}
+            rows={keys.data.map((k) => [
+              <code>{k.id}</code>,
+              k.check ? <code>{k.check}</code> : 'Not known',
+              k.files,
+              !k.present
+                ? 'Not given to this server'
+                : k.matches === false
+                  ? 'Not the key the database knows'
+                  : k.active
+                    ? 'In use for new files'
+                    : 'Retired, still opens older files',
+            ])}
+          />
+        )}
+        <small>The check value names a key without showing it. Write it on the offline copy of the key.</small>
+      </Panel>
+      <Panel
+        title="Stored files"
+        action={
+          <button disabled={a.busy || check.data?.running} onClick={() => a.run(() => request('/evidence/check', {}))}>
+            Check every file now
+          </button>
+        }
+      >
+        <ProblemNote error={a.error ?? check.error} />
+        {check.data?.running ? (
+          <p role="status">Every stored file is being hashed again.</p>
+        ) : last ? (
+          <p className={last.failed || last.unreachable ? 'problem' : 'success'} role="status">
+            {last.matched} of {last.files} files matched their hash on {stamp(last.at)}, asked for by {last.by}.
+            {!!last.failed && ' ' + last.failed + ' did not match.'}
+            {!!last.unreachable && ' ' + last.unreachable + ' could not be reached.'}
+          </p>
+        ) : (
+          <Empty>Not checked in full yet</Empty>
+        )}
+      </Panel>
+    </>
+  )
+}
+
+// -- sealing what a version cites --------------------------------------------------------------------------------
+type Sealed = { sealed: number; left: { id: string; title: string; why: string }[]; remaining: number }
+export async function sealCited(version: string) {
+  let sealed = 0
+  for (;;) {
+    const r = await request<Sealed>('/versions/' + version + '/seal-cited', {})
+    sealed += r.sealed
+    if (r.remaining && r.sealed) continue
+    return announce(
+      (sealed === 1 ? '1 exhibit sealed' : sealed + ' exhibits sealed') +
+        (r.left.length ? '. ' + r.left.length + ' left as they are: ' + r.left.map((x) => x.title).join(', ') : ''),
+    )
+  }
+}
+export function SealCited({ version }: { version: string }) {
+  return <Action doIt={() => sealCited(version)}>Seal what it cites</Action>
+}

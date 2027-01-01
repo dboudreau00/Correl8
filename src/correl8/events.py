@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 from types import SimpleNamespace
 
-from correl8 import access, alerts, claims, ledger, policy, views
+from correl8 import access, alerts, claims, ledger, policy, views, when
 from correl8.accounts import TLP, User
 from correl8.db import Conn, all_rows, one, value
 from correl8.errors import Refused, conflict, invalid, not_found
@@ -17,7 +17,7 @@ VISIBLE = f"""(e.removed_at IS NULL AND e.classification <= %(clearance)s::tlp A
     OR EXISTS (SELECT 1 FROM event_participant ep JOIN profile p ON p.id = ep.profile_id WHERE ep.event_id = e.id AND {access.VISIBLE})))"""
 _EVENT = "SELECT e.*, u.name AS created_by_name FROM event e JOIN app_user u ON u.id = e.created_by"
 #: Changing one of these changes what the grade was given to.
-_MEANING = ("title", "kind", "starts_on", "ends_on", "precision", "summary", "location")
+_MEANING = ("title", "kind", "starts_on", "ends_on", "precision", "summary", "location", "starts_time", "ends_time", "utc_offset")
 
 
 # -- reading --------------------------------------------------------------------------------------------------
@@ -36,7 +36,8 @@ def _shape(conn: Conn, user: User, rows: list[dict]) -> list[dict]:
     counts = {r["event_id"]: r["n"] for r in all_rows(
         conn, "SELECT event_id, count(*) AS n FROM event_item WHERE event_id = ANY(%s) GROUP BY event_id", (ids,))}
     return [{**{k: r[k] for k in ("id", "title", "kind", "starts_on", "ends_on", "precision", "summary", "location", "classification",
-                                  "confidence", "updated_at")},
+                                  "confidence", "updated_at", "starts_time", "ends_time", "utc_offset")},
+             "when": when.event_times(r),          # the time of day as entered and in UTC, "" when only the day is known
              "items": counts.get(r["id"], 0), "participants": people[r["id"]],
              "created_by": views.person(r["created_by"], r["created_by_name"])} for r in rows]
 
@@ -183,6 +184,23 @@ def _dates(starts_on, ends_on) -> None:
         raise invalid("It ends before it starts. Check the two dates.")
 
 
+def _times(e: dict) -> dict:
+    """The three columns of a time of day, checked together. A time is local to where it was read, so it needs its distance from
+    UTC, and only an event known to the day has one. Without a start time there is neither an end time nor an offset."""
+    start, end, offset = e.get("starts_time"), e.get("ends_time"), e.get("utc_offset")
+    if start is None:
+        if end is not None:
+            raise invalid("An end time needs a start time.")
+        return {"starts_time": None, "ends_time": None, "utc_offset": None}
+    if e.get("precision", "DAY") != "DAY":
+        raise invalid("A time of day belongs to an event that is known to the day. Set the precision to Day, or leave the time out.")
+    if offset is None:
+        raise invalid("Say which clock the time was read on: its offset from UTC, such as +02:00, or 0 when the time is in UTC.")
+    if end is not None and (e.get("ends_on") or e["starts_on"]) == e["starts_on"] and end < start:
+        raise invalid("It ends before it starts. Check the two times.")
+    return {"starts_time": start, "ends_time": end, "utc_offset": offset}
+
+
 def _add_participants(conn: Conn, event_id, rows: list[dict]) -> None:
     with conn.cursor() as cur:
         cur.executemany("INSERT INTO event_participant (event_id, profile_id, name, part) VALUES (%s, %s, %s, %s)",
@@ -196,15 +214,19 @@ def _add_items(conn: Conn, event_id, ids) -> None:
 
 
 def create(conn: Conn, user: User, *, title: str, kind: str, starts_on: dt.date, ends_on: dt.date | None = None, precision: str = "DAY",
-           summary: str = "", location: str = "", classification: str = "AMBER", participants: list[dict] = (), item_ids: list = ()) -> dict:
+           summary: str = "", location: str = "", classification: str = "AMBER", participants: list[dict] = (), item_ids: list = (),
+           starts_time: dt.time | None = None, ends_time: dt.time | None = None, utc_offset: int | None = None) -> dict:
     access.need_writer(user)
     access.need_clearance(user, classification)
     _dates(starts_on, ends_on)
+    clock = _times({"starts_on": starts_on, "ends_on": ends_on, "precision": precision, "starts_time": starts_time, "ends_time": ends_time,
+                    "utc_offset": utc_offset})
     people, label = _participants(conn, user, participants)
     label = access.strictest(classification, label, _items(conn, user, item_ids))
-    event_id = value(conn, """INSERT INTO event (title, kind, starts_on, ends_on, precision, summary, location, classification, created_by)
-                              VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-                     (title, kind, starts_on, ends_on, precision, summary, location, label, user.id))
+    event_id = value(conn, """INSERT INTO event (title, kind, starts_on, ends_on, precision, summary, location, classification, created_by,
+                                                 starts_time, ends_time, utc_offset)
+                              VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                     (title, kind, starts_on, ends_on, precision, summary, location, label, user.id, *clock.values()))
     _add_participants(conn, event_id, people)
     _add_items(conn, event_id, item_ids)
     _record(conn, user, "EVENT_ADDED", event_id, kind=kind, items=[str(i) for i in item_ids])
@@ -217,9 +239,13 @@ def change(conn: Conn, user: User, event_id, fields: dict) -> dict:
                      profile_ids=[r["profile_id"] for r in fields.get("participants") or () if r.get("profile_id")])
     fields = dict(fields)
     people, item_ids = fields.pop("participants", None), fields.pop("item_ids", None)
-    if any(fields.get(k, "") is None for k in fields if k != "ends_on"):
-        raise invalid("Only the end date can be left empty.")
+    if any(fields.get(k, "") is None for k in fields if k not in ("ends_on", "starts_time", "ends_time", "utc_offset")):
+        raise invalid("Only the end date and the times of day can be left empty.")
     _dates(fields.get("starts_on", old["starts_on"]), fields.get("ends_on", old["ends_on"]))
+    if "starts_time" in fields and fields["starts_time"] is None:       # taking the time of day away takes its end and its offset with it
+        fields |= {"ends_time": None, "utc_offset": None}
+    if {"starts_time", "ends_time", "utc_offset", "precision", "starts_on", "ends_on"} & set(fields):
+        fields |= _times({k: fields.get(k, old[k]) for k in ("starts_on", "ends_on", "precision", "starts_time", "ends_time", "utc_offset")})
     label = fields.get("classification", old["classification"])
     access.need_clearance(user, label)
     changed = {k for k in _MEANING if k in fields and fields[k] != old[k]}

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Disclosure schedule: {{ p.display_name }}</title><meta name="generator" content="Correl8">
+<style>{% include "report.css" %}
+@page { size: A4 landscape; margin: 18mm 14mm 16mm; }</style></head>
+<body class="short">
+<div class="tlp {{ p.classification }}">{{ word("tlp", p.classification) }}</div>
+<p class="kind">Disclosure schedule</p>
+<h1>{{ p.display_name }}</h1>
+<dl class="facts">
+  {% if p.case_reference %}<dt>Case reference</dt><dd>{{ p.case_reference }}</dd>{% endif %}
+  {% if p.officer_in_case %}<dt>Officer in the case</dt><dd>{{ p.officer_in_case }}</dd>{% endif %}
+  {% if p.legal_basis %}<dt>Legal basis</dt><dd class="pre">{{ p.legal_basis }}</dd>{% endif %}
+  <dt>Items</dt><dd>{{ rows | length }}: everything held on this subject that the maker of this schedule may open, used or not</dd>
+</dl>
+<table style="table-layout:fixed">
+  <thead><tr><th style="width:9mm">No.</th><th style="width:62mm">Item</th><th style="width:24mm">State</th><th>Reason</th><th style="width:30mm">Taken in</th><th style="width:40mm">File</th><th style="width:70mm">SHA-256</th></tr></thead>
+  {% for r in rows %}<tr><td>{{ r.n }}</td>
+    <td><b>{{ r.title }}</b>{% if r.ref %}<br><span class="small">Exhibit reference {{ r.ref }}</span>{% endif %}<br><span class="small">{{ r.kind }}{% if r.when %}, dated {{ r.when }}{% endif %}{% if r.source %}, {{ r.source }}{% endif %}</span></td>
+    <td>{{ r.state }}{% if r.sure %}<br><span class="small">{{ r.sure }}</span>{% endif %}{% if r.cited %}<br><span class="small">Cited</span>{% endif %}</td>
+    <td class="pre">{{ r.reason }}</td>
+    <td>{{ r.taken | time }}<br><span class="small">{{ r.by }}</span></td>
+    <td>{{ r.file }}{% if r.sealed %}<br><span class="small">Sealed {{ r.sealed | day }}, locked until {{ r.locked | day }}</span>{% endif %}</td>
+    <td class="mono">{{ r.sha256 }}<br><span class="small">{{ r.size }} bytes</span></td></tr>{% endfor %}
+</table>
+<p class="note">Made {{ now | time }} by {{ by }}. It lists what its maker may open, and not what is in the trash, which is listed as deleted once it is purged. Links and domains are written so that they do not open.</p>
+</body>
+</html>

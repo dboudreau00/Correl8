@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from correl8 import accounts, ledger, security
+from correl8 import accounts, keys, ledger, security
 from correl8.api.core import CSRF, SESSION, Body, Fresh, Signed, Who, client_ip, csrf_for, done, ok
 from correl8.db import transaction, value
 from correl8.errors import Refused, not_found
@@ -50,6 +50,10 @@ def _reviews(conn, user) -> int:
 @router.post("/auth/sign-in")
 def sign_in(request: Request, body: SignIn):
     address = client_ip(request)
+    with transaction() as conn:
+        stopped = keys.sign_in_stopped(conn)
+    if stopped:                            # said to everybody alike, so it gives nothing away about an account
+        raise Refused(503, stopped, code="wrong_key")
     with transaction() as conn:
         stored, worth_it = accounts.before_sign_in(conn, body.email, address)
     checked = (stored, security.check_password(stored, body.password)) if worth_it else None

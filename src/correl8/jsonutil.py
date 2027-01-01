@@ -15,6 +15,8 @@ def _default(v):
         return v.isoformat().replace("+00:00", "Z")
     if isinstance(v, dt.date):
         return v.isoformat()
+    if isinstance(v, dt.time):             # a time of day, to the minute, as it was entered
+        return v.isoformat(timespec="minutes")
     if isinstance(v, uuid.UUID):
         return str(v)
     if isinstance(v, bytes | memoryview):

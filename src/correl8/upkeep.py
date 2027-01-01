@@ -19,7 +19,6 @@ from correl8 import (
     alerts,
     backup,
     claims,
-    crypto,
     events,
     jobs,
     ledger,
@@ -129,6 +128,12 @@ def _dump_originals() -> None:
     items.drop_dump_originals()
 
 
+def _trash() -> None:
+    """What was deleted by a person and has waited its days is purged, a day after they were told."""
+    from correl8 import items
+    items.purge_trash()
+
+
 def _stale_claims() -> None:
     with transaction() as conn:
         days = policy.current(conn)["content"]["retention"]["stale_claim_days"]
@@ -194,7 +199,7 @@ def daily(payload: dict) -> None:
     """Safe to run twice: alerts are not repeated while unread. One step failing does not skip the others."""
     broken = []
     # The check comes before the anchor, so the anchor covers the row that records it.
-    for step in (_check_ledger, _anchor, _dump_originals, _due_for_deletion, _stale_claims, _end_sessions, _rehash):
+    for step in (_check_ledger, _anchor, _dump_originals, _trash, _due_for_deletion, _stale_claims, _end_sessions, _rehash):
         try:
             step()
         except Exception:  # noqa: BLE001
@@ -258,14 +263,18 @@ def _sandbox(conn: Conn) -> tuple[bool, str]:
 
 
 def _worker(conn: Conn) -> tuple[bool, str]:
-    row = one(conn, """SELECT
+    row = one(conn, f"""SELECT
           (SELECT count(*) FROM job WHERE state = 'QUEUED' AND coalesce(not_before, created_at) < now() - interval '5 minutes') AS waiting,
           (SELECT count(*) FROM job WHERE state = 'FAILED' AND finished_at > now() - interval '1 day') AS failed,
+          (SELECT count(*) FROM job WHERE state = 'RUNNING' AND started_at < now() - interval '{jobs.LONG}') AS long,
           (SELECT max(finished_at) FROM job WHERE state = 'DONE') AS last,
           EXISTS (SELECT 1 FROM job WHERE kind = 'daily' AND created_at > now() - interval '26 hours') AS daily""")
     failed = f" {row['failed']} jobs failed in the last day: see the worker's log." if row["failed"] else ""
     if row["waiting"]:
         return False, f"{row['waiting']} jobs have waited more than five minutes. Start `correl8 worker`.{failed}"
+    if row["long"]:
+        return False, (f"{row['long']} {'job has' if row['long'] == 1 else 'jobs have'} been running for more than ten minutes. A job whose "
+                       f"worker stopped is taken again at once by the next one. If none is running, start `correl8 worker`.{failed}")
     if not row["daily"]:
         return False, f"The daily upkeep has not run in the last day. Start `correl8 worker`.{failed}"
     last = f" The last job finished on {row['last']:%Y-%m-%d at %H:%M} UTC." if row["last"] else ""
@@ -293,15 +302,17 @@ def _verified(conn: Conn) -> tuple[bool, str]:
 
 
 def _keys(conn: Conn) -> tuple[bool, str]:
+    from correl8 import keys
     s = settings()
-    # One stored file key for each key-encryption key in use: a wrong value shows here, not on the day a file is wanted.
-    for r in all_rows(conn, "SELECT DISTINCT ON (kek_id) kek_id, wrapped_key FROM blob WHERE deleted_at IS NULL ORDER BY kek_id"):
-        try:
-            crypto.unwrap(r["wrapped_key"], r["kek_id"], store._KEY_PURPOSE)
-        except crypto.Tampered:
-            return False, (f"Key {r['kek_id']} is missing or wrong, so files sealed under it cannot be opened. Restore it "
-                           "to CORREL8_KEK or CORREL8_KEK_RETIRED.")
-    return True, f"New files are sealed under key {s.kek_id}. Every key that stored files need is present."
+    said = keys.wrong(conn)             # compared with the check value the database keeps, not found out on the day a file is wanted
+    if said:
+        return False, said
+    away = keys.missing(conn)
+    if away:
+        return False, (f"Key {', '.join(sorted(away))} is missing, so {sum(away.values())} stored files under it cannot be opened. Restore it "
+                       "to CORREL8_KEK_RETIRED.")
+    return True, (f"New files are sealed under key {s.kek_id}, check value {keys.active_check()}. Every key that stored files need is present "
+                  "and is the one the database knows.")
 
 
 CHECKS = (("database", "Database", _database), ("storage", "Storage and object lock", _storage),

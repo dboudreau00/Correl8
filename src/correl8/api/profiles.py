@@ -45,6 +45,9 @@ class NewProfile(Body):
     languages: Words = Field(default_factory=list)
     identifiers: list[Identifier] = Field(default_factory=list, max_length=200)
     force: bool = False
+    case_reference: str = Field("", max_length=200)
+    legal_basis: str = Field("", max_length=2000)
+    officer_in_case: str = Field("", max_length=200)
 
 
 class Changes(Body):
@@ -61,6 +64,9 @@ class Changes(Body):
     avatar_item_id: UUID | None = None
     first_seen: dt.date | None = None
     last_seen: dt.date | None = None
+    case_reference: str | None = Field(None, max_length=200)
+    legal_basis: str | None = Field(None, max_length=2000)
+    officer_in_case: str | None = Field(None, max_length=200)
 
 
 class Person(Body):

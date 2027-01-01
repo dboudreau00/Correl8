@@ -172,7 +172,9 @@ def copied(conn: Conn, table: str, columns: list[str], tally: Tally) -> Iterator
 
 
 def dump(conn: Conn, tick: Callable[[], None] = lambda: None) -> Iterator[bytes]:
-    """Every row of every table, as the server itself writes them, in the snapshot `conn` holds."""
+    """Every row of every table, as the server itself writes them, in the snapshot `conn` holds. What is in the trash is evidence until
+    its day comes, so the copy sees it too (migration 0022 hides it from everything else)."""
+    conn.execute("SELECT set_config('correl8.trash', 'on', false)")
     yield _line({"correl8": "database", "format": FORMAT, "sequences": {r["name"]: r["last"] for r in all_rows(
         conn, "SELECT sequencename::text AS name, last_value AS last FROM pg_sequences WHERE schemaname = 'public' AND last_value IS NOT NULL")}})
     everything = tables(conn)

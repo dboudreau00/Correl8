@@ -35,6 +35,12 @@ CORREL8_BASE_URL=http://localhost:8080
 """
 
 
+def _check_of(path: Path) -> str:
+    from correl8 import crypto
+    value = next(line.split("=", 1)[1] for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("CORREL8_KEK="))
+    return crypto.check_value(base64.b64decode(value.strip()))
+
+
 def setup(args) -> int:
     path = Path(args.path)
     try:
@@ -48,6 +54,7 @@ def setup(args) -> int:
           "  docker compose run --rm app correl8 create-user --email you@example.test --name \"Your name\" --role ADMIN --clearance RED\n\n"
           "Without Docker: `correl8 migrate`, then the same `correl8 create-user`.")
     print("Copy CORREL8_KEK from it to somewhere safe. Without that key no stored file can be opened.")
+    print(f"Label the copy with the key's check value: {_check_of(path)}. Settings and Health show the same value, never the key.")
     return 0
 
 
@@ -87,19 +94,34 @@ def unlock_user(args) -> int:
 
 def rotate_keys(args) -> int:
     from correl8.migrate import rotate_keys as rotate
-    waiting = rotate()
-    print(f"Every stored file and authenticator secret is now under key {settings().kek_id}.")
-    if waiting:
-        print(f"{sum(waiting.values())} dumps still wait to be read with a password under an older key. Run this again when they are done, and "
-              "only then take the older key out of CORREL8_KEK_RETIRED.")
-        return 1
-    print("Older keys can be taken out of CORREL8_KEK_RETIRED. Keep them with the backups made before today.")
-    return 0
+    left = rotate()
+    if not left:
+        print(f"Every stored file and authenticator secret is now under key {settings().kek_id}.")
+        print("Older keys can be taken out of CORREL8_KEK_RETIRED. Keep them with the backups made before today.")
+        return 0
+    print(f"Everything that opened is now under key {settings().kek_id}. This did not, and is still under an older key:")
+    for f in left.get("files", []):
+        print(f"  {f['what']} of “{f['title']}” on {f['profile']}, under {f['key']} (stored file {f['blob']})")
+    for email in left.get("secrets", []):
+        print(f"  the sign-in secret of {email}: reset that account on the Admin page")
+    if left.get("waiting"):
+        print(f"  {sum(left['waiting'].values())} dumps that still wait to be read with a password. Run this again when they are done.")
+    print("Keep the old key in CORREL8_KEK_RETIRED. A file listed here opens only under the key it was stored with: if CORREL8_KEK was "
+          "ever set to another value, that value is the one to find.")
+    return 1
+
+
+def _need_right_key() -> None:
+    """Before the first file is taken in or read: a wrong key would store files that never open again."""
+    from correl8 import keys
+    for line in keys.at_start():
+        print(line, file=sys.stderr, flush=True)
 
 
 def serve(args) -> int:
     import uvicorn
     settings()                      # a missing setting is said plainly, before anything starts
+    _need_right_key()
     # X-Forwarded-For is read by Correl8, and only as far as CORREL8_TRUSTED_PROXIES says. No log of addresses: what people
     # search for is in them, and a log has no clearance. There are no web sockets, whose refusals would be logged too.
     uvicorn.run("correl8.api:create_app", factory=True, host=args.host, port=args.port, proxy_headers=False,
@@ -117,6 +139,7 @@ def _until_stopped() -> threading.Event:
 def worker(args) -> int:
     from correl8 import jobs
     settings()
+    _need_right_key()
     print("The worker is taking jobs. Ctrl+C stops it after the one in hand.", flush=True)
     jobs.work(_until_stopped())
     return 0
@@ -155,6 +178,18 @@ def ledger_anchor(args) -> int:
         seq = ledger.anchor(conn)
     print(f"Anchored the ledger at row {seq}." if seq else "Nothing new since the last anchor.")
     return 0
+
+
+def evidence_verify(args) -> int:
+    """Every stored file hashed again, not the day's sample. The result is a row in the ledger."""
+    from correl8 import items, ledger
+    found = items.verify_all(ledger.SYSTEM)
+    print(f"{found['matched']} of {found['files']} stored files match the hash taken when they arrived.")
+    for f in found["failed_files"]:
+        print(f"  does not match: {f['what']} {f['id']} (stored file {f['blob']})", file=sys.stderr)
+    if found["unreachable"]:
+        print(f"  {found['unreachable']} could not be reached or opened. Check the storage server and the keys, then run this again.", file=sys.stderr)
+    return 0 if found["matched"] == found["files"] else 1
 
 
 def policy_load(args) -> int:
@@ -284,6 +319,9 @@ def _arguments() -> argparse.ArgumentParser:
     group = commands.add_parser("ledger", help="check or anchor the ledger").add_subparsers(required=True, metavar="action")
     add(group, "verify", ledger_verify, "recompute the ledger and compare it with its anchors")
     add(group, "anchor", ledger_anchor, "copy the head of the ledger to locked storage")
+    group = commands.add_parser("evidence", help="check the stored files").add_subparsers(required=True, metavar="action")
+    add(group, "verify", evidence_verify, "hash every stored file again and record the result").add_argument(
+        "--all", action="store_true", required=True, help="every stored file, not the daily sample")
     group = commands.add_parser("policy", help="change the rules reports are held to").add_subparsers(required=True, metavar="action")
     add(group, "load", policy_load, "load a new edition of the policy file").add_argument("file")
     group = commands.add_parser("backup", help="make, check and list backups").add_subparsers(required=True, metavar="action")

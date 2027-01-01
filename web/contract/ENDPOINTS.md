@@ -35,9 +35,9 @@ code, `POST /auth/confirm`, then repeat the request.
 | GET | `/profiles` | `kind, q, status, work_state, role, language, tag, platform, motivation, group, owner, confidence` (at or above), `min_completeness, active_since, sort` (`updated`, `name`, `last_seen`, `completeness`; prefix `-` to reverse). Sorting or filtering by completeness is refused above 10,000 matches | `Page<ProfileCard>` |
 | GET | `/profiles.csv` | the same filters | CSV |
 | GET | `/profiles/similar` | `name, kind` | `ProfileCard[]`, for the check while typing a new name |
-| POST | `/profiles` | `{kind, display_name, subject_basis, classification, visibility?, aliases?, roles?, languages?, identifiers?: {type, value, held_by?, holder?}[], force?}` | `{id}`. 409 `duplicate` unless `force` |
+| POST | `/profiles` | `{kind, display_name, subject_basis, classification, visibility?, aliases?, roles?, languages?, identifiers?: {type, value, held_by?, holder?}[], force?, case_reference?, legal_basis?, officer_in_case?}` | `{id}`. 409 `duplicate` unless `force` |
 | GET | `/profiles/{id}` | | `ProfilePage` |
-| PATCH | `/profiles/{id}` | any of `display_name, summary, subject_basis, status, roles, languages, tags, classification, visibility, owner_id, avatar_item_id, first_seen, last_seen` | 204 |
+| PATCH | `/profiles/{id}` | any of `display_name, summary, subject_basis, status, roles, languages, tags, classification, visibility, owner_id, avatar_item_id, first_seen, last_seen, case_reference, legal_basis, officer_in_case` | 204 |
 | GET | `/profiles/{id}/avatar` | | image |
 | GET | `/profiles/{id}/branding` | | `Branding`: avatars, logos, banners, thread designs, advertisements and sites, with look-alikes |
 | GET | `/profiles/{id}/timeline` | | `TimelineEntry[]`, newest first |
@@ -70,17 +70,28 @@ code, `POST /auth/confirm`, then repeat the request.
 | Method | Path | Body or query | Returns |
 |---|---|---|---|
 | GET | `/items` | `state, kind, profile_id, q, mine, expiring, added_from, added_to, branding` (a `BrandingKind`, or `any`) | `Page<ItemCard & {profile}>` |
-| POST | `/profiles/{id}/items/upload` | multipart: `file, kind` (`IMAGE, CHAT, DUMP, FILE`)`, title?, description?, occurred_at?, source_url?, classification?, provenance_class?, authority?, password?, branding?` (`BrandingKind`, for an `IMAGE` only) | `ItemCard`, `processing: "PENDING"`. 451 `declaration_needed`. 409 with `existing` when the profile already has the file |
-| POST | `/profiles/{id}/items/text` | `{title?, body, occurred_at?, written_by_subject?, provenance_class?, source_url?}` | `ItemCard`. No title: the first line, at most 80 characters |
+| POST | `/profiles/{id}/items/upload` | multipart: `file, kind` (`IMAGE, CHAT, DUMP, FILE`)`, title?, description?, occurred_at?, occurred_offset?, exhibit_ref?, allow_empty?, source_url?, classification?, provenance_class?, authority?, password?, branding?` (`BrandingKind`, for an `IMAGE` only) | `ItemCard`, `processing: "PENDING"`. 451 `declaration_needed`. 400 `empty_file` for a file of no bytes unless `allow_empty`. 409 with `existing` when the profile already has the file |
+| POST | `/profiles/{id}/items/text` | `{title?, body, occurred_at?, occurred_offset?, exhibit_ref?, written_by_subject?, provenance_class?, source_url?}` | `ItemCard`. No title: the first line, at most 80 characters |
 | POST | `/profiles/{id}/items/link` | `{url, title?, note?, force?}` | `ItemCard`. 409 with `existing` when the profile has that address, unless `force` |
 | GET | `/items/{id}` | | `ItemDetail`. Poll every 2 s while `processing` is `PENDING` |
-| PATCH | `/items/{id}` | `{title?, description?, pinned?, occurred_at?, classification?, written_by_subject?, branding?, kind?, provenance_class?, authority?, source_url?}` | sealed items accept `pinned` and `branding` only. `branding: null` takes a picture off the Branding tab. A new `kind` has the file read again |
+| PATCH | `/items/{id}` | `{title?, description?, pinned?, occurred_at?, occurred_offset?, exhibit_ref?, classification?, written_by_subject?, branding?, kind?, provenance_class?, authority?, source_url?}` | sealed items accept `pinned`, `branding` and `exhibit_ref` only. `branding: null` takes a picture off the Branding tab. A new `kind` has the file read again |
 | GET | `/items/{id}/processing` | | `{processing, processing_note}`. For polling: it is not recorded as opening the item |
 | POST | `/items/{id}/move` | `{profile_id, reason}` | `{item: ItemCard, lowered: string[], identifiers_removed: string[]}`. It arrives as a possible, because it has to be judged for the new profile. The old profile loses the identifiers read from it. Not for sealed items |
 | POST | `/items/{id}/state` | `{state: "LINKED" \| "RULED_OUT" \| "POSSIBLE", relevance?, reason}` | `{item: ItemCard, lowered: string[]}`: labels of claims that dropped |
 | POST | `/items/{id}/seal` | `{days?, relevance?, reason?, accept_third_party_data?}` | `ItemCard`. 409 `third_party_data` without the last flag for a dump, and for any file that is an archive, was a dump or has not been read |
 | POST | `/items/{id}/retention` | `{until, reason}` | |
-| POST | `/items/purge` ⟲ | `{ids, reason}` | `{purged: number, refused: {id, why}[]}` |
+| POST | `/items/trash` | `{ids, reason}` | `{trashed: number, refused: {id, why}[], purge_after}`. Deleting: out of sight at once, restorable until `purge_after`. Refused for what is linked, sealed, being read, or rested on by a claim, an event, an explanation, an identifier, a version or a report |
+| GET | `/items/trash` | `profile_id, limit, offset` | `TrashPage`, for whoever could open the items |
+| POST | `/items/restore` | `{ids}` | `{restored: number, refused: {id, why}[]}`. Back exactly as it was |
+| POST | `/items/purge` ⟲ | `{ids, reason}` | `{purged: number, refused: {id, why}[]}`. Purge now, from the trash only, for administrators. The daily job purges the rest on its date |
+| GET | `/items/{id}/custody` | `limit, offset` | `Page<CustodyRow>`, oldest first: every row, with the reports and packs that carry the exhibit and who downloaded them |
+| GET | `/items/{id}/custody.csv`, `/items/{id}/custody.pdf` | | the custody record of one exhibit, with the hash of every row. Recorded |
+| POST | `/items/{id}/repair` ⟲ | multipart: `file` | `ItemCard`. Administrators. Puts a lost or damaged file back from a copy whose SHA-256 and BLAKE3 are those on record |
+| GET | `/profiles/{id}/disclosure.csv`, `/profiles/{id}/disclosure.pdf` | | the disclosure schedule: every item of the profile with state, reason and hashes. Recorded |
+| POST | `/versions/{id}/seal-cited` | | `{sealed: number, left: {id, title, why}[], remaining: number}`. Seals what the version cites and is only linked. A dump keeps its own confirmation |
+| GET | `/evidence/check` | | `EvidenceCheck`. Administrators |
+| POST | `/evidence/check` ⟲ | | 202, `EvidenceCheck`. Hashes every stored file again and records the result |
+| GET | `/evidence/keys` | | `KeyInfo[]`. Administrators. Names and check values, never a key |
 | POST | `/items/{id}/verify` | | `{matches: boolean}` |
 | GET | `/items/{id}/image` | | re-encoded WebP, safe to show |
 | GET | `/items/{id}/download` | | the original, always as an attachment. Recorded in the ledger |
@@ -112,7 +123,7 @@ code, `POST /auth/confirm`, then repeat the request.
 | Method | Path | Body or query | Returns |
 |---|---|---|---|
 | GET | `/events` | `from, to, kind, profile_id, q, sort` | `Page<EventCard>` |
-| POST | `/events` | `{title, kind, starts_on, ends_on?, precision, summary?, location?, classification, participants: {profile_id?, name?, part}[], item_ids?}` | `EventDetail` |
+| POST | `/events` | `{title, kind, starts_on, ends_on?, precision, summary?, location?, classification, participants: {profile_id?, name?, part}[], item_ids?, starts_time?, ends_time?, utc_offset?}` | `EventDetail`. A time of day needs `utc_offset`, in minutes |
 | GET, PATCH | `/events/{id}` | as above | `EventDetail` |
 | DELETE | `/events/{id}` | | 204 |
 | POST | `/events/{id}/grade` | `{confidence, reliability, credibility, rationale}` | `EventDetail` |

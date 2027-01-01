@@ -28,6 +28,7 @@ import {
 } from './core'
 import { ClaimRow } from './Claims'
 import { bad } from './Items'
+import { sealCited, SealCited } from './Kept'
 import { CustomReport, WorkingCopy } from './ReportBuilder'
 // The review comes after submitting, so it is the one thing that cannot be finished before it.
 export const later = (g: T.Gate) => g.key === 'reviewed'
@@ -429,14 +430,21 @@ export function Review() {
                           <Form
                             label={i ? 'Return' : 'Approve'}
                             done={close}
-                            save={(values) =>
-                              request('/versions/' + v.id + '/review', { decision, note: values.note })
-                            }
+                            save={async (values) => {
+                              await request('/versions/' + v.id + '/review', { decision, note: values.note })
+                              if (!i && values.seal) await sealCited(v.id)
+                            }}
                           >
                             <label>
                               {i ? 'What has to change?' : 'Note'}
                               <textarea name="note" required={!!i} />
                             </label>
+                            {!i && (
+                              <label>
+                                <input name="seal" type="checkbox" defaultChecked />
+                                Seal the linked evidence this version cites
+                              </label>
+                            )}
                           </Form>
                         )}
                       </Popup>
@@ -447,6 +455,7 @@ export function Review() {
             )}
             {write && !!v.can_report.length && (
               <div className="row">
+                <SealCited version={v.id} />
                 <Popup label="Report" title="Report" primary>
                   {(close) => <Generate v={v} close={close} />}
                 </Popup>

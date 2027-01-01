@@ -33,6 +33,7 @@ from correl8 import (
     store,
     versions,
     views,
+    when,
 )
 from correl8.accounts import TLP, User
 from correl8.db import Conn, all_rows, one, value
@@ -83,6 +84,8 @@ def _when(v, with_time: bool = False) -> str:
 def _event_day(e: dict) -> str:
     first = dt.date.fromisoformat(e["starts_on"])
     said = {"YEAR": f"{first:%Y}", "MONTH": f"{first:%B %Y}"}.get(e["precision"], _when(e["starts_on"]))
+    if e.get("starts_time"):        # a time of day, as it was entered and in UTC
+        return when.event_times(e)
     return f"{said} to {_when(e['ends_on'])}" if e["ends_on"] and e["ends_on"] != e["starts_on"] else said
 
 
@@ -97,6 +100,7 @@ def _env() -> Environment:
     env = Environment(loader=FunctionLoader(source), autoescape=True, undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True,
                       finalize=lambda v: v if isinstance(v, Markup) else show(v))
     env.filters |= {"day": _when, "time": lambda v: _when(v, True), "event_day": _event_day, "zip": zip}
+    env.globals["moment"] = when.moment
     env.globals |= {"word": _word, "dimensions": DIMENSIONS, "motivations": MOTIVATIONS, "labels": LABELS, "belongs": ownership.belongs,
                     "how_much": payments.how_much, "end_of": payments.in_report}
     return env

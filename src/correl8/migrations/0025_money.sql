@@ -115,3 +115,6 @@ CREATE OR REPLACE FUNCTION version_ids(content jsonb) RETURNS text[] LANGUAGE sq
                WHERE jsonb_typeof(i) = 'string')
 $$;
 REINDEX INDEX version_holds_id;
+
+-- Replacing the view gave it its first options back. It must go on reading `item` as the one who asks, or it would show what is in the trash (0022).
+ALTER VIEW labelled SET (security_invoker = true);
