@@ -510,6 +510,7 @@ export type ShareType = "alias" | "id" | "status" | "summary" | "role" | "langua
 /** One thing said about a subject. `words` is the line to show. `group`: entries with the same one answer the same question. */
 export interface ShareEntry {
   key: string; type: ShareType; group: string; label: Tlp; words: string; origin: string[];       // who it began with: "us", or a firm by its name
+  more?: { name: string; text: string }[];       // every word of it that `words` leaves out
   value?: string; kind?: string; section?: ClaimSection; about?: string; confidence?: Confidence | null; sources?: number; title?: string; sha256?: string; branding?: BrandingKind;
 }
 export interface ShareVerdict { value: "ADEQUATE" | "NOT_ADEQUATE"; reason: string }
@@ -529,7 +530,7 @@ export interface ShareSaid {
   number: number; at: string | null; written: string; label: Tlp; verdict: ShareVerdict | null; note: string; withdrawn: string | null; closed: string | null;
   entries: number; unread: number; by: PersonRef | null; kept_whole: string | null;       // kept_whole: they keep their profile although we call it not adequate
 }
-export type ShareStatus = "DRAFT" | "SENDING" | "UP_TO_DATE" | "TO_PLACE" | "TO_DECIDE" | "WITHDRAWN" | "CLOSED";
+export type ShareStatus = "DRAFT" | "SENDING" | "UP_TO_DATE" | "TO_PLACE" | "TO_DECIDE" | "WITHDRAWN" | "WITHDRAWN_BY_US" | "CLOSED";
 /** One subject between us and one partner. */
 export interface ShareThread {
   id: string; title: string; kind: ProfileKind; classification: Tlp; started_by_us: boolean; status: ShareStatus; attention: number; created_at: string; updated_at: string;
@@ -541,6 +542,7 @@ export interface ShareDraft {
   offered: string[]; verdict: ShareVerdict["value"] | null; verdict_reason: string; note: string; withdrawn: boolean; label: Tlp; entries: number; mark: string;
   held: { key: string; what: string; why: string }[]; changed: boolean;       // changed: what Send would say is not what they have
   why_not: string | null;                 // why nothing can be sent now
+  hidden?: number;                        // offered entries this reader cannot open, or that are gone. Their keys would name them
 }
 export interface ShareList extends Page<ShareThread> { allowed: boolean; partners: { id: string; name: string; most: MayLeave; covers: boolean }[] }      // covers: the profile this was asked for was chosen for them
 /** All firms side by side on one subject. */
@@ -552,7 +554,8 @@ export interface ShareTaken { taken: string[]; refused: { key: string; what: str
 /** Word for word what would leave. Send `mark` back to release exactly this. */
 export interface SharePreview {
   partner: string; title: string; label: Tlp; mark: string; why_not: string | null; held: ShareDraft["held"];
-  entries: { type: ShareType; words: string; label: Tlp; confidence: Confidence | null; sources: number | null }[];
+  entries: { type: ShareType; words: string; more?: { name: string; text: string }[]; label: Tlp; confidence: Confidence | null; sources: number | null }[];
+  hidden?: number;
   answers: { decision: "TAKEN" | "DENIED"; reason: string; words: string }[]; kept: { reason: string; words: string }[];
   verdict: ShareVerdict | null; note: string; withdrawn: string | null; closed: string | null;
 }

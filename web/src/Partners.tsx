@@ -132,6 +132,10 @@ function Made({ made, close }: { made: T.NewConnection; close: () => void }) {
   )
 }
 function Invite() {
+  const [opened, count] = useState(0)
+  return <InviteOne key={opened} again={() => count((n) => n + 1)} />
+}
+function InviteOne({ again }: { again: () => void }) {
   const [made, set] = useState<T.NewConnection>(),
     [scope, choose] = useState(nothing)
   return (
@@ -147,9 +151,8 @@ function Invite() {
           <Made
             made={made}
             close={() => {
-              set(undefined)
-              choose(nothing)
               close()
+              again()
             }}
           />
         ) : (
@@ -233,12 +236,22 @@ function Compare({ p }: { p: T.Partner }) {
   )
 }
 function Renew({ p }: { p: T.Partner }) {
+  const [opened, count] = useState(0)
+  return <RenewOne key={opened} p={p} again={() => count((n) => n + 1)} />
+}
+function RenewOne({ p, again }: { p: T.Partner; again: () => void }) {
   const [made, set] = useState<T.NewConnection>()
   return (
     <Popup label="Renew" title={made ? 'For ' + p.name : 'New token and secret'}>
       {(close) =>
         made ? (
-          <Made made={made} close={close} />
+          <Made
+            made={made}
+            close={() => {
+              close()
+              again()
+            }}
+          />
         ) : (
           <Form
             label="Make new ones"
@@ -300,12 +313,12 @@ function Buttons({ p, on }: { p: T.Partner; on: boolean }) {
     up = ['ACTIVE', 'PAUSED'].includes(p.state)
   return (
     <div className="row">
-      {on && ((p.state === 'WAITING' && p.we_invited) || p.offered_fingerprint) && <Compare p={p} />}
+      {on && (p.state === 'WAITING' || p.offered_fingerprint) && <Compare p={p} />}
       {p.state !== 'ENDED' && <Edit p={p} />}
       {on && p.state === 'ACTIVE' && p.url && <Action doIt={() => request(at + '/call', {})}>Call now</Action>}
       {p.state === 'ACTIVE' && <Action doIt={() => request(at + '/pause', {})}>Pause</Action>}
       {on && p.state === 'PAUSED' && <Action doIt={() => request(at + '/resume', {})}>Resume</Action>}
-      {on && (up || p.state === 'ENDED' || p.expired) && <Renew p={p} />}
+      {on && (up || ['ENDED', 'INVITED'].includes(p.state) || p.expired) && <Renew p={p} />}
       {p.state !== 'ENDED' && (
         <Confirm
           label="End"
@@ -332,7 +345,6 @@ function Firms({ rows, on }: { rows: T.Partner[]; on: boolean }) {
         </div>,
         <>
           <span className="chip">{p.expired ? 'Invitation lapsed' : states[p.state]}</span>
-          {p.state === 'WAITING' && !p.we_invited && <small>They have to confirm it</small>}
         </>,
         <May p={p} />,
         p.last_ok_at ? <Age at={p.last_ok_at} /> : 'Never',

@@ -832,6 +832,9 @@ _MAY_OPEN = {
                      join="JOIN item i ON i.id = x.item_id"),
     "account": f"""SELECT unnest(%(ids)s::uuid[]) AS id EXCEPT SELECT a.id FROM account a JOIN profile p ON p.id = a.profile_id
                     WHERE a.id = ANY(%(ids)s::uuid[]) AND NOT ({access.VISIBLE} AND {access.ACCOUNT_SEEN})""",
+    # A share holds what two firms said of a subject, and is closed where its profile or its label is. A draft that was removed has no row.
+    "share_thread": f"""SELECT unnest(%(ids)s::uuid[]) AS id EXCEPT SELECT t.id FROM share_thread t WHERE t.id = ANY(%(ids)s::uuid[]) AND NOT (
+                          t.classification <= %(clearance)s::tlp AND (t.profile_id IS NULL OR EXISTS (SELECT 1 FROM profile p WHERE p.id = t.profile_id AND {access.VISIBLE})))""",
     "alias": f"""SELECT unnest(%(ids)s::uuid[]) AS id EXCEPT SELECT x.id FROM alias x JOIN profile p ON p.id = x.profile_id
                   WHERE x.id = ANY(%(ids)s::uuid[]) AND NOT {access.VISIBLE}""",
 }

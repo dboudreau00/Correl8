@@ -19,6 +19,7 @@ import {
   Popup,
   ProfileLink,
   ProfileSelect,
+  refresh,
   request,
   Table,
   Tabs,
@@ -52,6 +53,7 @@ const states: Record<T.ShareStatus, string> = {
   TO_PLACE: 'Which profile is it?',
   TO_DECIDE: 'To decide',
   WITHDRAWN: 'Withdrawn by them',
+  WITHDRAWN_BY_US: 'Withdrawn by you',
   CLOSED: 'Closed',
 }
 const order = ['CLEAR', 'GREEN', 'AMBER', 'AMBER_STRICT', 'RED']
@@ -59,6 +61,19 @@ const above = (label: T.Tlp, most: T.MayLeave) => !most || order.indexOf(label) 
 const at = (t: { id: string }) => '/sharing/' + t.id
 const many = (n: number, one: string, more: string) => n + ' ' + (n === 1 ? one : more)
 const verdicts = { ADEQUATE: 'Adequate', NOT_ADEQUATE: 'Not adequate' }
+
+// A decision is made on what was on the screen. When that moved on, the page is fetched again with the refusal.
+const decide = <X,>(path: string, body: unknown) =>
+  request<X>(path, body).catch(async (e: unknown) => {
+    await refresh()
+    throw e
+  })
+const More = ({ of }: { of: { name: string; text: string }[] | undefined }) =>
+  of?.map((m) => (
+    <small className="words" key={m.name}>
+      {m.name}: {m.text}
+    </small>
+  ))
 
 // ---------------------------------------------------------------- what is sent
 
@@ -89,6 +104,7 @@ function Send({ t, label = 'Review and send' }: { t: Thread; label?: string }) {
                       <li key={i}>
                         <span className="words">{e.words}</span>
                         <Graded e={e} />
+                        <More of={e.more} />
                       </li>
                     ))}
                   </ul>
@@ -133,6 +149,9 @@ function Send({ t, label = 'Review and send' }: { t: Thread; label?: string }) {
                   </ul>
                 </section>
               )}
+              {!!p.hidden && (
+                <small>{many(p.hidden, 'entry', 'entries')} you cannot open, or that are gone, stay here.</small>
+              )}
               {p.why_not && <div className="warning">{p.why_not}</div>}
               <Form
                 label={'Send to ' + p.partner}
@@ -160,10 +179,16 @@ function Graded({ e }: { e: { confidence?: T.Confidence | null; sources?: number
   ) : null
 }
 function Word({ t }: { t: Thread }) {
-  const [verdict, set] = useState<string>(t.draft.verdict ?? '')
   return (
     <Popup label="Our verdict" title={'To ' + t.partner.name}>
-      {(close) => (
+      {(close) => <WordForm t={t} close={close} />}
+    </Popup>
+  )
+}
+// Its own state, so that a choice left unsaved is gone when the dialog is closed.
+function WordForm({ t, close }: { t: Thread; close: () => void }) {
+  const [verdict, set] = useState<string>(t.draft.verdict ?? '')
+  return (
         <Form
           label="Keep for sending"
           done={close}
@@ -207,8 +232,6 @@ function Word({ t }: { t: Thread }) {
             <textarea name="note" rows={3} maxLength={4000} defaultValue={t.draft.note} />
           </label>
         </Form>
-      )}
-    </Popup>
   )
 }
 
@@ -218,7 +241,7 @@ function Keep({ t, k, name }: { t: Thread; k: string; name: string }) {
   return (
     <Popup label="Keep ours" title="Keep ours">
       {(close) => (
-        <Form label="Keep ours" done={close} save={(v) => request(at(t) + '/keep', { key: k, reason: v.reason, number: t.theirs!.number })}>
+        <Form label="Keep ours" done={close} save={(v) => decide(at(t) + '/keep', { key: k, reason: v.reason, number: t.theirs!.number })}>
           <p className="words">{name}</p>
           <label>
             Why, if you want to say
@@ -395,6 +418,21 @@ function Firm({ t, here, write }: { t: Thread; here?: string; write: boolean }) 
           )}
         </div>
         {write && open && s && !t.profile && !s.withdrawn && <Place t={t} />}
+        {write && open && s && t.profile && !t.started_by_us && (
+          <div className="row">
+            <Popup label="Wrong profile?" title="Which profile is it?">
+              {(close) => (
+                <Form
+                  label="Move it there"
+                  done={close}
+                  save={(v) => request(at(t) + '/place', { profile_id: v.profile_id })}
+                >
+                  <ProfileSelect label="Profile" name="profile_id" kind={t.kind} required />
+                </Form>
+              )}
+            </Popup>
+          </div>
+        )}
         {write && (
           <div className="row">
             {open && <Word t={t} />}
@@ -438,7 +476,7 @@ function Close({ t }: { t: Thread }) {
       reason="Why? They read this"
       doIt={(reason) => request(at(t) + '/close', { reason })}
     >
-      They are told when you send it. It opens again if they send something new.
+      They are told when you send it. It stays closed until you open it again.
     </Confirm>
   )
 }
@@ -463,6 +501,7 @@ function Said({ e, t, cell }: { e: T.ShareEntry; t?: Thread; cell?: T.ShareCell 
         {e.type === 'claim' || e.type === 'alias' ? e.value : e.words}
       </span>
       <Graded e={e} />
+      <More of={e.more} />
       {!!from.length && <small>Began with {from.map((o) => (o === 'us' ? 'you' : o)).join(', ')}</small>}
     </div>
   )
@@ -470,9 +509,9 @@ function Said({ e, t, cell }: { e: T.ShareEntry; t?: Thread; cell?: T.ShareCell 
 function Cell({ r, c, t, write }: { r: T.ShareRow; c: T.ShareCell; t: Thread; write: boolean }) {
   const e = c.entry,
     may = write && !t.closed_at,
-    words = (r.ours ?? e)?.words ?? '' // neither, where only another firm has it
+    words = (e ?? r.ours)?.words ?? '' // theirs first: it is what a decision is about
   return (
-    <div className={c.to_do ? 'cell todo' : 'cell'}>
+    <div className={c.to_do ? 'cell todo' : 'cell'} role="group" aria-label={words + ', ' + t.partner.name}>
       {e && (c.same ? <span className="chip">Same</span> : <Said e={e} t={t} cell={c} />)}
       {e && c.same && <Graded e={e} />}
       {c.decision && (
@@ -485,7 +524,12 @@ function Cell({ r, c, t, write }: { r: T.ShareRow; c: T.ShareCell; t: Thread; wr
       {c.they_keep !== null && <small>They keep theirs{c.they_keep && ': ' + c.they_keep}</small>}
       {may && c.to_do === 'DECIDE' && (
         <div className="row">
-          <Take t={t} keys={[r.key]} label={['status', 'summary'].includes(r.type) && r.ours ? 'Use theirs' : 'Add to ours'} />
+          <Take
+            t={t}
+            keys={[r.key]}
+            replace={!!r.ours && ['status', 'summary', 'id'].includes(r.type)}
+            label={r.ours && ['status', 'summary', 'id'].includes(r.type) ? 'Use theirs' : 'Add to ours'}
+          />
           <Deny t={t} keys={[r.key]} words={words} />
         </div>
       )}
@@ -498,7 +542,7 @@ function Cell({ r, c, t, write }: { r: T.ShareRow; c: T.ShareCell; t: Thread; wr
       {c.kept && c.to_do !== 'ANSWER' && <small>We keep ours{c.kept.reason && ': ' + c.kept.reason}</small>}
       {may && c.to_do === 'ANSWER' && <Keep t={t} k={r.key} name={words} />}
       {r.ours &&
-        !e &&
+        (!e || c.offered) &&
         (c.stays ? (
           // The limit of a firm is said once, on its card. Any other reason is said here.
           <small title={c.stays}>
@@ -529,11 +573,18 @@ function Offer({ t, r, c }: { t: Thread; r: T.ShareRow; c: T.ShareCell }) {
     </>
   )
 }
-function Take({ t, keys, label }: { t: Thread; keys: string[]; label: string }) {
+function Take({ t, keys, label, replace = false }: { t: Thread; keys: string[]; label: string; replace?: boolean }) {
   return (
     <Action
       doIt={async () => {
-        const got = await request<T.ShareTaken>(at(t) + '/take', { keys, number: t.theirs!.number })
+        // A few hundred at a time: everybody else's work waits while they are written.
+        const got: T.ShareTaken = { taken: [], refused: [] }
+        for (let i = 0; i < keys.length; i += 200) {
+          const body = { keys: keys.slice(i, i + 200), number: t.theirs!.number, replace }
+          const part = await decide<T.ShareTaken>(at(t) + '/take', body)
+          got.taken.push(...part.taken)
+          got.refused.push(...part.refused)
+        }
         announce(
           many(got.taken.length, 'entry', 'entries') +
             ' added' +
@@ -551,7 +602,7 @@ function Deny({ t, keys, words }: { t: Thread; keys: string[]; words: string }) 
   return (
     <Popup label={keys.length > 1 ? 'Deny all ' + keys.length : 'Deny'} title="Deny">
       {(close) => (
-        <Form label="Deny" done={close} save={(v) => request(at(t) + '/deny', { keys, reason: v.reason, number: t.theirs!.number })}>
+        <Form label="Deny" done={close} save={(v) => decide(at(t) + '/deny', { keys, reason: v.reason, number: t.theirs!.number })}>
           <p className="words">{words}</p>
           <Why label="Why? They read this" />
         </Form>
@@ -632,7 +683,10 @@ function Board({ a, here }: { a: T.SharePage; here?: string }) {
           {a.can_write && (
             <div className="row">
               {a.threads.map((t, n) => {
-                const keys = a.rows.filter((r) => r.cells[n].to_do === 'DECIDE').map((r) => r.key)
+                // What would replace something of ours is chosen one by one, never with the rest.
+                const keys = a.rows
+                  .filter((r) => r.cells[n].to_do === 'DECIDE' && !(r.ours && ['status', 'summary', 'id'].includes(r.type)))
+                  .map((r) => r.key)
                 return (
                   keys.length > 1 &&
                   !t.closed_at && (

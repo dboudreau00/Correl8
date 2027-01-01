@@ -9,8 +9,9 @@ from fastapi.responses import Response
 from pydantic import Field
 
 from correl8 import access, jobs, partners, sharing
-from correl8.api.core import Body, Fresh, FreshWho, Paged, Signed, ok
-from correl8.errors import conflict
+from correl8.api.core import Body, Fresh, FreshWho, Paged, Signed, Who, ok
+from correl8.db import transaction
+from correl8.errors import Refused, conflict
 
 router = APIRouter()
 Most = Literal["CLEAR", "GREEN", "AMBER"] | None
@@ -175,6 +176,7 @@ class Chosen(Body):
 class Taken(Body):
     keys: Keys
     number: Number
+    replace: bool = False           # what is chosen may write over what is ours
 
 
 class Denied(Body):
@@ -242,13 +244,23 @@ def place(ctx: Signed, id: UUID, body: Place):
 
 
 @router.post("/sharing/{id}/profile")
-def new_profile(ctx: Signed, id: UUID, body: NewFrom):
-    return ok(sharing.new_profile(ctx.conn, ctx.user, id, **body.model_dump()))
+def new_profile(user: Who, id: UUID, body: NewFrom):
+    """The profile first, then what was chosen of theirs, each in a transaction of its own: files go to storage outside the ledger's lock."""
+    with transaction() as conn:
+        pid = sharing.new_profile(conn, user, id, **body.model_dump(exclude={"keys"}))
+    got = {"taken": [], "refused": []}
+    if body.keys:
+        try:
+            with transaction() as conn:
+                got = sharing.take(conn, user, id, body.keys, number=body.number)
+        except Refused as exc:
+            got = {"taken": [], "refused": [{"key": "", "what": "What you chose", "why": " ".join([exc.message, *exc.reasons])[:1000]}]}
+    return ok({"profile_id": pid} | got)
 
 
 @router.post("/sharing/{id}/take")
 def take(ctx: Signed, id: UUID, body: Taken):
-    return _after(ctx, id, **sharing.take(ctx.conn, ctx.user, id, body.keys, number=body.number))
+    return _after(ctx, id, **sharing.take(ctx.conn, ctx.user, id, body.keys, number=body.number, replace=body.replace))
 
 
 @router.post("/sharing/{id}/deny")

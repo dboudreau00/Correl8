@@ -118,6 +118,10 @@ def test_nothing_flows_until_somebody_here_compared_the_key(two):
     a.good("POST", f"/partners/{at_a['id']}/confirm", "boss", json={"fingerprint": at_a["fingerprint"]})
     b.good("POST", f"/partners/{at_b['id']}/call", "boss")
     b.work()
+    assert firms.partner(b, at_b["id"])["state"] == "WAITING"         # whoever joined has compared nothing yet
+    b.good("POST", f"/partners/{at_b['id']}/confirm", "boss", json={"fingerprint": at_b["fingerprint"]})
+    b.good("POST", f"/partners/{at_b['id']}/call", "boss")
+    b.work()
     assert firms.partner(b, at_b["id"])["state"] == "ACTIVE"
 
 
@@ -142,7 +146,7 @@ def test_an_invitation_works_once_and_not_after_it_lapsed(two):
     with a.tx() as conn:
         conn.execute("UPDATE partner SET expires_at = now() + interval '1 day'")
     b.good("POST", "/partners/join", "boss", json=both)
-    assert "used already" in str(error(b.ask("POST", "/partners/join", "boss", json=both), 409))
+    error(b.ask("POST", "/partners/join", "boss", json=both), 409)             # what was pasted opens nothing any more
     error(a.ask("POST", "/partners/join", "boss", json=both), 409)              # nor by the firm that made it
 
 
@@ -152,7 +156,8 @@ def test_an_invitation_that_was_altered_on_the_way_is_found_out(two):
     made = a.good("POST", "/partners", "boss", json={"name": b.name})
     inside = json.loads(base64.urlsafe_b64decode(made["invitation"].removeprefix("correl8-invite-1.") + "=="))
     forged = "correl8-invite-1." + base64.urlsafe_b64encode(json.dumps(inside | {"key": "11" * 32}).encode()).decode()
-    assert "does not hold the key" in error(b.ask("POST", "/partners/join", "boss", json={"invitation": forged, "secret": made["secret"]}), 409)["message"]
+    assert "did not accept" in error(b.ask("POST", "/partners/join", "boss", json={"invitation": forged, "secret": made["secret"]}), 409)["message"]
+    assert b.good("GET", "/partners", "boss")["partners"] == [] and firms.partner(a, made["partner"]["id"])["state"] == "INVITED"
 
 
 def test_analysts_and_stale_codes_cannot_touch_connections(joined):

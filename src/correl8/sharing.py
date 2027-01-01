@@ -16,8 +16,12 @@ import io
 import json
 import logging
 import os
+import time
 import uuid
 from functools import lru_cache
+
+import psycopg
+from psycopg import Rollback
 
 from correl8 import (
     access,
@@ -38,7 +42,7 @@ from correl8.accounts import TLP, User
 from correl8.db import Conn, Jsonb, all_rows, one, transaction, value
 from correl8.errors import Refused, conflict, invalid, not_found
 from correl8.identifiers import make
-from correl8.jsonutil import canonical
+from correl8.jsonutil import bounded, canonical
 from correl8.shared_entries import KINDS, MOST, PICTURE, Unreadable, in_words, why_not
 from correl8.vocab import LABELS
 
@@ -47,8 +51,15 @@ log = logging.getLogger("correl8.sharing")
 BODY, PICTURES = 2 * 1024 * 1024, 10 * 1024 * 1024
 #: New threads one partner may start in a day, states in one call, and how much of theirs is kept in a day: nothing of it is ever deleted.
 NEW_A_DAY, AT_ONCE, A_DAY = 500, 200, 256 * 1024 * 1024
+_UNNAMED = "Unnamed subject"
+#: The most entries added in one go.
+TAKE_AT_ONCE = 250
+#: More pictures than this in one statement are none: no profile has them, and each one costs time here.
+PICTURES_A_STATE = 50
 #: A partner we can call is called this often, and at once after a release.
 EVERY = dt.timedelta(minutes=5)
+#: One partner keeps the worker no longer than this at a time, and for no more calls than this. What is left goes with the next call.
+AT_A_TIME, ROUNDS = 60, 2
 _SIGNED = b"correl8-state/1|"
 _SOURCES = uuid.UUID("6f0f3f4e-8a53-5f0e-9a51-2f6a5a0c8b11")      # the name space of source groups made from a firm's fingerprint
 VERDICTS = {"ADEQUATE": "Adequate", "NOT_ADEQUATE": "Not adequate"}
@@ -57,22 +68,41 @@ OBJECTION, WHOLE = "objection:", "verdict"
 
 # -- states ----------------------------------------------------------------------------------------------------
 
-@lru_cache(maxsize=128)
+def header(body: bytes) -> tuple[str, int, object]:
+    """(thread, number, who it is for), read before anything else of a state is: one that is not for us costs nothing."""
+    if len(body) > BODY:
+        raise Unreadable("size")
+    try:
+        raw = bounded(body, 20_000)
+        thread, number = str(uuid.UUID(raw["thread"])), raw["number"]
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise Unreadable("state") from None
+    if not isinstance(number, int) or isinstance(number, bool) or not 0 < number < 2**53:
+        raise Unreadable("number")
+    return thread, number, raw.get("to")
+
+
+@lru_cache(maxsize=16)
 def parse(body: bytes) -> dict:
     """A state in its checked form, or `Unreadable`. An entry that cannot be read is left out and counted: one strange line must not hide
     the rest. Callers share what this returns and do not change it."""
     if len(body) > BODY:
         raise Unreadable("size")
     try:
-        raw = json.loads(body)
+        raw = bounded(body, 20_000)
         thread, number = str(uuid.UUID(raw["thread"])), raw["number"]
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise Unreadable("state") from None
-    if not isinstance(number, int) or isinstance(number, bool) or not 0 < number < 2**31:
+    if not isinstance(number, int) or isinstance(number, bool) or not 0 < number < 2**53:
         raise Unreadable("number")
     label = raw.get("label")
     if label not in partners.SHARED:
         raise Unreadable("label")
+    kind, said_of_it = raw.get("kind", "INDIVIDUAL"), raw.get("verdict")
+    if not isinstance(kind, str) or kind not in LABELS["profile_kind"]:
+        raise Unreadable("kind")
+    if said_of_it is not None and not (isinstance(said_of_it, dict) and isinstance(said_of_it.get("value"), str) and said_of_it["value"] in VERDICTS):
+        raise Unreadable("verdict")
     entries, unread = {}, 0
     said = raw.get("entries") or []
     if not isinstance(said, list) or len(said) > MOST:
@@ -80,21 +110,24 @@ def parse(body: bytes) -> dict:
     for e in said:
         try:
             read = shared_entries.read(e, label)
-            entries.setdefault(read["key"], read)
+            read = shared_entries.apart(entries, read)
+            if entries.setdefault(read["key"], read) != read:       # two things to say under one key: the second is not silently gone
+                unread += 1
         except (Unreadable, ValueError, TypeError, OverflowError):
             unread += 1
     out = {"thread": thread, "number": number, "label": label, "to": raw.get("to"), "at": _moment(raw.get("at")), "entries": entries, "unread": unread,
-           "title": shared_entries.text(raw.get("title"), 200), "kind": raw.get("kind") if raw.get("kind") in LABELS["profile_kind"] else "INDIVIDUAL",
+           "title": " ".join(shared_entries.text(raw.get("title"), 200).split()), "kind": kind,
            "note": shared_entries.text(raw.get("note"), 4000), "answers": {}, "kept": {}, "verdict": None}
     for a in _listed(raw.get("answers")):
-        if a.get("decision") in ("TAKEN", "DENIED"):
+        if isinstance(a.get("decision"), str) and a["decision"] in ("TAKEN", "DENIED"):
             out["answers"][shared_entries.text(a.get("key"), 400, need=True)] = {
                 "decision": a["decision"], "reason": shared_entries.text(a.get("reason"), 2000), "digest": shared_entries.text(a.get("digest"), 64)}
     for k in _listed(raw.get("kept")):
         out["kept"][shared_entries.text(k.get("key"), 400, need=True)] = shared_entries.text(k.get("reason"), 2000)
-    v = raw.get("verdict")
-    if isinstance(v, dict) and v.get("value") in VERDICTS:
-        out["verdict"] = {"value": v["value"], "reason": shared_entries.text(v.get("reason"), 4000)}
+    if said_of_it is not None:
+        out["verdict"] = {"value": said_of_it["value"], "reason": shared_entries.text(said_of_it.get("reason"), 4000)}
+    was = raw.get("was") or []
+    out["was"] = [w for w in was[:20] if isinstance(w, str) and len(w) == 64] if isinstance(was, list) else []
     for k in ("withdrawn", "closed"):
         out[k] = shared_entries.text(raw[k], 2000) or "No reason given." if raw.get(k) is not None else None
     return out
@@ -116,13 +149,63 @@ def _moment(text) -> str | None:
         return None
 
 
+def _vouched(conn: Conn, thread_id, state: dict) -> dict:
+    """Their state with each entry's origin as far as it can be believed. A firm's word is its own: it began with us only if we told them, and
+    with a third firm only if that firm told us the same. Otherwise it began with the one who says it."""
+    t = one(conn, "SELECT encode(sha256(p.public_key), 'hex') AS teller FROM share_thread x JOIN partner p ON p.id = x.partner_id WHERE x.id = %s", (thread_id,))
+    teller, us = t["teller"], shared_entries.ours_everywhere(conn)
+    told_them = _released(conn, thread_id)
+    others = None
+    entries = {}
+    for k, e in state["entries"].items():
+        if told_them.get(k) == e["digest"]:
+            origin = [min(us)]                  # our own words, come back
+        elif e["origin"] == [teller]:
+            origin = [teller]
+        else:
+            others = _said_to_us(conn) if others is None else others
+            origin = sorted({o if o == teller or others.get((o, k)) == e["digest"] else teller for o in e["origin"]}) or [teller]
+        entries[k] = e if origin == e["origin"] else e | {"origin": origin}
+    return state | {"entries": entries}
+
+
+def _released(conn: Conn, thread_id) -> dict[str, str]:
+    """{key: digest} of everything we ever released on this thread."""
+    out: dict = {}
+    for r in all_rows(conn, "SELECT body FROM share_state WHERE thread_id = %s AND ours ORDER BY number", (thread_id,)):
+        try:
+            out |= {k: e["digest"] for k, e in parse(bytes(r["body"]))["entries"].items()}
+        except Unreadable:
+            pass
+    return out
+
+
+def _said_to_us(conn: Conn) -> dict:
+    """{(fingerprint, key): digest} of what each partner said of its own in the newest state of each thread."""
+    out: dict = {}
+    for r in all_rows(conn, """SELECT DISTINCT ON (s.thread_id) s.body, encode(sha256(s.signed_by), 'hex') AS f FROM share_state s WHERE NOT s.ours
+                                ORDER BY s.thread_id, s.number DESC"""):
+        try:
+            state = parse(bytes(r["body"]))
+        except Unreadable:
+            continue
+        keys = _keys_of(conn, r["f"])
+        out |= {(f, k): e["digest"] for k, e in state["entries"].items() if r["f"] in e["origin"] for f in keys}
+    return out
+
+
 def newest(conn: Conn, thread_ids: list) -> dict:
     """{thread id: {True: our newest state, False: theirs}}, each parsed, with when it was written down here and by whom."""
     out: dict = {i: {} for i in thread_ids}
     for r in all_rows(conn, """SELECT DISTINCT ON (s.thread_id, s.ours) s.*, u.name AS made_by_name FROM share_state s LEFT JOIN app_user u ON u.id = s.made_by
                                 WHERE s.thread_id = ANY(%s) ORDER BY s.thread_id, s.ours, s.number DESC""", (list(thread_ids),)):
         try:
-            out[r["thread_id"]][r["ours"]] = parse(bytes(r["body"])) | {"written": r["at"], "sha256": bytes(r["sha256"]).hex(), "by": views.person(r["made_by"], r["made_by_name"])}
+            state = parse(bytes(r["body"]))
+            if not r["ours"]:
+                state = _vouched(conn, r["thread_id"], state)
+                if state["at"] and abs((dt.datetime.fromisoformat(state["at"]) - r["at"]).total_seconds()) > 2 * 86400:
+                    state["at"] = r["at"].isoformat()          # a date that cannot be so: the day it arrived is shown for theirs
+            out[r["thread_id"]][r["ours"]] = state | {"written": r["at"], "sha256": bytes(r["sha256"]).hex(), "by": views.person(r["made_by"], r["made_by_name"])}
         except Unreadable:          # of ours, from before a rule here was made stricter
             log.warning("state %s of thread %s no longer reads", r["number"], r["thread_id"])
     return out
@@ -180,7 +263,7 @@ def _decisions(conn: Conn, thread_ids: list) -> dict:
 
 def _objection(answer: dict) -> str:
     """Of what they hold against ours, so that a new reason is a new question."""
-    return hashlib.sha256(answer["reason"].encode()).hexdigest()[:32]
+    return hashlib.sha256((answer.get("digest", "") + "\n" + answer["reason"]).encode()).hexdigest()[:32]
 
 
 def _to_do(t: dict, states: dict, decided: dict, have: dict[str, str], us: set[str]) -> dict:
@@ -192,7 +275,7 @@ def _to_do(t: dict, states: dict, decided: dict, have: dict[str, str], us: set[s
     decide = {k for k, e in theirs["entries"].items() if not set(e["origin"]) <= us and have.get(k) != e["digest"]
               and (k not in decided or decided[k]["digest"] != e["digest"])} if t["profile_id"] else set()
     sent = ours["entries"] if ours else {}
-    answer = {k for k, a in theirs["answers"].items() if a["decision"] == "DENIED" and k in sent and k in t["offered"]
+    answer = {k for k, a in theirs["answers"].items() if a["decision"] == "DENIED" and k in sent and a["digest"] == sent[k]["digest"] and k in t["offered"]
               and _unanswered(decided, k, a)}
     v = theirs["verdict"]
     return {"decide": decide, "answer": answer, "verdict": bool(v and v["value"] == "NOT_ADEQUATE" and sent and _unanswered(decided, WHOLE, v))}
@@ -213,14 +296,22 @@ def _count(conn: Conn, thread_id) -> int:
     theirs = states.get(False)
     if p is None and theirs and theirs["withdrawn"] is None and not t["closed_at"]:
         n += 1                      # somebody has to say which profile it is
-    conn.execute("UPDATE share_thread SET attention = %s, updated_at = now() WHERE id = %s", (n, t["id"]))
+    conn.execute("UPDATE share_thread SET attention = %s, updated_at = now(), counted_at = now() WHERE id = %s", (n, t["id"]))
     return n
 
 
 # -- lists -----------------------------------------------------------------------------------------------------
 
+def _recount(conn: Conn) -> None:
+    """What somebody added to a profile by hand no longer waits. Worked out again for threads whose profile changed since."""
+    for r in all_rows(conn, """SELECT t.id FROM share_thread t JOIN profile p ON p.id = t.profile_id
+                                WHERE t.attention > 0 AND p.updated_at > t.counted_at ORDER BY t.id LIMIT 20"""):
+        _count(conn, r["id"])
+
+
 def waiting(conn: Conn, user: User) -> int:
     """For the badge: threads with something to decide that this person may open."""
+    _recount(conn)
     return value(conn, f"SELECT count(*) FROM share_thread t WHERE t.attention > 0 AND sharing_allowed() AND {SEEN}", access.params(user)) if user.can_write else 0
 
 
@@ -231,6 +322,8 @@ def _status(t: dict, theirs: dict | None) -> str:
         return "WITHDRAWN"
     if theirs and t["profile_id"] is None:
         return "TO_PLACE"
+    if t["withdrawn_at"] and t["our_number"] and t["delivered"] == t["our_number"] and not t["attention"]:
+        return "WITHDRAWN_BY_US"
     if t["attention"]:
         return "TO_DECIDE"
     if not theirs and not t["our_number"]:
@@ -265,6 +358,7 @@ LISTS = {"todo": "t.attention > 0 AND t.closed_at IS NULL", "all": "true"}
 def listing(conn: Conn, user: User, page, *, which: str = "todo", partner_id=None) -> dict:
     if which not in LISTS:
         raise invalid("Choose what waits for a decision, or everything.")
+    _recount(conn)
     where = f"{SEEN} AND ({LISTS[which]})" + (" AND t.partner_id = %(partner)s" if partner_id else "")
     p = access.params(user, partner=partner_id, limit=page.limit, offset=page.offset)
     rows = all_rows(conn, f"{_THREAD} WHERE {where} ORDER BY t.updated_at DESC, t.id LIMIT %(limit)s OFFSET %(offset)s", p)
@@ -336,12 +430,12 @@ def _board(conn: Conn, user: User, p: dict | None, rows: list[dict]) -> dict:
             sent, kept = bool(ours and k in ours["entries"]), decided[tid].get(OBJECTION + k)
             cells.append({
                 "thread_id": tid, "entry": entry and _entry(entry, firms, us),
-                "picture": entry and entry["type"] == "picture" and pictures.get((tid, entry["sha256"]), {"shown": False, "note": "The picture did not arrive with it."}),
+                "picture": pictures.get((tid, entry["sha256"]), {"shown": False, "note": "The picture did not arrive with it."}) if entry and entry["type"] == "picture" else None,
                 "same": bool(entry and have.get(k) == entry["digest"]), "from_us": bool(entry and set(entry["origin"]) <= us),
-                "decision": d and {"decision": d["decision"], "reason": d["reason"], "by": views.person(d["decided_by"], d["by_name"]), "at": d["decided_at"],
+                "decision": None if not d or d["decision"] == "TAKEN" and k not in have else {"decision": d["decision"], "reason": d["reason"], "by": views.person(d["decided_by"], d["by_name"]), "at": d["decided_at"],
                                    "changed": bool(entry and d["digest"] != entry["digest"])},
                 "offered": k in t["offered"], "sent": sent, "stays": why_not(mine[k], t["partner_id"], t["most"], t["covered"]) if k in mine else None,
-                "answer": answer and {"decision": answer["decision"], "reason": answer["reason"]} if sent else None,
+                "answer": {"decision": answer["decision"], "reason": answer["reason"]} if sent and answer and answer["digest"] == ours["entries"][k]["digest"] else None,
                 "kept": kept and {"reason": kept["reason"], "by": views.person(kept["decided_by"], kept["by_name"]), "at": kept["decided_at"]},
                 "they_keep": (theirs or {"kept": {}})["kept"].get(k),
                 "to_do": "DECIDE" if k in todo[tid]["decide"] else "ANSWER" if k in todo[tid]["answer"] else None})
@@ -353,6 +447,11 @@ def _board(conn: Conn, user: User, p: dict | None, rows: list[dict]) -> dict:
     threads = _shown(conn, user, rows, similar=True)
     for t, shown in zip(rows, threads, strict=True):
         kept = decided[t["id"]].get(OBJECTION + WHOLE)
+        # What this reader has to do, which the stored count, made for the badge, may differ from.
+        mine_to_do = todo[t["id"]]
+        placing = t["profile_id"] is None and shown["theirs"] is not None and shown["theirs"]["withdrawn"] is None and not t["closed_at"]
+        shown["attention"] = len(mine_to_do["decide"]) + len(mine_to_do["answer"]) + mine_to_do["verdict"] + placing
+        shown["status"] = _status(t | {"attention": shown["attention"]}, states[t["id"]].get(False))
         shown |= {"draft": _draft(conn, user, t, p, states[t["id"]], decided[t["id"]], mine),
                   "verdict_to_answer": todo[t["id"]]["verdict"],
                   "verdict_kept": kept and {"reason": kept["reason"], "by": views.person(kept["decided_by"], kept["by_name"]), "at": kept["decided_at"]}}
@@ -365,7 +464,7 @@ def _may_write(conn: Conn, user: User, p: dict | None) -> bool:
 
 
 def _entry(e: dict, firms: dict, us: set[str]) -> dict:
-    return {**{k: v for k, v in e.items() if k not in ("norm", "origin", "from_partner", "stays", "digest")}, "words": in_words(e),
+    return {**{k: v for k, v in e.items() if k not in ("norm", "origin", "from_partner", "stays", "digest", "object")}, "words": in_words(e), "more": shared_entries.details(e),
             "origin": ["us" if o in us else firms.get(o, "a firm you are not connected to") for o in e["origin"]]}
 
 
@@ -397,7 +496,8 @@ def start(conn: Conn, user: User, profile_id, partner_id, keys: list[str]) -> st
     firm = one(conn, "SELECT id, name, state, most FROM partner WHERE id = %s", (partner_id,))
     if firm is None or firm["state"] != "ACTIVE":
         raise conflict("That firm is not connected now. Choose another, or ask an administrator.")
-    had = value(conn, "SELECT id FROM share_thread WHERE partner_id = %s AND profile_id = %s AND closed_at IS NULL ORDER BY created_at LIMIT 1", (firm["id"], p["id"]))
+    had = value(conn, f"SELECT t.id FROM share_thread t WHERE t.partner_id = %(f)s AND t.profile_id = %(p)s AND t.closed_at IS NULL AND {SEEN} ORDER BY t.created_at LIMIT 1",
+                access.params(user, f=firm["id"], p=p["id"]))
     if had:
         offer(conn, user, had, add=keys, drop=[])
         conn.execute("UPDATE share_thread SET withdrawn_at = NULL, withdrawn_reason = '' WHERE id = %s", (had,))
@@ -437,6 +537,8 @@ def offer(conn: Conn, user: User, thread_id, *, add: list[str], drop: list[str])
     _may_share(user, p)
     wanted = [k for k in t["offered"] if k not in drop]
     wanted += [k for k in _may_go(conn, user, p, t["partner_id"], t["most"], add) if k not in wanted]
+    if add:                 # sharing again after a withdrawal
+        conn.execute("UPDATE share_thread SET withdrawn_at = NULL, withdrawn_reason = '' WHERE id = %s", (t["id"],))
     if len(wanted) > MOST:
         raise conflict(f"One share holds {MOST} entries at most.")
     conn.execute("UPDATE share_thread SET offered = %s, updated_at = now() WHERE id = %s", (wanted, t["id"]))
@@ -468,6 +570,7 @@ def say(conn: Conn, user: User, thread_id, changes: dict) -> None:
 def _content(conn: Conn, t: dict, p: dict | None, states: dict, decided: dict, mine: dict) -> tuple[dict, str, list[dict]]:
     """(what the next state would say, the strictest label of what is ours in it, what was chosen and cannot go)."""
     theirs, over = states.get(False), t["withdrawn_at"] or t["closed_at"]
+    here = shared_entries.have(conn, p) if p else {}
     go, held = [], []
     for k in [] if over else t["offered"]:
         said = why_not(mine[k], t["partner_id"], t["most"], t["covered"]) if k in mine else "It is no longer on the profile, or you cannot open it."
@@ -475,14 +578,21 @@ def _content(conn: Conn, t: dict, p: dict | None, states: dict, decided: dict, m
             held.append({"key": k, "what": in_words(mine[k]) if k in mine else "An entry that is gone", "why": said})
         else:
             go.append(mine[k])
+    held = [h for h in held if h["key"] in mine]      # the key of an identifier is the identifier: what this reader cannot see is only counted
     own = access.strictest("CLEAR", *(e["label"] for e in go))
-    out = {"v": 1, "title": p["display_name"] if go else "", "kind": t["kind"], "label": access.strictest(own, theirs["label"]) if theirs else own,
+    # The name goes with it only where it may: one that another firm told us under a strict label stays, and they get a placeholder.
+    title = ""
+    if go and t["started_by_us"]:
+        name = shared_entries.now(conn, p).get(shared_entries.key({"type": "alias", "value": p["display_name"]}))
+        title = _UNNAMED if name and why_not(name, t["partner_id"], t["most"], True) else p["display_name"]
+    out = {"v": 1, "title": title, "kind": t["kind"], "label": access.strictest(own, theirs["label"]) if theirs else own,
            "entries": [shared_entries.outgoing(e) for e in go],
            "answers": sorted(({"key": k, "decision": d["decision"], "reason": d["reason"], "digest": d["digest"]} for k, d in decided.items()
-                              if d["decision"] != "KEPT" and theirs and k in theirs["entries"]), key=lambda a: a["key"]),
+                              if d["decision"] != "KEPT" and theirs and k in theirs["entries"] and (d["decision"] != "TAKEN" or k in here)), key=lambda a: a["key"]),
            "kept": sorted(({"key": k.removeprefix(OBJECTION), "reason": d["reason"]} for k, d in decided.items() if d["decision"] == "KEPT"), key=lambda a: a["key"]),
            "verdict": {"value": t["verdict"], "reason": t["verdict_reason"]} if t["verdict"] else None, "note": t["note"],
-           "withdrawn": t["withdrawn_reason"] if t["withdrawn_at"] else None, "closed": t["closed_reason"] if t["closed_at"] else None}
+           "withdrawn": t["withdrawn_reason"] if t["withdrawn_at"] else None, "closed": t["closed_reason"] if t["closed_at"] else None,
+           "was": sorted(shared_entries.ours_everywhere(conn))}
     return out, own, held
 
 
@@ -503,8 +613,9 @@ def _draft(conn: Conn, user: User, t: dict, p: dict | None, states: dict, decide
     empty = not (content["entries"] or content["answers"] or content["kept"] or content["verdict"] or content["note"] or content["withdrawn"] is not None
                  or content["closed"] is not None)
     newest_ours = states.get(True)
-    return {"offered": t["offered"], "verdict": t["verdict"], "verdict_reason": t["verdict_reason"], "note": t["note"], "withdrawn": bool(t["withdrawn_at"]),
-            "label": content["label"], "entries": len(content["entries"]), "held": held, "mark": _mark(content),
+    seen = [k for k in t["offered"] if k in mine]
+    return {"offered": seen, "hidden": len(t["offered"]) - len(seen) if not (t["withdrawn_at"] or t["closed_at"]) else 0, "verdict": t["verdict"], "verdict_reason": t["verdict_reason"], "note": t["note"], "withdrawn": bool(t["withdrawn_at"]),
+            "label": content["label"], "entries": len(content["entries"]), "held": held, "mark": _mark(content | {"seen": t["their_number"]}),
             "changed": (last != _mark(content) or bool(newest_ours and newest_ours["number"] < t["our_number"])) and not (empty and last is None),
             "why_not": _why_not_now(conn, user, t, p, own)}
 
@@ -530,8 +641,9 @@ def preview(conn: Conn, user: User, thread_id) -> dict:
     mine = {e["key"]: e for e in shared_entries.of_profile(conn, user, p)} if p else {}
     content, own, held = _content(conn, t, p, states, decided, mine)
     theirs = states.get(False)
-    return {"partner": t["partner_name"], "title": content["title"], "label": content["label"], "mark": _mark(content), "held": held, "why_not": _why_not_now(conn, user, t, p, own),
-            "entries": [{"type": e["type"], "words": in_words(e), "label": e["label"], "confidence": e.get("confidence"), "sources": e.get("sources")}
+    return {"partner": t["partner_name"], "title": content["title"], "label": content["label"], "mark": _mark(content | {"seen": t["their_number"]}), "held": held,
+            "hidden": sum(k not in mine for k in t["offered"]), "why_not": _why_not_now(conn, user, t, p, own),
+            "entries": [{"type": e["type"], "words": in_words(e), "more": shared_entries.details(e), "label": e["label"], "confidence": e.get("confidence"), "sources": e.get("sources")}
                         for e in (mine[k] for k in t["offered"] if k in mine and k not in {h["key"] for h in held})] if content["entries"] else [],
             "answers": [{"decision": a["decision"], "reason": a["reason"], "words": in_words(theirs["entries"][a["key"]])} for a in content["answers"]],
             "kept": [{"reason": k["reason"], "words": "The profile as a whole" if k["key"] == WHOLE else in_words(mine[k["key"]]) if k["key"] in mine else "An entry that is gone"}
@@ -549,7 +661,7 @@ def release(conn: Conn, user: User, thread_id, mark: str) -> dict:
     content, own, _ = _content(conn, t, p, states, decided, mine)
     if said := _why_not_now(conn, user, t, p, own):
         raise conflict(f"Nothing was sent. {said}")
-    if _mark(content) != mark:
+    if _mark(content | {"seen": t["their_number"]}) != mark:
         raise conflict("Something changed since you looked at it, so nothing was sent. Look at it again, then send it.")
     if t["our_number"] == 0 and t["started_by_us"] and not content["entries"]:
         raise invalid("Choose at least one entry to share.")
@@ -564,7 +676,7 @@ def release(conn: Conn, user: User, thread_id, mark: str) -> dict:
     digest, signature = hashlib.sha256(body).digest(), signing.sign(conn, _SIGNED + body)[1]
     conn.execute("""INSERT INTO share_state (thread_id, ours, number, label, body, sha256, signature, signed_by, made_by) VALUES (%s, true, %s, %s, %s, %s, %s, %s, %s)""",
                  (t["id"], number, own, body, digest, signature, key.public, user.id))
-    conn.execute("""UPDATE share_thread SET our_number = %s, updated_at = now(), title = CASE WHEN started_by_us AND %s <> '' THEN %s ELSE title END,
+    conn.execute("""UPDATE share_thread SET our_number = %s, updated_at = now(), title = CASE WHEN started_by_us AND %s NOT IN ('', 'Unnamed subject') THEN %s ELSE title END,
                            classification = greatest(classification, %s::tlp) WHERE id = %s""", (number, content["title"], content["title"], content["label"], t["id"]))
     ledger.record(conn, user, "SHARE_RELEASED", "share_thread", t["id"], t["profile_id"], partner=t["partner_name"], number=number, sha256=digest.hex(), label=content["label"],
                   entries=len(content["entries"]), answers=len(content["answers"]), **({"verdict": t["verdict"]} if t["verdict"] else {}),
@@ -627,8 +739,10 @@ def place(conn: Conn, user: User, thread_id, profile_id) -> None:
     _going_on(t)
     if t["started_by_us"]:
         raise conflict("You started this from a profile of yours, so it stays with that one.")
+    access.lock(conn, t["profile_id"], profile_id)
+    t, was = open_thread(conn, user, thread_id, write=True)
+    _may_share(user, was)           # taking it off a restricted profile shows what was said there to more people
     p = access.open_profile(conn, user, profile_id, write=True)
-    conn.execute("SELECT 1 FROM share_thread WHERE id = %s FOR NO KEY UPDATE", (t["id"],))
     if value(conn, "SELECT 1 FROM share_decision WHERE thread_id = %s AND decision = 'TAKEN'", (t["id"],)) and str(t["profile_id"]) != str(p["id"]):
         raise conflict("Entries were added to the profile it is with now, so it stays there.")
     conn.execute("UPDATE share_thread SET profile_id = %s, offered = '{}' WHERE id = %s", (p["id"], t["id"]))
@@ -636,9 +750,9 @@ def place(conn: Conn, user: User, thread_id, profile_id) -> None:
     _count(conn, t["id"])
 
 
-def new_profile(conn: Conn, user: User, thread_id, *, subject_basis: str, keys: list[str], number: int, display_name: str = "", classification: str | None = None,
-                visibility: str = "TEAM", force: bool = False) -> dict:
-    """{profile_id, taken, refused}: a profile of our own, begun with what we choose of theirs."""
+def new_profile(conn: Conn, user: User, thread_id, *, subject_basis: str, number: int, display_name: str = "", classification: str | None = None,
+                visibility: str = "TEAM", force: bool = False) -> str:
+    """A profile of our own, begun from a share. Gives its id. What is chosen of theirs is added afterwards, with `take`, once this is committed."""
     t, _ = open_thread(conn, user, thread_id, write=True)
     _going_on(t)
     if t["profile_id"]:
@@ -648,9 +762,16 @@ def new_profile(conn: Conn, user: User, thread_id, *, subject_basis: str, keys: 
                            classification=access.strictest(classification or "CLEAR", t["classification"]), visibility=visibility, force=force)
     pid = made["id"]
     conn.execute("UPDATE share_thread SET profile_id = %s WHERE id = %s", (pid, t["id"]))
+    # A name that is theirs stays theirs, also as the name of our profile.
+    said, us = _theirs(conn, t), shared_entries.ours_everywhere(conn)
+    name = shared_entries.key({"type": "alias", "value": display_name.strip() or t["title"]})
+    theirs_name = said["entries"].get(name) or (shared_entries.read({"type": "alias", "value": t["title"], "label": said["label"], "origin": [signing.fingerprint(bytes(
+        value(conn, "SELECT public_key FROM partner WHERE id = %s", (t["partner_id"],))))]}, said["label"]) if name == shared_entries.key({"type": "alias", "value": said["title"] or t["title"]}) else None)
+    if theirs_name and not set(theirs_name["origin"]) <= us:
+        _told(conn, t["id"], theirs_name, None, us)
     ledger.record(conn, user, "SHARE_PLACED", "share_thread", t["id"], pid, partner=t["partner_name"], new=True)
     _count(conn, t["id"])
-    return {"profile_id": pid} | (take(conn, user, thread_id, keys, number=number) if keys else {"taken": [], "refused": []})
+    return pid
 
 
 def _theirs(conn: Conn, t: dict) -> dict:
@@ -687,7 +808,7 @@ def deny(conn: Conn, user: User, thread_id, keys: list[str], reason: str, *, num
         raise conflict("You added this to your profile, and it is still there. Remove it there first.", still[:20])
     for e in es:
         _decide(conn, user, t, e, "DENIED", reason.strip()[:2000])
-    ledger.record(conn, user, "SHARE_DENIED", "share_thread", t["id"], t["profile_id"], partner=t["partner_name"], entries=[e["key"] for e in es][:200], reason=reason.strip()[:2000])
+    ledger.record(conn, user, "SHARE_DENIED", "share_thread", t["id"], t["profile_id"], partner=t["partner_name"], entries=[e["key"] for e in es][:200], count=len(es), reason=reason.strip()[:2000])
     _count(conn, t["id"])
 
 
@@ -722,7 +843,7 @@ def keep(conn: Conn, user: User, thread_id, key: str, reason: str = "", *, numbe
 _BARE = ("alias", "role", "language", "status", "summary")
 
 
-def take(conn: Conn, user: User, thread_id, keys: list[str], *, number: int) -> dict:
+def take(conn: Conn, user: User, thread_id, keys: list[str], *, number: int, replace: bool = False) -> dict:
     """{taken: [key], refused: [{key, what, why}]}. Each entry becomes ours and rests on a text that says who told us. What cannot be added is
     named and the rest goes on."""
     t, p = open_thread(conn, user, thread_id, write=True)
@@ -730,13 +851,26 @@ def take(conn: Conn, user: User, thread_id, keys: list[str], *, number: int) -> 
     _looked(t, number)
     if p is None:
         raise conflict("Say first which of your profiles this is, or make a new one from it.")
+    if len(keys) > TAKE_AT_ONCE:
+        raise conflict(f"Add no more than {TAKE_AT_ONCE} at a time: everybody else's work waits while entries are written.")
     said, us = _theirs(conn, t), shared_entries.ours_everywhere(conn)
     if said["withdrawn"] is not None:
         raise conflict(f"{t['partner_name']} withdrew this, so nothing can be added from it. They said: {said['withdrawn']}")
-    es, refused, go = _wanted(said, keys), [], []
+    es, refused, go, done = _wanted(said, keys), [], [], []
+    mine = {e["key"]: e for e in shared_entries.of_profile(conn, user, p)}
+    decided = _decisions(conn, [t["id"]])[t["id"]]
+    more = {"roles": list(p["roles"]), "languages": list(p["languages"])}
     for e in es:
-        if set(e["origin"]) <= us:
+        before, here = decided.get(e["key"]), mine.get(e["key"])
+        if before and before["digest"] == e["digest"] and (before["decision"] == "DENIED" or before["decision"] == "TAKEN" and here):
+            refused.append({"key": e["key"], "what": in_words(e)[:300],
+                            "why": "Somebody denied this. Take that back first." if before["decision"] == "DENIED" else "It was added already."})
+        elif e["type"] in ("role", "language") and not here and not _fits(more[e["type"] + "s"], e["value"]):
+            refused.append({"key": e["key"], "what": in_words(e)[:300], "why": "The profile has as many of these as it can hold."})
+        elif set(e["origin"]) <= us:
             refused.append({"key": e["key"], "what": in_words(e)[:300], "why": "It began with you, so it is no new support."})
+        elif not replace and (had := _would_replace(conn, user, p["id"], e)):
+            refused.append({"key": e["key"], "what": in_words(e)[:300], "why": f"It would replace {had}. Take it on its own, with Use theirs.", "kept": True})
         elif e["type"] in _BARE and TLP.index(e["label"]) > TLP.index(p["classification"]):
             refused.append({"key": e["key"], "what": in_words(e)[:300],
                             "why": f"It is {LABELS['tlp'][e['label']]} and this profile is {LABELS['tlp'][p['classification']]}. Raise the profile's label first."})
@@ -744,62 +878,126 @@ def take(conn: Conn, user: User, thread_id, keys: list[str], *, number: int) -> 
             go.append(e)
     batches: dict = {}
     for e in go:
+        here = mine.get(e["key"])
+        if here and here["digest"] == e["digest"] and (e["type"] in _BARE or e["type"] in ("id", "tie", "event", "picture") and e["type"] != "claim"):
+            # It is on the profile already. Words of our own stay ours, and nothing is made a second time.
+            if here["from_partner"]:
+                _told(conn, t["id"], e, here.get("object"), us)
+            _decide(conn, user, t, e, "TAKEN", us=us)
+            done.append(e)
+            continue
         batches.setdefault((tuple(o for o in e["origin"] if o not in us), e["label"]), []).append(e)
     # Files go to storage before the first ledger row, which everybody else's rows wait for.
     texts = {b: _receipt(conn, t, said, b, es_) for b, es_ in batches.items()}
     ready = {b: items.ready_text(conn, user, text) for b, text in texts.items()}
-    pictures = _pictures(conn, user, t, [e for e in go if e["type"] == "picture"])
-    taken = []
+    pictures = _pictures(conn, user, t, [e for es_ in batches.values() for e in es_ if e["type"] == "picture"])
+    taken = list(done)
     try:
         for (origin, label), es_ in batches.items():
-            group, receipt = _source(conn, origin), None
-            if any(e["type"] != "picture" for e in es_):
-                receipt = items.add_text(conn, user, p["id"], title=f"Shared by {t['partner_name']}", body=texts[origin, label], provenance_class="THIRD_PARTY",
-                                         authority=t["partner_name"], classification=label, ready=ready[origin, label])
-                _came_from(conn, user, receipt["id"], t, said, origin, label, group)
-            for e in es_:
-                try:
-                    with conn.transaction():
-                        _apply(conn, user, t, p["id"], e, receipt, group, pictures)
-                        _decide(conn, user, t, e, "TAKEN", us=us)
-                    taken.append(e)
-                except Refused as exc:
-                    refused.append(shared_entries.refusal(e, exc))
+            with conn.transaction():
+                group, receipt, added = _source(conn, origin), None, 0
+                if any(e["type"] != "picture" for e in es_):
+                    receipt = items.add_text(conn, user, p["id"], title=f"Shared by {t['partner_name']}", body=texts[origin, label], provenance_class="THIRD_PARTY",
+                                             authority=t["partner_name"], classification=label, ready=ready[origin, label])
+                    _came_from(conn, user, receipt["id"], t, said, origin, label, group)
+                for e in es_:
+                    here = mine.get(e["key"])
+                    try:
+                        with conn.transaction():
+                            if e["type"] == "claim" and here and here["digest"] == e["digest"]:
+                                _support(conn, user, t, e, here, receipt, us)
+                            else:
+                                _told(conn, t["id"], e, _apply(conn, user, t, p["id"], e, receipt, group, pictures), us)
+                            _decide(conn, user, t, e, "TAKEN", us=us)
+                        taken.append(e)
+                        added += 1
+                    except Refused as exc:
+                        refused.append(shared_entries.refusal(e, exc))
+                if not added:               # nothing rests on the receipt, so it goes with the rest of the attempt
+                    raise Rollback
     finally:
         for received, _ in pictures.values():
             if os.path.exists(received.path):
                 os.unlink(received.path)
-    if not taken:
+    if not taken and not all(r.get("kept") for r in refused):
         raise conflict("Nothing was added.", [f"{r['what'][:150]}: {r['why']}" for r in refused][:20])
+    refused = [{k: v for k, v in r.items() if k != "kept"} for r in refused]
+    if not taken:
+        return {"taken": [], "refused": refused}
     ledger.record(conn, user, "SHARE_TAKEN", "share_thread", t["id"], p["id"], partner=t["partner_name"], number=said["number"], entries=[e["key"] for e in taken][:200],
-                  refused=len(refused))
+                  taken=len(taken), refused=len(refused))
     _count(conn, t["id"])
     return {"taken": [e["key"] for e in taken], "refused": refused}
+
+
+def _fits(have: list[str], more: str) -> bool:
+    """Whether the profile can hold one more role or language, counting those chosen before it in the same go."""
+    have.append(more)
+    try:
+        profiles._words(have)
+    except Refused:
+        have.pop()
+        return False
+    return True
+
+
+def _support(conn: Conn, user: User, t: dict, e: dict, here: dict, receipt: dict, us: set[str]) -> None:
+    """A claim that is here already, said by them too: what they told us goes under it."""
+    from correl8 import claims
+    claims.attach(conn, user, here["object"], receipt["id"], "SUPPORTS")
+    _told(conn, t["id"], e if here["from_partner"] else e | {"origin": []}, here["object"], us)
 
 
 def _receipt(conn: Conn, t: dict, said: dict, batch: tuple, es: list[dict]) -> str:
     """The text that says who told us what. Two are never the same: each names its state and the moment."""
     firms, (origin, label) = _firms(conn), batch
     began = ", ".join(sorted({firms.get(o, f"a firm you are not connected to (key {o[:16]})") for o in origin}))
-    lines = [f"{t['partner_name']} told us this through a Correl8 connection, about {t['title']}.",
+    title = " ".join(t["title"].split())
+    lines = [f"{t['partner_name']} told us this through a Correl8 connection, about {title}.",
              f"Their statement {said['number']}{' of ' + said['at'] if said['at'] else ''}, SHA-256 {said['sha256']}.",
              f"Label: {LABELS['tlp'][label]}. It began with: {began}.", f"Added here {dt.datetime.now(dt.UTC).isoformat()}.", ""]
     for e in es:
         graded = f" Their grade: {LABELS['confidence'][e['confidence']].lower()}, from {e['sources']} {'source' if e['sources'] == 1 else 'sources'}." if e.get("confidence") else \
             " They have not graded it." if "sources" in e else ""
-        lines.append(f"- {in_words(e)}.{graded}")
+        said_ = "\n".join([f"- {in_words(e)}.{graded}", *(f"{d['name']}: {d['text']}" for d in shared_entries.details(e))])
+        lines.append(said_.replace("\n", "\n    "))              # what they wrote never starts a line of ours
     return "\n".join(lines)
 
 
 def _source(conn: Conn, origin: tuple) -> uuid.UUID:
-    """Everything that began with one firm is one source here, whoever passed it on and whatever key it signed with since."""
-    keys = {r["f"] for r in all_rows(conn, """
-        WITH k AS (SELECT t.partner_id, encode(sha256(s.signed_by), 'hex') AS f FROM share_state s JOIN share_thread t ON t.id = s.thread_id WHERE NOT s.ours
-                   UNION SELECT id, encode(sha256(public_key), 'hex') FROM partner WHERE public_key IS NOT NULL)
-        SELECT DISTINCT b.f FROM k a JOIN k b USING (partner_id) WHERE a.f = ANY(%s)""", (list(origin),))} | set(origin)
-    had = value(conn, "SELECT i.origin_group FROM share_receipt r JOIN item i ON i.id = r.item_id WHERE r.origin && %s ORDER BY i.created_at, i.id LIMIT 1", (sorted(keys),))
-    return had or uuid.uuid5(_SOURCES, min(origin))
+    """Everything that began with one firm is one source here, whoever passed it on and whatever key it signed with since. What began with
+    two counts with the first of them, and does not make the two into one."""
+    first = min(origin)
+    keys = _keys_of(conn, first)
+    had = value(conn, "SELECT origin_group FROM share_source WHERE fingerprint = ANY(%s) ORDER BY at, fingerprint LIMIT 1", (sorted(keys),))
+    group = had or uuid.uuid5(_SOURCES, first)
+    for k in keys:
+        conn.execute("INSERT INTO share_source (fingerprint, origin_group) VALUES (%s, %s) ON CONFLICT (fingerprint) DO NOTHING", (k, group))
+    return group
 
+
+def _keys_of(conn: Conn, fingerprint: str) -> set[str]:
+    """Every key the firm behind this one has had, as far as we know: those we saw it sign with, and earlier ones it says were its own. One that
+    belongs to another firm we are connected to is never counted in."""
+    seen: dict = {}
+    live: set = set()
+    for r in all_rows(conn, """SELECT t.partner_id AS firm, encode(sha256(s.signed_by), 'hex') AS f, s.body, x.state FROM share_state s JOIN share_thread t ON t.id = s.thread_id
+                                      JOIN partner x ON x.id = t.partner_id WHERE NOT s.ours
+                               UNION ALL SELECT id, encode(sha256(public_key), 'hex'), NULL, state FROM partner WHERE public_key IS NOT NULL"""):
+        seen.setdefault(r["firm"], ({r["f"]}, set()))[0].add(r["f"])
+        if r["state"] != "ENDED":
+            live.add(r["f"])
+        if r["body"] is not None:
+            try:
+                seen[r["firm"]][1].update(parse(bytes(r["body"]))["was"])
+            except Unreadable:
+                pass
+    found = {fingerprint}
+    for own, was in seen.values():
+        keys = own | (was - (live - own))
+        if fingerprint in keys:
+            found |= keys
+    return found
 
 def _came_from(conn: Conn, user: User, item_id, t: dict, said: dict, origin: tuple, label: str, group: uuid.UUID) -> None:
     items.regroup(conn, user, [item_id], group)
@@ -820,18 +1018,19 @@ def _pictures(conn: Conn, user: User, t: dict, es: list[dict]) -> dict:
 
 
 def _apply(conn: Conn, user: User, t: dict, pid, e: dict, receipt: dict | None, group: uuid.UUID, pictures: dict) -> None:
-    """One entry onto the profile, through the same functions a person's own work goes through."""
+    """One entry onto the profile, through the same functions a person's own work goes through. Gives the row it became, where it became one."""
     from correl8 import claims, events, groups
     kind, rests = e["type"], [receipt["id"]] if receipt else []
     if kind == "alias":
-        profiles.add_alias(conn, user, pid, e["value"], f"From {t['partner_name']}.")
+        return profiles.add_alias(conn, user, pid, e["value"], f"From {t['partner_name']}.")["id"]
     elif kind == "id":
-        had = value(conn, "SELECT id FROM account WHERE profile_id = %s AND type = %s AND norm = %s", (pid, e["kind"], e["norm"]))
-        if had:
-            profiles.change_account(conn, user, had, {"held_by": e["held_by"], "holder": e["holder"]})
+        had = value(conn, f"SELECT a.id FROM account a WHERE a.profile_id = %(id)s AND a.type = %(t)s AND a.norm = %(n)s AND {access.ACCOUNT_SEEN}",
+                    access.params(user, id=pid, t=e["kind"], n=e["norm"]))
+        if had:             # one that is here and this person may not know of is left to `add_account`, which says nothing of it
+            return profiles.change_account(conn, user, had, {"held_by": e["held_by"], "holder": e["holder"]})["id"]
         else:
-            profiles.add_account(conn, user, pid, type=e["kind"], value=e["value"], platform=e["platform"], held_by=e["held_by"], holder=e["holder"],
-                                 first_seen=_day(e["first_seen"]), last_seen=_day(e["last_seen"]), item_id=rests[0])
+            return profiles.add_account(conn, user, pid, type=e["kind"], value=e["value"], platform=e["platform"], held_by=e["held_by"], holder=e["holder"],
+                                 first_seen=_day(e["first_seen"]), last_seen=_day(e["last_seen"]), item_id=rests[0])["id"]
     elif kind in ("role", "language"):
         column = {"role": "roles", "language": "languages"}[kind]
         profiles.change(conn, user, pid, {column: [*value(conn, f"SELECT {column} FROM profile WHERE id = %s", (pid,)), e["value"]]})
@@ -839,14 +1038,14 @@ def _apply(conn: Conn, user: User, t: dict, pid, e: dict, receipt: dict | None, 
         profiles.change(conn, user, pid, {kind: e["value"]})
     elif kind == "claim":
         # Without their grade: what we think of it has to be earned here. Theirs is in the text it rests on.
-        claims.create(conn, user, pid, section=e["section"], label=e["about"], value_=e["value"], stance=e["stance"], valid_from=_day(e["valid_from"]),
-                      valid_to=_day(e["valid_to"]), classification=receipt["classification"], items=rests)
+        return claims.create(conn, user, pid, section=e["section"], label=e["about"], value_=e["value"], stance=e["stance"], valid_from=_day(e["valid_from"]),
+                             valid_to=_day(e["valid_to"]), classification=receipt["classification"], items=rests)["id"]
     elif kind == "event":
-        events.create(conn, user, title=e["title"], kind=e["kind"], starts_on=_day(e["starts_on"]), ends_on=_day(e["ends_on"]), precision=e["precision"], summary=e["summary"],
-                      location=e["location"], classification=receipt["classification"], participants=[{"profile_id": pid, "name": "", "part": e["part"]}], item_ids=rests)
+        return events.create(conn, user, title=e["title"], kind=e["kind"], starts_on=_day(e["starts_on"]), ends_on=_day(e["ends_on"]), precision=e["precision"], summary=e["summary"],
+                      location=e["location"], classification=receipt["classification"], participants=[{"profile_id": pid, "name": "", "part": e["part"]}], item_ids=rests)["id"]
     elif kind == "tie":
-        groups.add(conn, user, pid, type=e["relation"], direction=e["direction"], other_name=e["name"], role=e["role"], valid_from=_day(e["valid_from"]),
-                   valid_to=_day(e["valid_to"]), item_ids=rests)
+        return groups.add(conn, user, pid, type=e["relation"], direction=e["direction"], other_name=e["name"], role=e["role"], valid_from=_day(e["valid_from"]),
+                          valid_to=_day(e["valid_to"]), item_ids=rests)["id"]
     else:
         if e["sha256"] not in pictures:
             raise conflict("The picture did not arrive with it. Ask them to send it again.")
@@ -854,6 +1053,25 @@ def _apply(conn: Conn, user: User, t: dict, pid, e: dict, receipt: dict | None, 
         row = items.add_file(conn, user, pid, received, kind="IMAGE", media_type="image/webp", filename=None, title=e["title"], classification=e["label"],
                              provenance_class="THIRD_PARTY", authority=t["partner_name"], branding=e["branding"], origin_group=group, blob=blob)
         _came_from(conn, user, row["id"], t, {"number": t["their_number"]}, tuple(e["origin"]), e["label"], group)
+
+
+def _would_replace(conn: Conn, user: User, pid, e: dict) -> str | None:
+    """What of ours this entry would write over, in words, or None when it only adds."""
+    if e["type"] == "summary" and (value(conn, "SELECT btrim(summary) FROM profile WHERE id = %s", (pid,)) or e["value"]) != e["value"]:
+        return "your summary"
+    if e["type"] == "status" and value(conn, "SELECT status FROM profile WHERE id = %s", (pid,)) not in ("UNKNOWN", e["value"]):
+        return "your status"
+    if e["type"] == "id":
+        row = one(conn, f"SELECT a.held_by, a.holder FROM account a WHERE a.profile_id = %(id)s AND a.type = %(t)s AND a.norm = %(n)s AND {access.ACCOUNT_SEEN}",
+                  access.params(user, id=pid, t=e["kind"], n=e["norm"]))
+        if row and (row["held_by"], row["holder"]) != (e["held_by"], e["holder"]):
+            return "what you say of whose it is"
+    return None
+
+
+def _told(conn: Conn, thread_id, e: dict, object_id, us: set[str]) -> None:
+    conn.execute("INSERT INTO share_told (thread_id, key, digest, origin, label, object_id) VALUES (%s, %s, %s, %s, %s, %s)",
+                 (thread_id, e["key"], e["digest"], sorted(set(e["origin"]) - us), e["label"], object_id))
 
 
 def _day(text: str | None) -> dt.date | None:
@@ -871,6 +1089,8 @@ def outbox(conn: Conn, firm: dict) -> dict:
                                 AND (NOT s.holds OR partner_may_get(t.partner_id, t.profile_id)) ORDER BY s.at, t.id LIMIT %s""",
                     (firm["id"], firm["most"], AT_ONCE + 1)) if firm["state"] == "ACTIVE" and firm["most"] else []
     for r in rows:
+        if not _may_still(conn, firm, r):
+            continue
         wanted = _new_pictures(conn, r)
         weight = len(bytes(r["body"])) + sum(len(b) for b in wanted.values())
         if len(states) == AT_ONCE or states and size + weight > PICTURES + BODY:
@@ -878,9 +1098,30 @@ def outbox(conn: Conn, firm: dict) -> dict:
             break
         size += weight
         files |= {sha: base64.b64encode(b).decode() for sha, b in wanted.items()}
-        states.append({"body": base64.b64encode(bytes(r["body"])).decode(), "signature": bytes(r["signature"]).hex(), "key": bytes(r["signed_by"]).hex()})
-    return {"v": 1, "name": partners.our_name(conn), "states": states, "files": files, "more": more,
-            "got": {str(r["id"]): r["their_number"] for r in all_rows(conn, "SELECT id, their_number FROM share_thread WHERE partner_id = %s", (firm["id"],))}}
+        signature, key = bytes(r["signature"]), bytes(r["signed_by"])
+        if key != signing.current(conn).public:         # released before the key was replaced: the same words, under the key in use
+            new, signature = signing.sign(conn, _SIGNED + bytes(r["body"]))
+            key = new.public
+        states.append({"body": base64.b64encode(bytes(r["body"])).decode(), "signature": signature.hex(), "key": key.hex()})
+    return {"v": 1, "name": partners.our_name(conn), "proof": partners.key_proof(conn, bytes(firm["token_hash"])), "states": states, "files": files, "more": more,
+            "got": {str(r["id"]): [r["their_number"], r["sha"]] for r in all_rows(conn, """SELECT t.id, t.their_number, encode(s.sha256, 'hex') AS sha FROM share_thread t
+                    LEFT JOIN share_state s ON s.thread_id = t.id AND NOT s.ours AND s.number = t.their_number WHERE t.partner_id = %s""", (firm["id"],))}}
+
+
+def _may_still(conn: Conn, firm: dict, r: dict) -> bool:
+    """Whether what was released may leave now. Labels are raised, profiles closed and shares withdrawn after somebody pressed Send."""
+    body = json.loads(bytes(r["body"]))
+    t = one(conn, "SELECT * FROM share_thread WHERE id = %s", (r["thread_id"],))
+    if t["withdrawn_at"] and body.get("withdrawn") is None or t["closed_at"] and body.get("closed") is None:
+        return False
+    if not body.get("entries"):
+        return True
+    p = one(conn, "SELECT * FROM profile WHERE id = %s", (t["profile_id"],))
+    if p is None or p["visibility"] == "RESTRICTED" and p["owner_id"] != r["made_by"]:
+        return False
+    mine = shared_entries.now(conn, p)
+    said = parse(bytes(r["body"]))["entries"]
+    return all(k in mine and not why_not(mine[k], firm["id"], firm["most"], True) for k in said)
 
 
 def _new_pictures(conn: Conn, r: dict) -> dict[str, bytes]:
@@ -888,8 +1129,6 @@ def _new_pictures(conn: Conn, r: dict) -> dict[str, bytes]:
     def named(body) -> dict:
         return {e["sha256"]: e for e in parse(bytes(body))["entries"].values() if e["type"] == "picture"} if body else {}
     wanted = named(r["body"])
-    for sha in named(value(conn, "SELECT body FROM share_state WHERE thread_id = %s AND ours AND number = %s", (r["thread_id"], r["delivered"]))) if wanted else ():
-        wanted.pop(sha, None)
     out = {}
     for sha in wanted:
         # Ours goes as the clean copy, and one that came from another firm as it came.
@@ -912,8 +1151,10 @@ def absorb(conn: Conn, firm: dict, said: dict) -> dict:
     raw, files, got, problems = said.get("states") or [], said.get("files") or {}, said.get("got") or {}, []
     if not isinstance(raw, list) or len(raw) > AT_ONCE or not isinstance(files, dict) or not isinstance(got, dict) or len(got) > 50_000:
         raise invalid("That message does not have the right form.")
-    _delivered(conn, firm, got)
-    name = " ".join(str(said.get("name") or "").split())[:120]
+    given = str(said.get("name") or "")
+    if shared_entries.clean(given) != given or any(shared_entries.clean(x) != str(x) for x in (said.get("problems") or [])[:20] if isinstance(said.get("problems"), list)):
+        problems.append("Their answer holds characters that cannot be stored.")
+    name = " ".join(shared_entries.clean(given).split())[:120]
     if name and name != firm["their_name"]:
         conn.execute("UPDATE partner SET their_name = %s WHERE id = %s", (name, firm["id"]))
     kept, mine = [], shared_entries.ours_everywhere(conn)
@@ -924,45 +1165,57 @@ def absorb(conn: Conn, firm: dict, said: dict) -> dict:
     room = NEW_A_DAY - value(conn, "SELECT count(*) FROM share_thread WHERE partner_id = %s AND NOT started_by_us AND created_at > now() - interval '1 day'", (firm["id"],))
     for r in raw:
         try:
-            if (found := _checked(conn, firm, r, mine)) is None:
+            if (found := _checked(conn, firm, r, mine, said.get("proof"))) is None:
                 continue
             if found[4] is None and (room := room - 1) < 0:
                 raise Unreadable(f"No more than {NEW_A_DAY} new shares are taken in a day.")
             if found[0]["thread"] in {k[0]["thread"] for k in kept}:
                 raise Unreadable("Two states of one share came in one call.")
-            weight += len(found[1]) + sum(e["size"] for e in found[0]["entries"].values() if e["type"] == "picture" and e["sha256"] in files)
+            held_already = {bytes(h["sha256"]).hex() for h in all_rows(conn, "SELECT sha256 FROM share_file WHERE thread_id = %s", (found[0]["thread"],))}
+            weight += len(found[1]) + sum(e["size"] for e in found[0]["entries"].values() if e["type"] == "picture" and e["sha256"] in files and e["sha256"] not in held_already)
             if weight > A_DAY:
                 raise Unreadable(f"No more than {A_DAY // (1024 * 1024)} MB are taken in a day. Send it again tomorrow.")
             kept.append(found)
         except Unreadable as exc:
             problems.append(str(exc))
-    _keep_files(conn, kept, files)
-    for s, body, signature, signer, t in kept:
-        _keep_state(conn, firm, s, body, signature, signer, t)
+    _keep_files(conn, kept, files, problems)           # before the first row of the ledger, which everybody else's rows wait for
+    _delivered(conn, firm, got)
+    heard = [_keep_state(conn, firm, s, body, signature, signer, t) for s, body, signature, signer, t in kept]
+    if heard:
+        jobs.enqueue(conn, "share_heard", {"partner_id": str(firm["id"]), "threads": heard})
     return {"problems": sorted(set(problems))}
 
 
-def _checked(conn: Conn, firm: dict, r, mine: set[str]) -> tuple | None:
+def _checked(conn: Conn, firm: dict, r, mine: set[str], proof) -> tuple | None:
     """(the state, its bytes, signature and key, the thread as it is here) for one that is new and theirs, None for one we have, or `Unreadable`."""
     try:
         body, signature, signer = base64.b64decode(r["body"], validate=True), bytes.fromhex(r["signature"]), bytes.fromhex(r["key"])
     except (KeyError, TypeError, ValueError, binascii.Error):
         raise Unreadable("A state could not be read.") from None
     if signer != bytes(firm["public_key"]):
-        if len(signer) == 32 and signing.verifies(signer, signature, _SIGNED + body):
+        # Only with a proof made for this connection: a statement somebody once signed proves nothing about who holds the key now.
+        if len(signer) == 32 and signing.verifies(signer, signature, _SIGNED + body) and partners.holds(firm, proof, signer):
             partners.offered(conn, firm, signer)
         raise Unreadable("Your signing key is not the one that was compared here. It waits for an administrator.")
     if not signing.verifies(signer, signature, _SIGNED + body):
         raise Unreadable("A signature does not fit.")
+    # The header alone says whether the rest is worth reading.
+    try:
+        tid, number, to = header(body)
+    except Unreadable:
+        raise Unreadable("A state does not have the right form.") from None
+    if to not in mine:
+        raise Unreadable("A state was written for another firm.")
+    had = one(conn, "SELECT partner_id, their_number FROM share_thread WHERE id = %s", (tid,))
+    if had and had["partner_id"] != firm["id"]:
+        raise Unreadable("A state could not be read.")          # and not whose thread it is
+    if had and number <= had["their_number"]:
+        return None
     try:
         s = dict(parse(body))
     except Unreadable:
         raise Unreadable("A state does not have the right form, or a label that is not shared between firms.") from None
-    if s["to"] not in mine:
-        raise Unreadable("A state was written for another firm.")
     t = one(conn, "SELECT * FROM share_thread WHERE id = %s FOR NO KEY UPDATE", (s["thread"],))
-    if t and t["partner_id"] != firm["id"]:
-        raise Unreadable("A state could not be read.")          # and not whose thread it is
     if t and s["number"] <= t["their_number"]:
         return None
     if t is None:
@@ -971,18 +1224,25 @@ def _checked(conn: Conn, firm: dict, r, mine: set[str]) -> tuple | None:
     return s, body, signature, signer, t
 
 
-def _keep_files(conn: Conn, kept: list[tuple], files: dict) -> None:
-    """Store the pictures that came, before the first ledger row. Each has to be one that its state names."""
+def _keep_files(conn: Conn, kept: list[tuple], files: dict, problems: list) -> None:
+    """Store the pictures that came, before the first ledger row. Each has to be one that its state names, of the size it says, and new."""
+    stored: set = set()
     for s, *_ in kept:
-        for e in s["entries"].values():
-            if e["type"] != "picture" or e["sha256"] not in files:
+        named = [e for e in s["entries"].values() if e["type"] == "picture"]
+        if len(named) > PICTURES_A_STATE:
+            problems.append(f"A statement names more than {PICTURES_A_STATE} pictures, so none of them was kept.")
+            continue
+        have = {bytes(r["sha256"]).hex() for r in all_rows(conn, "SELECT sha256 FROM share_file WHERE thread_id = %s", (s["thread"],))} if named else set()
+        for e in named:
+            if e["sha256"] not in files or e["sha256"] in have or (s["thread"], e["sha256"]) in stored:
                 continue
             try:
                 data = base64.b64decode(files[e["sha256"]], validate=True)
             except (TypeError, ValueError, binascii.Error):
                 continue
-            if len(data) > PICTURE or hashlib.sha256(data).hexdigest() != e["sha256"]:
+            if len(data) != e["size"] or hashlib.sha256(data).hexdigest() != e["sha256"]:
                 continue
+            stored.add((s["thread"], e["sha256"]))
             received = store.receive(io.BytesIO(data), PICTURE)
             try:
                 blob = store.put(conn, received, where=store.POSSIBLES, media_type="application/octet-stream", filename=None, created_by=None)
@@ -991,13 +1251,14 @@ def _keep_files(conn: Conn, kept: list[tuple], files: dict) -> None:
             s.setdefault("stored", {})[e["sha256"]] = blob["id"]
 
 
-def _keep_state(conn: Conn, firm: dict, s: dict, body: bytes, signature: bytes, signer: bytes, t: dict | None) -> None:
+def _keep_state(conn: Conn, firm: dict, s: dict, body: bytes, signature: bytes, signer: bytes, t: dict | None) -> str:
     if t is None:
         conn.execute("""INSERT INTO share_thread (id, partner_id, started_by_us, title, kind, classification) VALUES (%s, %s, false, %s, %s, %s)""",
                      (s["thread"], firm["id"], s["title"], s["kind"], s["label"]))
     else:
-        conn.execute("""UPDATE share_thread SET title = CASE WHEN started_by_us OR %(t)s = '' THEN title ELSE %(t)s END, classification = greatest(classification, %(l)s::tlp),
-                               closed_at = NULL, closed_by = NULL, closed_reason = '' WHERE id = %(id)s""", {"t": s["title"], "l": s["label"], "id": s["thread"]})
+        # What we closed stays closed, whatever they send. A person here opens it again.
+        conn.execute("""UPDATE share_thread SET title = CASE WHEN started_by_us OR %(t)s = '' THEN title ELSE %(t)s END, classification = greatest(classification, %(l)s::tlp)
+                         WHERE id = %(id)s""", {"t": s["title"], "l": s["label"], "id": s["thread"]})
     digest = hashlib.sha256(body).digest()
     conn.execute("INSERT INTO share_state (thread_id, ours, number, label, body, sha256, signature, signed_by) VALUES (%s, false, %s, %s, %s, %s, %s, %s)",
                  (s["thread"], s["number"], s["label"], body, digest, signature, signer))
@@ -1006,11 +1267,30 @@ def _keep_state(conn: Conn, firm: dict, s: dict, body: bytes, signature: bytes, 
         conn.execute("INSERT INTO share_file (thread_id, sha256, blob_id) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", (s["thread"], bytes.fromhex(sha), blob_id))
     if value(conn, "SELECT 1 FROM share_file WHERE thread_id = %s AND shown_id IS NULL AND note = '' LIMIT 1", (s["thread"],)):
         jobs.enqueue(conn, "share_pictures", {"thread_id": s["thread"]})
-    waits = _count(conn, s["thread"])
     home = t and t["profile_id"]
     ledger.record(conn, partners.actor(firm), "SHARE_RECEIVED", "share_thread", s["thread"], home, number=s["number"], sha256=digest.hex(), label=s["label"],
                   entries=len(s["entries"]), **({"unread": s["unread"]} if s["unread"] else {}), **({"withdrawn": True} if s["withdrawn"] is not None else {}))
-    _tell(conn, firm, s, home, waits)
+    return s["thread"]
+
+
+@jobs.handler("share_heard")
+def _heard_job(payload: dict) -> None:
+    """What a partner's statement means here: how much waits, who is told, and a stricter label they have put on what we took."""
+    for tid in payload["threads"]:
+        with transaction() as conn:
+            t = one(conn, "SELECT * FROM share_thread WHERE id = %s", (tid,))
+            firm = t and one(conn, "SELECT * FROM partner WHERE id = %s", (t["partner_id"],))
+            s = t and newest(conn, [t["id"]])[t["id"]].get(False)
+            if not s:
+                continue
+            conn.execute("""INSERT INTO share_told (thread_id, key, digest, origin, label, object_id)
+                            SELECT DISTINCT ON (d.key, d.object_id) d.thread_id, d.key, d.digest, d.origin, n.label::tlp, d.object_id
+                              FROM share_told d JOIN unnest(%(k)s::text[], %(l)s::text[]) AS n(key, label) ON n.key = d.key
+                             WHERE d.thread_id = %(t)s AND n.label::tlp > d.label AND NOT EXISTS (
+                                   SELECT 1 FROM share_told x WHERE x.thread_id = d.thread_id AND x.key = d.key AND x.label >= n.label::tlp)""",
+                         {"t": t["id"], "k": list(s["entries"]), "l": [e["label"] for e in s["entries"].values()]})
+            waits = _count(conn, t["id"])
+            _tell(conn, firm, s, t["profile_id"], waits)
 
 
 def _tell(conn: Conn, firm: dict, s: dict, home, waits: int) -> None:
@@ -1025,36 +1305,57 @@ def _tell(conn: Conn, firm: dict, s: dict, home, waits: int) -> None:
         strong, told = [f for f in found if f.strong], [h for h in map(handle, names) if h and h not in COMMON_HANDLES]
         targets = [r["id"] for r in all_rows(conn, """
             SELECT p.id FROM profile p WHERE p.merged_into_id IS NULL AND (
-                   EXISTS (SELECT 1 FROM account a JOIN unnest(%(t)s::text[], %(n)s::text[]) AS w(type, norm) ON a.type = w.type AND a.norm = w.norm WHERE a.profile_id = p.id AND a.strong)
+                   EXISTS (SELECT 1 FROM account a JOIN unnest(%(t)s::text[], %(n)s::text[]) AS w(type, norm) ON a.type = w.type AND a.norm = w.norm
+                             JOIN app_user u ON u.id = p.owner_id WHERE a.profile_id = p.id AND a.strong AND (a.item_id IS NULL OR EXISTS (
+                                  SELECT 1 FROM item i WHERE i.id = a.item_id AND i.classification <= u.clearance)))
                    OR EXISTS (SELECT 1 FROM alias a WHERE a.profile_id = p.id AND a.norm = ANY(%(h)s)) OR lower(btrim(p.display_name)) = ANY(%(h)s))
              ORDER BY p.id LIMIT 50""", {"t": [f.type for f in strong], "n": [f.norm for f in strong], "h": told})]
         message = f"{firm['name']} shared a profile that has something in common with this one. Compare them under Sharing."
     for pid in targets:
         if value(conn, "SELECT 1 FROM profile p JOIN app_user u ON u.id = p.owner_id WHERE p.id = %s AND u.clearance >= %s::tlp", (pid, s["label"])):
-            alerts.tell_owner(conn, pid, "SHARE", message, f"{s['thread']}:{s['number']}")
+            alerts.tell_owner(conn, pid, "SHARE", message, s["thread"])         # one unread alert for a thread, however often they write
 
 
 def _delivered(conn: Conn, firm: dict, got: dict) -> None:
     """Which of ours they hold. One newer than any we know means that this installation was put back from an older backup: ours goes on after it."""
-    for r in all_rows(conn, "SELECT id, profile_id, our_number, delivered FROM share_thread WHERE partner_id = %s FOR NO KEY UPDATE", (firm["id"],)):
-        n = got.get(str(r["id"]))
-        if not isinstance(n, int) or isinstance(n, bool) or n <= r["delivered"]:
+    for r in all_rows(conn, "SELECT id, profile_id, our_number, delivered FROM share_thread WHERE partner_id = %s ORDER BY id FOR NO KEY UPDATE", (firm["id"],)):
+        said = got.get(str(r["id"]), [0, None])
+        n, sha = said if isinstance(said, list) and len(said) == 2 else (said, None)
+        if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+            continue
+        ours = sha and value(conn, "SELECT encode(sha256, 'hex') FROM share_state WHERE thread_id = %s AND ours AND number = %s", (r["id"], n))
+        if ours and ours != sha and n == r["our_number"]:
+            # They hold another statement under this number: one of us was put back from an older backup. What we say now has to be sent
+            # under a number of its own, so the thread shows it as not sent.
+            conn.execute("UPDATE share_thread SET our_number = %s, delivered = %s WHERE id = %s", (n + 1, min(r["delivered"], n - 1), r["id"]))
+            ledger.record(conn, partners.actor(firm), "SHARE_NUMBER_MOVED", "share_thread", r["id"], r["profile_id"], was=r["our_number"], number=n + 1)
+            continue
+        if n < r["delivered"]:                  # they hold less than we know we gave them: they were put back, and get it again
+            conn.execute("UPDATE share_thread SET delivered = %s WHERE id = %s", (n, r["id"]))
+            ledger.record(conn, partners.actor(firm), "SHARE_NUMBER_MOVED", "share_thread", r["id"], r["profile_id"], was=r["delivered"], number=n)
+            continue
+        if n == r["delivered"]:
             continue
         if n <= r["our_number"]:
             conn.execute("UPDATE share_thread SET delivered = %s WHERE id = %s", (n, r["id"]))
             ledger.record(conn, partners.actor(firm), "SHARE_DELIVERED", "share_thread", r["id"], r["profile_id"], number=n)
-        elif n <= r["our_number"] + 10_000:
+        # Once after a restore: only from a number that we ourselves released, so that their word cannot move ours again and again.
+        elif n <= r["our_number"] + 10_000 and value(conn, "SELECT 1 FROM share_state WHERE thread_id = %s AND ours AND number = %s", (r["id"], r["our_number"])):
             conn.execute("UPDATE share_thread SET our_number = %s, delivered = %s WHERE id = %s", (n, n, r["id"]))
+            ledger.record(conn, partners.actor(firm), "SHARE_NUMBER_MOVED", "share_thread", r["id"], r["profile_id"], was=r["our_number"], number=n)
 
 
 # -- calling a partner -----------------------------------------------------------------------------------------
 
 def sync(partner_id) -> None:
     """Exchange with one partner until neither has more. Nothing is held open while they answer, and a failure is words on the connection."""
-    for _ in range(10):
+    until = time.monotonic() + AT_A_TIME
+    for _ in range(ROUNDS):
+        if time.monotonic() > until:
+            return
         with transaction() as conn:
-            firm = one(conn, "SELECT * FROM partner WHERE id = %s AND url <> '' AND state IN ('ACTIVE', 'WAITING') AND sharing_allowed()", (partner_id,))
-            if firm is None or firm["state"] == "WAITING" and firm["we_invited"]:
+            firm = one(conn, "SELECT * FROM partner WHERE id = %s AND url <> '' AND state = 'ACTIVE' AND sharing_allowed()", (partner_id,))
+            if firm is None:
                 return
             conn.execute("UPDATE partner SET last_tried_at = now() WHERE id = %s", (firm["id"],))
             try:
@@ -1063,27 +1364,38 @@ def sync(partner_id) -> None:
                 return _problem(conn, firm, f"{str(exc)[0].upper()}{str(exc)[1:]}.")
             ours = outbox(conn, firm)
         try:
-            answer = partners.ask(firm["url"], line, "sync", ours)
+            answer = partners.ask(firm["url"], line, "sync", ours, go=lambda firm=firm: _still(firm))
         except Refused as exc:
             with transaction() as conn:
-                _problem(conn, firm, "" if exc.code == "waiting" and firm["state"] == "WAITING" else " ".join([exc.message, *exc.reasons]))
+                _problem(conn, firm, " ".join([exc.message, *(f"They say: {r}" for r in exc.reasons)]))
             return
         with transaction() as conn:
             now = one(conn, "SELECT * FROM partner WHERE id = %s AND token_hash = %s AND sharing_allowed() FOR NO KEY UPDATE", (firm["id"], firm["token_hash"]))
             if now is None or now["state"] not in ("ACTIVE", "WAITING"):
                 return                   # paused, renewed or ended while they answered
-            if now["state"] == "WAITING":       # they answer, so they have confirmed us
-                conn.execute("UPDATE partner SET state = 'ACTIVE' WHERE id = %s", (now["id"],))
-                ledger.record(conn, partners.actor(now), "PARTNER_CONFIRMED", "partner", now["id"], name=now["name"], by_them=True)
-                alerts.tell_admins(conn, "PARTNER_UP", f"{now['name']} confirmed the connection. It is up.")
-                now["state"] = "ACTIVE"
             told = answer.get("problems") or []
-            conn.execute("UPDATE partner SET last_ok_at = now(), last_problem = %s WHERE id = %s AND offered_key IS NULL",
-                         (" ".join(str(x)[:200] for x in told[:5]) if isinstance(told, list) else "", now["id"]))
-            with partners.guarded(conn):
-                absorb(conn, now, answer)
+            words = " ".join(f"{now['name']} says: {shared_entries.clean(x)[:200]}" for x in told[:5]) if isinstance(told, list) else ""
+            conn.execute("UPDATE partner SET last_ok_at = now(), last_problem = %s WHERE id = %s AND offered_key IS NULL", (words, now["id"]))
+            now["last_problem"] = words
+        try:
+            with transaction() as conn, partners.guarded(conn):
+                if ours_of_theirs := absorb(conn, now, answer)["problems"]:
+                    _problem(conn, now, f"Not all that {now['name']} sent could be taken in. " + " ".join(ours_of_theirs[:3]))
+        except (Refused, psycopg.DataError, ValueError, TypeError, OverflowError) as exc:
+            with transaction() as conn:
+                _problem(conn, firm, f"What they answered could not be taken in ({type(exc).__name__}).")
+            return
         if not (ours["more"] or answer.get("more") or answer.get("states")):
             return
+    with transaction() as conn:         # there is more: it is this partner's turn again as soon as the others had theirs
+        conn.execute("UPDATE partner SET last_tried_at = NULL WHERE id = %s", (partner_id,))
+
+
+def _still(firm: dict) -> bool:
+    """Asked once the connection is made, before a byte is sent."""
+    with transaction() as conn:
+        return bool(value(conn, "SELECT 1 FROM partner WHERE id = %s AND token_hash = %s AND state = 'ACTIVE' AND most IS NOT DISTINCT FROM %s AND sharing_allowed()",
+                          (firm["id"], firm["token_hash"], firm["most"])))
 
 
 def _problem(conn: Conn, firm: dict, words: str) -> None:
@@ -1095,14 +1407,14 @@ def answer(conn: Conn, firm: dict, said: dict) -> dict:
     """Serve one call of a partner's `sync`. The caller has opened it, and the connection is up."""
     told = absorb(conn, firm, said)
     conn.execute("UPDATE partner SET last_ok_at = now() WHERE id = %s", (firm["id"],))
-    return outbox(conn, firm) | told
+    return told
 
 
 def watch() -> None:
     """Called often by the worker: queue a call to each partner it is time for, and take away the calls of yesterday."""
     with transaction() as conn:
         conn.execute("DELETE FROM job WHERE kind = 'partner_sync' AND state IN ('DONE', 'FAILED') AND finished_at < now() - interval '1 day'")
-        for r in all_rows(conn, """SELECT id FROM partner p WHERE url <> '' AND (state = 'ACTIVE' OR state = 'WAITING' AND NOT we_invited) AND sharing_allowed()
+        for r in all_rows(conn, """SELECT id FROM partner p WHERE url <> '' AND state = 'ACTIVE' AND sharing_allowed()
                                       AND (last_tried_at IS NULL OR last_tried_at < now() - %s)
                                       AND NOT EXISTS (SELECT 1 FROM job WHERE kind = 'partner_sync' AND state IN ('QUEUED', 'RUNNING') AND payload->>'partner_id' = p.id::text)
                                     ORDER BY last_tried_at NULLS FIRST LIMIT 50""", (EVERY,)):
@@ -1128,7 +1440,7 @@ def _pictures_job(payload: dict) -> None:
             path, note = None, "The stored file no longer matches its hash."
         if path:
             try:
-                with sandbox.run("image", path, {}) as (_, folder):
+                with sandbox.run("image", path, {"ocr": False}) as (_, folder):
                     shown = sandbox.read_output(folder, "display.webp", items.MAX_DISPLAY)
             except sandbox.Unavailable:
                 raise
@@ -1144,8 +1456,10 @@ def _pictures_job(payload: dict) -> None:
                     kept = store.put(conn, received, where=store.POSSIBLES, media_type="image/webp", filename=None, created_by=None)
                 finally:
                     os.unlink(received.path)
-            conn.execute("UPDATE share_file SET shown_id = %s, note = %s WHERE thread_id = %s AND sha256 = %s",
-                         (kept and kept["id"], note or ("" if kept else "No picture could be made of it."), payload["thread_id"], blob["sha256"]))
+            done = conn.execute("UPDATE share_file SET shown_id = %s, note = %s WHERE thread_id = %s AND sha256 = %s",
+                                (kept and kept["id"], note or ("" if kept else "No picture could be made of it."), payload["thread_id"], blob["sha256"])).rowcount
+            if kept and not done:               # declined while it was being read
+                store.delete(conn, kept)
 
 
 __all__ = ["absorb", "answer", "close", "deny", "for_profile", "keep", "listing", "new_profile", "offer", "outbox", "parse", "picture", "place", "preview", "release", "reopen",

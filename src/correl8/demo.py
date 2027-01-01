@@ -485,7 +485,7 @@ def _read_back(analyst, p: dict) -> None:
         raise conflict("The actor could not be found by an identifier, which it should be.")
 
 
-def run(say: Callable[[str], None] = print) -> dict:
+def run(say: Callable[[str], None] = print, sharing_too: bool = False) -> dict:
     if _do(value, "SELECT 1 FROM profile LIMIT 1"):
         raise conflict("The demo runs only on a database with no profiles in it, so that invented material is never mixed with real.")
     say("Making an invented case. Sealed items and reports stay locked for the periods in the rules file.")
@@ -502,7 +502,8 @@ def run(say: Callable[[str], None] = print) -> dict:
     _around_it(analyst, reviewer, p, e)
     say("Claims, analysis, group map and events recorded.")
     files = _reports(analyst, reviewer, p["actor"])
-    _firms(admin, analyst, p)
+    if sharing_too:                 # sharing is off until somebody asks for it, also here
+        _firms(admin, analyst, p)
     _read_back(analyst, p)
     _do(ledger.anchor)
     with transaction() as conn:

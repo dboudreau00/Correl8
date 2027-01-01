@@ -24,7 +24,9 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+import psycopg
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -34,7 +36,7 @@ from correl8.accounts import User
 from correl8.config import settings
 from correl8.db import Conn, all_rows, one, transaction, value
 from correl8.errors import Refused, conflict, invalid, not_found
-from correl8.jsonutil import dumps
+from correl8.jsonutil import bounded, dumps
 
 log = logging.getLogger("correl8.partners")
 #: The address a partner's Correl8 calls. Nothing here asks who is signed in: nobody is.
@@ -122,6 +124,16 @@ class Channel:
 
     def _bound(self, what: str, at: bytes, answers: bytes) -> bytes:
         return b"|".join((b"correl8-partner/1", what.encode(), self.token_hash, at, answers))
+
+
+def _agreed(secret: bytes, mine: X25519PrivateKey, theirs: bytes) -> bytes:
+    """The key a connection has once the two have met: the shared secret and what only the two ends of that meeting can work out. What was
+    pasted to connect opens nothing afterwards, also for somebody who finds it later."""
+    try:
+        shared = mine.exchange(X25519PublicKey.from_public_bytes(theirs))
+    except ValueError:
+        raise invalid("The key exchange of the other side does not add up.") from None
+    return HKDF(algorithm=SHA256(), length=20, salt=secret, info=_PURPOSE + b"/agreed").derive(shared)
 
 
 def _wrap(token: str, secret: bytes) -> tuple[bytes, str]:
@@ -382,38 +394,53 @@ def join(user: User, *, invitation: str, secret: str, name: str = "", most: str 
     _may(user)
     said, raw, most = read_invitation(invitation), read_secret(secret), _most(most)
     line = Channel(said["token"], raw, we_invited=False)
+    once = X25519PrivateKey.generate()
+    mine = once.public_key().public_bytes_raw()
     with transaction() as conn:
         need_allowed(conn)
-        ours = {"name": _need_name(conn), "url": our_url(), "key": signing.current(conn).public.hex()}
-        if said["key"].hex() == ours["key"]:
+        key = signing.current(conn).public
+        ours = {"name": _need_name(conn), "url": our_url(), "key": key.hex(), "once": mine.hex()}
+        if said["key"] == key:
             raise conflict("That invitation was made by this installation. It is for the other firm.")
-        ours["signature"] = signing.sign(conn, _proof(line.token_hash, b"joiner"))[1].hex()
+        # Signed for the one firm that the invitation names, so that a reader of the invitation cannot pass our answer on to somebody else.
+        ours["signature"] = signing.sign(conn, _proof(line.token_hash, b"joiner", key, said["key"], mine))[1].hex()
     answer = ask(said["url"], line, "join", ours)
-    if answer.get("key") != said["key"].hex() or not signing.verifies(said["key"], _hex(answer.get("signature")), _proof(line.token_hash, b"inviter")):
+    theirs, url = _hex(answer.get("once")), str(answer.get("url") or "")
+    proof = _proof(line.token_hash, b"inviter", said["key"], key, mine, theirs, url.encode())
+    if answer.get("key") != said["key"].hex() or not signing.verifies(said["key"], _hex(answer.get("signature")), proof):
         raise conflict("Whoever answered does not hold the key in the invitation, so nothing was connected. Ask the other firm to check the invitation.")
-    sealed, kek_id = _wrap(said["token"], raw)
+    if url != said["url"]:
+        raise conflict("The address in the invitation is not the one the other firm gives for itself, so nothing was connected. Ask them for a new invitation.")
+    sealed, kek_id = _wrap(said["token"], _agreed(raw, once, theirs))
     with transaction() as conn:
-        had = one(conn, "SELECT id, name FROM partner WHERE public_key = %s ORDER BY state = 'ENDED', created_at DESC LIMIT 1 FOR UPDATE", (said["key"],))
-        fields = (_firm(name) if name.strip() else had["name"] if had else said["name"], said["name"],
-                  "ACTIVE" if answer.get("state") == "ACTIVE" else "WAITING", said["url"].rstrip("/"), said["key"], most, everything, line.token_hash, sealed, kek_id, user.id)
+        had = one(conn, "SELECT id, name, confirmed_by FROM partner WHERE public_key = %s ORDER BY state = 'ENDED', created_at DESC LIMIT 1 FOR UPDATE", (said["key"],))
+        # An invitation can come from anybody. Unless somebody here compared this key before, this side waits for a comparison too.
+        known_key = bool(had and had["confirmed_by"])
+        fields = (_firm(name) if name.strip() else had["name"] if had else said["name"], said["name"], "ACTIVE" if known_key else "WAITING",
+                  said["url"].rstrip("/"), said["key"], most, everything, line.token_hash, sealed, kek_id, user.id if known_key else None)
+        # Joining again without choosing anything keeps what was chosen before: a renewed key is not a new choice.
+        if had and not everything and not scope:
+            kept = one(conn, "SELECT everything FROM partner WHERE id = %s", (had["id"],))["everything"]
+            fields = (*fields[:6], kept, *fields[7:])
         if had:
             conn.execute("""UPDATE partner SET name = %s, their_name = %s, state = %s, url = %s, public_key = %s, most = %s, everything = %s, token_hash = %s, sealed = %s, kek_id = %s,
-                                   confirmed_by = %s, confirmed_at = now(), we_invited = false, offered_key = NULL, expires_at = NULL, ended_at = NULL,
-                                   last_ok_at = now(), last_problem = '' WHERE id = %s""", (*fields, had["id"]))
+                                   confirmed_by = %s, confirmed_at = CASE WHEN %s THEN now() END, we_invited = false, offered_key = NULL, expires_at = NULL,
+                                   ended_at = NULL, last_ok_at = now(), last_problem = '' WHERE id = %s""", (*fields, known_key, had["id"]))
             partner_id = had["id"]
         else:
             partner_id = value(conn, """INSERT INTO partner (name, their_name, state, url, public_key, most, everything, token_hash, sealed, kek_id, confirmed_by, confirmed_at,
                                                              we_invited, created_by, last_ok_at)
-                                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now(), false, %s, now()) RETURNING id""", (*fields, user.id))
+                                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, false, %s, now()) RETURNING id""", (*fields, user.id))
         ledger.record(conn, user, "PARTNER_JOINED", "partner", partner_id, name=fields[0], url=fields[3], most=most, everything=everything,
                       fingerprint=signing.fingerprint(said["key"]))
-        choose(conn, user, partner_id, list(scope), fields[0])
+        if not had or everything or scope:
+            choose(conn, user, partner_id, list(scope), fields[0])
         return _again(conn, user, partner_id)
 
 
-def _proof(token_hash: bytes, side: bytes) -> bytes:
-    """What each side signs to show that it holds the key it names, for this connection and no other."""
-    return b"correl8-partner/1|" + side + b"|" + token_hash
+def _proof(token_hash: bytes, side: bytes, *about: bytes) -> bytes:
+    """What a side signs to show that it holds the key it names, for this connection, these two firms and this meeting, and no other."""
+    return b"correl8-partner/1|" + side + b"|" + token_hash + b"".join(b"|%d:" % len(a) + a for a in about)
 
 
 def _hex(text) -> bytes:
@@ -430,8 +457,6 @@ def confirm(conn: Conn, user: User, partner_id, seen: str) -> dict:
     column = "offered_key" if row["offered_key"] else "public_key"
     if row["state"] not in ("WAITING", "ACTIVE", "PAUSED") or row["state"] != "WAITING" and column == "public_key":
         raise conflict("There is nothing to confirm on this connection.")
-    if row["state"] == "WAITING" and not row["we_invited"] and column == "public_key":
-        raise conflict(f"{row['name']} has to confirm this connection. You did your part when you joined.")
     if (seen or "").strip().lower() != fingerprint(row, column):
         raise conflict("The fingerprint changed while you were comparing it. Look at it again.")
     other = one(conn, "SELECT name FROM partner WHERE public_key = %s AND id <> %s AND state <> 'ENDED'", (row[column], row["id"]))
@@ -487,11 +512,11 @@ def end(conn: Conn, user: User, partner_id, reason: str) -> dict:
 
 # -- calling them ----------------------------------------------------------------------------------------------
 
-def ask(url: str, line: Channel, what: str, said: dict) -> dict:
+def ask(url: str, line: Channel, what: str, said: dict, go=None) -> dict:
     """One call, sealed, and its answer opened. `Refused` in words for a person, whatever went wrong."""
     sealed = line.seal(what, dumps(said).encode())
     try:
-        answer = capture.post(url, f"{PREFIX}/{what}", sealed, {"Authorization": f"Bearer {line.token}", "Content-Type": "application/octet-stream"}, LIMIT)
+        answer = capture.post(url, f"{PREFIX}/{what}", sealed, {"Authorization": f"Bearer {line.token}", "Content-Type": "application/octet-stream"}, LIMIT, go=go)
     except capture.Blocked as exc:
         raise conflict(f"The other firm could not be called. {exc}") from None
     except (OSError, TimeoutError, ValueError) as exc:          # http.client's own errors are under ValueError or OSError, the rest below
@@ -502,7 +527,7 @@ def ask(url: str, line: Channel, what: str, said: dict) -> dict:
         raise conflict("Nobody shares at that address. The other firm may have turned sharing off. Ask them.")
     if answer.status == 401:
         raise conflict("The other firm does not know this connection, or has ended it. Ask them, and join again with a new invitation.")
-    if answer.status == 409 and what == "join":
+    if answer.status in (400, 409) and what == "join":
         raise conflict("The other firm did not accept the invitation.", code_of(answer.body))
     if answer.status == 409:
         raise Refused(409, "The other firm has paused this connection, or has not confirmed it yet.", code="waiting")
@@ -510,7 +535,7 @@ def ask(url: str, line: Channel, what: str, said: dict) -> dict:
         raise conflict(f"The other firm's Correl8 answered with an error ({answer.status}). Try again later, or ask them to look at their log.")
     try:
         body, _ = line.open(what, answer.body, answers=sealed[12:24])
-        out = json.loads(body)
+        out = bounded(body)
     except Unfit as exc:
         raise conflict(f"The answer could not be read: {exc}.", ["Check that the secret was copied whole. It goes with one invitation only."]) from None
     except (ValueError, RecursionError):
@@ -546,13 +571,14 @@ def code_of(body: bytes) -> list[str]:
 # -- being called ----------------------------------------------------------------------------------------------
 
 def known(token: str) -> dict | None:
-    """The connection a token belongs to, asked before anything of the call is read. While this firm does not share there is nothing here."""
+    """The connection a token belongs to, asked before anything of the call is read. While this firm does not share there is nothing here, and
+    an invitation that lapsed is a stranger's."""
     with transaction() as conn:
         if not allowed(conn):
             raise Refused(404, "There is nothing at that address.", code="not_found")
         if not 20 <= len(token or "") <= 200:
             return None
-        return one(conn, "SELECT id, name, state, expires_at FROM partner WHERE token_hash = %s", (security.token_hash(token),))
+        return one(conn, "SELECT id, name, state FROM partner WHERE token_hash = %s AND (state <> 'INVITED' OR expires_at > now())", (security.token_hash(token),))
 
 
 def stranger() -> Refused:
@@ -562,21 +588,27 @@ def stranger() -> Refused:
 def opened(conn: Conn, token: str, what: str, sealed: bytes) -> tuple[dict, Channel, dict, bytes]:
     """(the connection, its channel, what was said, the number of the call). The connection is held until the transaction ends, so two
     calls of one partner are served one after the other, and no call is served twice."""
-    row = one(conn, "SELECT * FROM partner WHERE token_hash = %s AND sharing_allowed() FOR NO KEY UPDATE", (security.token_hash(token),))
-    if row is None:
+    seen = one(conn, "SELECT * FROM partner WHERE token_hash = %s AND sharing_allowed()", (security.token_hash(token),))
+    if seen is None:
         raise stranger()
     try:
-        line = channel(row)
-        body, nonce = line.open(what, sealed)
+        line = channel(seen)
+        body, nonce = line.open(what, sealed)       # before anything is held: a call that does not open waits for nobody
     except Unfit as exc:
-        log.warning("a call for the connection %s was not served: %s", row["id"], exc)
+        log.warning("a call for the connection %s was not served: %s", seen["id"], exc)
         raise stranger() from None
+    try:
+        row = one(conn, "SELECT * FROM partner WHERE id = %s AND token_hash = %s FOR NO KEY UPDATE NOWAIT", (seen["id"], seen["token_hash"]))
+    except psycopg.errors.LockNotAvailable:
+        raise Refused(429, "This connection is being served already. Call again in a moment.", code="too_many") from None
+    if row is None:
+        raise stranger()
     conn.execute("DELETE FROM partner_call WHERE at < now() - %s", (dt.timedelta(seconds=3 * SKEW),))
     if value(conn, "INSERT INTO partner_call (partner_id, nonce) VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING 1", (row["id"], nonce)) is None:
         log.warning("a call for the connection %s came twice", row["id"])
         raise stranger()
     try:
-        said = json.loads(body)
+        said = bounded(body)
         if not isinstance(said, dict):
             raise ValueError
     except (ValueError, RecursionError):
@@ -584,39 +616,69 @@ def opened(conn: Conn, token: str, what: str, sealed: bytes) -> tuple[dict, Chan
     return row, line, said, nonce
 
 
-def joined(conn: Conn, row: dict, said: dict) -> dict:
+def again(conn: Conn, partner_id) -> dict:
+    """The connection as it is now, for the second half of a call. It may have been stopped meanwhile."""
+    row = one(conn, "SELECT * FROM partner WHERE id = %s AND state = 'ACTIVE' AND sharing_allowed()", (partner_id,))
+    if row is None:
+        raise conflict("This connection is paused, or nobody has confirmed it yet.")
+    return row
+
+
+def used(conn: Conn, partner_id, nonce: bytes) -> None:
+    conn.execute("INSERT INTO partner_call (partner_id, nonce) VALUES (%s, %s) ON CONFLICT DO NOTHING", (partner_id, nonce))
+
+
+def joined(conn: Conn, row: dict, line: Channel, said: dict) -> dict:
     """The other firm used our invitation. It waits for an administrator here, unless this key was compared before."""
-    key = _hex(said.get("key"))
+    key, theirs = _hex(said.get("key")), _hex(said.get("once"))
     if row["state"] != "INVITED":
         raise conflict("This invitation was used already.")
     if row["expires_at"] and row["expires_at"] < dt.datetime.now(dt.UTC):
         raise conflict("This invitation has lapsed.")
-    if len(key) != 32 or not signing.verifies(key, _hex(said.get("signature")), _proof(bytes(row["token_hash"]), b"joiner")):
-        raise invalid("The key and its proof do not fit.")
     ours = signing.current(conn)
+    if len(key) != 32 or len(theirs) != 32 or not signing.verifies(key, _hex(said.get("signature")), _proof(bytes(row["token_hash"]), b"joiner", key, ours.public, theirs)):
+        raise invalid("The key and its proof do not fit.")
     if key == ours.public:
         raise conflict("An installation cannot join itself.")
     url = said.get("url") or ""
     if not isinstance(url, str) or url and not re.fullmatch(r"https://[^/?#@\s\\]{1,290}", url):
         url = ""
     their_name = " ".join(str(said.get("name") or "").split())[:120]
-    known_key = row["public_key"] is not None and bytes(row["public_key"]) == key and row["confirmed_by"] is not None
+    compared = row["public_key"] is not None and row["confirmed_by"] is not None
+    known_key = compared and bytes(row["public_key"]) == key
     if not known_key and value(conn, "SELECT 1 FROM partner WHERE public_key = %s AND id <> %s AND state <> 'ENDED'", (key, row["id"])):
         raise conflict("This firm is connected already. End that connection first, or renew it.")
     state = "ACTIVE" if known_key else "WAITING"
-    conn.execute("UPDATE partner SET state = %s, url = %s, public_key = %s, their_name = %s, expires_at = NULL, last_ok_at = now() WHERE id = %s",
-                 (state, url, key, their_name, row["id"]))
+    once = X25519PrivateKey.generate()
+    mine, url_of_us = once.public_key().public_bytes_raw(), our_url()
+    sealed, kek_id = _wrap(line.token, _agreed(line.secret, once, theirs))
+    # Another key than the one that was compared does not take its place: it is offered, and waits for a person.
+    column = "offered_key" if compared and not known_key else "public_key"
+    conn.execute(f"""UPDATE partner SET state = %s, url = %s, {column} = %s, their_name = %s, sealed = %s, kek_id = %s, expires_at = NULL, last_ok_at = now()
+                      WHERE id = %s""", (state, url, key, their_name, sealed, kek_id, row["id"]))
     ledger.record(conn, actor(row), "PARTNER_JOINED", "partner", row["id"], name=row["name"], url=url, fingerprint=signing.fingerprint(key), state=state)
     alerts.tell_admins(conn, "PARTNER_JOINED", f"{row['name']} used your invitation. " + (
         "Its key is the one you compared before, so the connection is up." if known_key else
         "Compare the key's fingerprint with them by another way, then confirm it under Sharing, API access."))
-    return {"name": our_name(conn), "key": ours.public.hex(), "state": state, "signature": signing.sign(conn, _proof(bytes(row["token_hash"]), b"inviter"))[1].hex()}
+    proof = _proof(bytes(row["token_hash"]), b"inviter", ours.public, key, theirs, mine, url_of_us.encode())
+    return {"name": our_name(conn), "key": ours.public.hex(), "once": mine.hex(), "url": url_of_us, "signature": signing.sign(conn, proof)[1].hex()}
+
+
+def key_proof(conn: Conn, token_hash: bytes) -> dict:
+    """Sent with every call: that we hold the key we sign with now, for this connection. A statement alone proves it for no one."""
+    key = signing.current(conn).public
+    return {"key": key.hex(), "signature": signing.sign(conn, _proof(token_hash, b"key", key))[1].hex()}
+
+
+def holds(row: dict, proof, key: bytes) -> bool:
+    return isinstance(proof, dict) and _hex(proof.get("key")) == key and signing.verifies(key, _hex(proof.get("signature")), _proof(bytes(row["token_hash"]), b"key", key))
 
 
 def offered(conn: Conn, row: dict, key: bytes) -> None:
-    """They sign with another key than the one that was compared. Nothing signed with it is taken until somebody has."""
-    if row["offered_key"] is not None and bytes(row["offered_key"]) == key:
+    """They sign with another key than the one that was compared. Nothing signed with it is taken until somebody has. One waits at a time."""
+    if row["offered_key"] is not None:
         return
+    row["offered_key"] = key
     conn.execute("UPDATE partner SET offered_key = %s, last_problem = %s WHERE id = %s",
                  (key, "They sign with a new key. Compare its fingerprint with them, then confirm it.", row["id"]))
     ledger.record(conn, actor(row), "PARTNER_KEY_OFFERED", "partner", row["id"], name=row["name"], fingerprint=signing.fingerprint(key), pinned=fingerprint(row))
@@ -630,7 +692,8 @@ def health(conn: Conn) -> tuple[bool, str]:
     rows = all_rows(conn, """SELECT name, url <> '' AS we_call, last_ok_at, last_problem, last_ok_at < now() - interval '1 day' AS silent
                                FROM partner WHERE state = 'ACTIVE' ORDER BY lower(name)""")
     if not rows:
-        return True, "No other firm is connected."
+        paused = value(conn, "SELECT count(*) FROM partner WHERE state = 'PAUSED'")
+        return True, f"No other firm is connected now. Paused: {paused}." if paused else "No other firm is connected."
     bad = [f"{r['name']}: {r['last_problem'] or ('nothing heard for more than a day' if r['silent'] or not r['last_ok_at'] else '')}".rstrip()
            for r in rows if r["last_problem"] and r["we_call"] or r["silent"]]
     return not bad, ". ".join(bad)[:1000] if bad else f"{len(rows)} {'firm is' if len(rows) == 1 else 'firms are'} connected, and each was heard from in the last day."

@@ -2,6 +2,8 @@
 through the real request path of the other, and only the network between them is pretended."""
 from __future__ import annotations
 
+import base64
+import json
 import urllib.parse
 import uuid
 from contextlib import contextmanager
@@ -9,11 +11,12 @@ from contextlib import contextmanager
 import conftest
 import make
 from api import Browser, app
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from correl8 import capture, db, jobs, partners, store
+from correl8 import capture, db, jobs, partners, signing, store
 
 _now: list[Firm] = []           # the firm whose server is running, and below it whoever called
 
@@ -68,6 +71,17 @@ class Firm:
         assert answer.status_code in (200, 204), answer.text
         return answer.json() if answer.content else None
 
+    def heard(self) -> None:
+        """What a worker does a moment after a partner's statements arrive."""
+        with self.here():
+            from correl8 import sharing
+            while True:
+                with db.transaction() as conn:
+                    job = conn.execute("UPDATE job SET state = 'DONE', finished_at = now() WHERE id = (SELECT id FROM job WHERE kind = 'share_heard' AND state = 'QUEUED' ORDER BY created_at LIMIT 1) RETURNING payload").fetchone()
+                if job is None:
+                    return
+                sharing._heard_job(job["payload"])
+
     def work(self) -> None:
         with self.here():
             jobs.run_all()
@@ -87,19 +101,34 @@ class Firm:
         conftest._admin("DROP DATABASE {} WITH (FORCE)", self.database)
 
 
-def _post(url: str, path: str, body: bytes, headers: dict, limit: int, seconds: float = 30) -> capture.Answer:
+def _post(url: str, path: str, body: bytes, headers: dict, limit: int, seconds: float = 30, go=None) -> capture.Answer:
     """What `capture.post` does, without a network: the firm at that address serves the call."""
     firm = next((f for f in FIRMS if f.url == url.rstrip("/")), None)
     if firm is None:
         raise ConnectionRefusedError
+    if go is not None and not go():             # as the real connection asks once it is made
+        raise capture.Blocked("It was stopped here before anything was sent.")
     firm.calls.append((path, body, headers))
-    return serve(firm, path, body, headers)
+    got = serve(firm, path, body, headers)
+    firm.heard()
+    return got
 
 
 def serve(firm: Firm, path: str, body: bytes, headers: dict) -> capture.Answer:
     with firm.here():
         got = TestClient(app(), base_url="https://testserver", raise_server_exceptions=False).post(path, content=body, headers=headers)
     return capture.Answer(got.status_code, {k.lower(): v for k, v in got.headers.items()}, got.content)
+
+
+def join_said(line: partners.Channel, joiner: Firm, invitation: str, name: str | None = None, url=...) -> dict:
+    """What `joiner` would send to accept an invitation, for a test that sends it by hand."""
+    body = invitation.removeprefix("correl8-invite-1.")
+    inviter = bytes.fromhex(json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))["key"])
+    once = X25519PrivateKey.generate().public_key().public_bytes_raw()
+    with joiner.tx() as conn:
+        key = signing.current(conn).public
+        sig = signing.sign(conn, partners._proof(line.token_hash, b"joiner", key, inviter, once))[1]
+    return {"name": name or joiner.name, "url": joiner.url if url is ... else url, "key": key.hex(), "once": once.hex(), "signature": sig.hex()}
 
 
 FIRMS: list[Firm] = []
@@ -125,12 +154,15 @@ def several(monkeypatch, *names: str, closed: tuple = ()):
 
 
 def connect(a: Firm, b: Firm, most: str | None = "AMBER", **chosen) -> tuple[str, str]:
-    """A invites, B joins, A confirms. Gives the id of the connection at each end. Without `scope`, both choose every profile for the other."""
+    """A invites, B joins, both confirm. Gives the id of the connection at each end. Without `scope`, both choose every profile for the other."""
     chosen = chosen or {"everything": True}
     made = a.good("POST", "/partners", "boss", json={"name": b.name, "most": most} | chosen)
     at_b = b.good("POST", "/partners/join", "boss", json={"invitation": made["invitation"], "secret": made["secret"], "most": most, "everything": True})
     at_a = partner(a, made["partner"]["id"])
     a.good("POST", f"/partners/{at_a['id']}/confirm", "boss", json={"fingerprint": at_a["fingerprint"]})
+    at_b = partner(b, at_b["id"])
+    if at_b["state"] == "WAITING":         # whoever joins compares the key too
+        b.good("POST", f"/partners/{at_b['id']}/confirm", "boss", json={"fingerprint": at_b["fingerprint"]})
     b.good("POST", f"/partners/{at_b['id']}/call", "boss")
     b.work()
     a.work()

@@ -65,3 +65,65 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER partner_scope_guarded BEFORE UPDATE ON partner FOR EACH ROW EXECUTE FUNCTION partner_scope_guard();
+
+-- Everything that was ever taken from a partner, and what it became here. Only added to: denying a newer wording later, rewording what was
+-- taken or moving it to another profile does not make it ours to pass on.
+CREATE TABLE share_told (
+  id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  thread_id uuid NOT NULL REFERENCES share_thread,
+  key       text NOT NULL,
+  digest    text NOT NULL,                                 -- of the words that were taken
+  origin    text[] NOT NULL,
+  label     tlp NOT NULL,
+  object_id uuid,                                          -- the alias, account, claim, event or tie it became
+  at        timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ON share_told (thread_id);
+CREATE INDEX ON share_told (object_id);
+CREATE TRIGGER share_told_permanent BEFORE UPDATE OR DELETE ON share_told FOR EACH ROW EXECUTE FUNCTION refuse_change();
+CREATE TRIGGER partner_writes_nothing BEFORE INSERT OR UPDATE OR DELETE ON share_told FOR EACH STATEMENT EXECUTE FUNCTION partner_writes_nothing();
+INSERT INTO share_told (thread_id, key, digest, origin, label, at)
+SELECT thread_id, key, digest, origin, label, decided_at FROM share_decision WHERE decision = 'TAKEN';
+
+-- When the number of things to decide was last worked out. It is done again when the profile has changed since.
+ALTER TABLE share_thread ADD COLUMN counted_at timestamptz NOT NULL DEFAULT now();
+
+-- A number can be moved on by a partner's word, so it is wide enough that nobody uses it up.
+ALTER TABLE share_thread ALTER COLUMN our_number TYPE bigint, ALTER COLUMN delivered TYPE bigint, ALTER COLUMN their_number TYPE bigint;
+ALTER TABLE share_state ALTER COLUMN number TYPE bigint;
+ALTER TABLE share_receipt ALTER COLUMN number TYPE bigint;
+
+-- Every table that hangs on a profile, by whatever way, and not a list somebody has to remember to add to. The sharing tables themselves
+-- and alerts are what serving a partner writes.
+DO $$
+DECLARE
+  t regclass;
+BEGIN
+  FOR t IN WITH RECURSIVE hangs AS (SELECT 'profile'::regclass::oid AS t
+             UNION SELECT c.conrelid FROM pg_constraint c JOIN hangs h ON c.confrelid = h.t WHERE c.contype = 'f')
+           SELECT hangs.t::regclass FROM hangs WHERE NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = hangs.t AND g.tgname = 'partner_writes_nothing')
+             AND hangs.t::regclass::text NOT IN ('alert', 'share_thread', 'share_state', 'share_file', 'first_steps_hidden') LOOP
+    EXECUTE format('CREATE TRIGGER partner_writes_nothing BEFORE INSERT OR UPDATE OR DELETE ON %s FOR EACH STATEMENT EXECUTE FUNCTION partner_writes_nothing()', t);
+  END LOOP;
+END $$;
+
+-- And no statement in our name: what we say is released by a person here.
+CREATE FUNCTION share_state_ours_is_ours() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.ours AND coalesce(current_setting('correl8.partner', true), '') <> '' THEN
+    RAISE EXCEPTION 'nothing is said in our name while a partner is served' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER share_state_ours_is_ours BEFORE INSERT ON share_state FOR EACH ROW EXECUTE FUNCTION share_state_ours_is_ours();
+
+-- Which source group the words of a firm count in here, by the key they are signed with. Written once: an analyst who sets one text
+-- apart does not change where the next one goes.
+CREATE TABLE share_source (
+  fingerprint  text PRIMARY KEY CHECK (length(fingerprint) = 64),
+  origin_group uuid NOT NULL,
+  at           timestamptz NOT NULL DEFAULT now()
+);
+CREATE TRIGGER partner_writes_nothing BEFORE INSERT OR UPDATE OR DELETE ON share_source FOR EACH STATEMENT EXECUTE FUNCTION partner_writes_nothing();
+INSERT INTO share_source (fingerprint, origin_group)
+SELECT DISTINCT ON (o) o, i.origin_group FROM share_receipt r CROSS JOIN LATERAL unnest(r.origin) AS o JOIN item i ON i.id = r.item_id ORDER BY o, i.created_at, i.id;

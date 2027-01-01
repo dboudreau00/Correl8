@@ -59,7 +59,7 @@ _B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 _VALID = {k: re.compile(p) for k, p in {
     "TOX_PK": r"[0-9A-F]{64}", "SESSION_ID": r"05[0-9a-f]{64}", "DISCORD_ID": r"\d{15,20}", "ICQ": r"\d{5,10}",
     "TELEGRAM_ID": r"[\w:-]*\d{4,}", "TELEGRAM_USER": r"[a-z]\w{3,31}", "THREEMA_ID": r"[*A-Z0-9][A-Z0-9]{7}",
-    "JABBER": r"[^\s@]+@[^\s@]+", "EMAIL": r"[^\s@]+@[^\s@]+\.[^\s@]+", "MATRIX_MXID": r"@[^\s:]+:\S+",
+    "JABBER": r"[^\s@]+@[^\s@]+", "EMAIL": r"(?=.{3,320}\Z)[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+", "MATRIX_MXID": r"@[^\s:]+:\S+",
     "SIGNAL_ACI": r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "PHONE": r"\+?\d{7,15}", "PGP_FPR": r"[0-9A-F]{40}|[0-9A-F]{64}",
     "BTC_ADDR": rf"bc1[ac-hj-np-z02-9]{{25,87}}|[13][{_B58}]{{25,34}}", "ETH_ADDR": r"0x[0-9a-fA-F]{40}",
     "XMR_ADDR": rf"[48][{_B58}]{{94}}(?:[{_B58}]{{11}})?", "TRON_ADDR": rf"T[{_B58}]{{33}}",

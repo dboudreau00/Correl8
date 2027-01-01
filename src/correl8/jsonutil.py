@@ -40,6 +40,13 @@ def digest(value) -> bytes:
     return hashlib.sha256(canonical(value)).digest()
 
 
+def bounded(body: bytes, most: int = 60_000):
+    """`json.loads` for what came from outside. A few megabytes of empty brackets become gigabytes of objects, so they are counted first."""
+    if body.count(b"{") + body.count(b"[") > most or body.count(b",") > 6 * most:
+        raise ValueError("too many parts")
+    return json.loads(body)
+
+
 def plain(value):
     """A copy holding only JSON types."""
     return json.loads(dumps(value))

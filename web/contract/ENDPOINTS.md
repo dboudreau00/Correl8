@@ -209,7 +209,7 @@ Off until a master administrator allows it: then `Me.sharing` is true. What a pa
 | POST | `/sharing/{id}/offer` | `{add, drop}`, keys of our entries | |
 | POST | `/sharing/{id}/place` | `{profile_id}` | |
 | POST | `/sharing/{id}/profile` | `{subject_basis, display_name?, classification?, visibility?, keys, number, force?}` | `{profile_id} & ShareTaken`. 409 `duplicate` as for a new profile |
-| POST | `/sharing/{id}/take` | `{keys, number}` | `SharePage & ShareTaken`. 409 when nothing could be added |
+| POST | `/sharing/{id}/take` | `{keys, number, replace?}` | `SharePage & ShareTaken`. `replace: true` only for "Use theirs": without it nothing of ours is written over. 409 when nothing could be added |
 | POST | `/sharing/{id}/deny` | `{keys, reason, number}` | |
 | POST | `/sharing/{id}/undecide` | `{keys}` | |
 | POST | `/sharing/{id}/keep` | `{key, reason, number}`, `key` is one of our entries or `verdict` | |

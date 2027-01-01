@@ -118,7 +118,9 @@ _ITEMS = """SELECT ci.claim_id, ci.role, ci.note, i.id, i.title, i.kind, i.state
 
 
 def _person_tests(conn: Conn, profile_id, claim: dict) -> dict:
-    return {"strong_identifier": value(conn, "SELECT 1 FROM account WHERE profile_id = %s AND strong", (profile_id,)) is not None,
+    # One that rests only on what a partner told us, and that nobody here has judged yet, names nobody.
+    return {"strong_identifier": value(conn, """SELECT 1 FROM account a WHERE a.profile_id = %s AND a.strong AND NOT EXISTS (
+                SELECT 1 FROM share_receipt r JOIN item i ON i.id = r.item_id WHERE r.item_id = a.item_id AND i.state = 'POSSIBLE')""", (profile_id,)) is not None,
             "hypotheses": value(conn, "SELECT count(*) FROM hypothesis WHERE profile_id = %s AND removed_at IS NULL", (profile_id,)),
             "second_review": claim["second_review_by"] is not None}
 

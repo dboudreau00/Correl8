@@ -364,7 +364,7 @@ def test_a_single_field_changes_only_when_it_is_chosen_and_the_old_words_stay_in
     others = [r["key"] for r in _rows(b, tid).values() if r["cells"][0]["to_do"] and r["type"] != "summary"]
     _decide(b, tid, "take", {"keys": others})
     assert b.good("GET", f"/profiles/{pb}")["profile"]["summary"] == "Ours."
-    _decide(b, tid, "take", {"keys": ["summary"]})
+    _decide(b, tid, "take", {"keys": ["summary"], "replace": True})
     assert b.good("GET", f"/profiles/{pb}")["profile"]["summary"] == "Theirs."
     assert b.rows("SELECT 1 FROM ledger WHERE action = 'PROFILE_CHANGED' AND detail::text LIKE '%%was%%'")
 
@@ -536,7 +536,17 @@ def _feed(a, *states, **more) -> dict:
     with a.here():
         from correl8.db import one, transaction
         with transaction() as conn, partners.guarded(conn):
-            return sharing.absorb(conn, one(conn, "SELECT * FROM partner WHERE state = 'ACTIVE'"), {"states": list(states), **more})
+            out = sharing.absorb(conn, one(conn, "SELECT * FROM partner WHERE state = 'ACTIVE'"), {"states": list(states), **more})
+        a.heard()
+        return out
+
+
+def _feed_with_key(a, b, *states) -> dict:
+    """With the proof a partner sends of the key it signs with now."""
+    [row] = a.rows("SELECT token_hash FROM partner WHERE state = 'ACTIVE'")
+    with b.tx() as conn:
+        proof = partners.key_proof(conn, bytes(row["token_hash"]))
+    return _feed(a, *states, proof=proof)
 
 
 def test_a_state_has_to_be_theirs_for_us_new_and_whole(pair):
@@ -567,7 +577,9 @@ def test_a_new_signing_key_waits_for_a_person(pair):
     a, b = pair
     with b.tx() as conn:
         conn.execute("UPDATE signing_key SET retired_at = now()")
-    assert "waits for an administrator" in _feed(a, _forge(b, a))["problems"][0]
+    # A statement alone proves nothing about who holds a key.
+    assert "waits for an administrator" in _feed(a, _forge(b, a))["problems"][0] and firms.partner(a, a.partner)["offered_fingerprint"] is None
+    assert "waits for an administrator" in _feed_with_key(a, b, _forge(b, a))["problems"][0]
     [p] = a.good("GET", "/partners", "boss")["partners"]
     assert p["offered_fingerprint"] == _fp(b) != p["fingerprint"] and a.rows("SELECT 1 FROM share_state") == []
     assert a.rows("SELECT 1 FROM alert WHERE kind = 'PARTNER_KEY'")
