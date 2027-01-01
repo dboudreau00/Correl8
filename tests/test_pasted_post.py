@@ -14,7 +14,7 @@ def good(r, status=200):
 
 
 def new(web, name=None, **more):
-    return web.post("/profiles", json={"kind": "INDIVIDUAL", "display_name": name or f"quartz__{uuid.uuid4().hex[:6]}",
+    return web.post("/profiles", json={"kind": "INDIVIDUAL", "display_name": name or uuid.uuid4().hex[:16],
                                        "subject_basis": "Sells access to networks, in this story."} | more)
 
 
@@ -38,7 +38,7 @@ def test_a_pasted_post_is_kept_and_what_was_read_from_it_rests_on_it(tx):
 
 
 def test_a_post_is_kept_only_with_the_profile_and_not_by_a_viewer(tx):
-    web, name = browser(), f"quartz__{uuid.uuid4().hex[:6]}"
+    web, name = browser(), uuid.uuid4().hex[:16]
     count = "SELECT count(*) FROM item WHERE text_body = %s"
     words = f"A post of its own {uuid.uuid4().hex}"
     error(new(web, name, text=words, identifiers=[{"type": "EMAIL", "value": "not one"}]), 400)
