@@ -115,7 +115,7 @@ def _due_for_deletion() -> None:
                               "then delete them or give a reason to keep them longer.", "due")
         # The original of a dump goes by itself, a linked one's too, so this is said before and not after.
         for r in all_rows(conn, """SELECT i.profile_id, count(*) AS n, min(i.retention_until) AS first FROM item i JOIN blob b ON b.id = i.blob_id
-                                    WHERE i.kind = 'DUMP' AND i.sealed_blob_id IS NULL AND i.purged_at IS NULL AND b.deleted_at IS NULL
+                                    WHERE (i.kind = 'DUMP' OR i.state = 'LINKED') AND i.sealed_blob_id IS NULL AND i.purged_at IS NULL AND b.deleted_at IS NULL
                                       AND i.retention_until <= now() + make_interval(days => %s)
                                     GROUP BY i.profile_id""", (NOTICE,)):
             what = "The original of a dump" if r["n"] == 1 else f"The originals of {r['n']} dumps"

@@ -69,14 +69,13 @@ def item_cards(conn: Conn, rows: list[dict], user: User | None = None) -> list[d
         n, gone = counts[r["id"]], r["purged_at"] is not None
         out.append({
             **{k: r[k] for k in ("id", "profile_id", "parent_id", "kind", "state", "title", "source_url", "relevance", "relevance_reason",
-                                 "classification", "pinned", "processing", "captured_at", "occurred_at", "sealed_at", "purged_at", "created_at")},
+                                 "classification", "pinned", "branding", "processing", "captured_at", "occurred_at", "sealed_at", "purged_at", "created_at")},
             "excerpt": "" if gone else " ".join((r["text_body"] or r["description"])[:600].split())[:240],
             "processing_note": (r["derived"] or {}).get("note", ""),
             "has_image": r["display_blob_id"] is not None and not gone,
             "children": n["children"], "identifiers": n["identifiers"], "sources_shared_with": n["shared"],
-            # A linked dump is on the clock as well: its original goes, and the matches stay.
-            "retention_until": r["retention_until"] if not gone and (r["state"] in ("POSSIBLE", "RULED_OUT") or
-                                                                     r["kind"] == "DUMP" and r["state"] == "LINKED") else None,
+            # What was linked as a dump is on the clock as well: its original goes, and the matches stay.
+            "retention_until": r["retention_until"] if not gone and r["state"] != "SEALED" else None,
             "integrity_failed": r["integrity_failed_at"] is not None, "created_by": person(r["created_by"], r["created_by_name"])})
     return out
 

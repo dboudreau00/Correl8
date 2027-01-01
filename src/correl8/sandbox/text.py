@@ -1,11 +1,15 @@
 """The text inside a document, for search and identifier extraction. Nothing is rendered."""
 from __future__ import annotations
 
+import re
 import zipfile
 
 from correl8.sandbox.common import Unreadable, decode
 
 LIMIT = 2_000_000
+#: The first bytes of the pictures that sandbox/image.py opens, and the start of a Telegram export: one chat, or all of them.
+_PICTURE = re.compile(rb"\x89PNG\r\n|\xff\xd8\xff|GIF8[79]a|RIFF....WEBP|BM.{4}\x00\x00\x00\x00", re.S).match
+_TELEGRAM = re.compile(r'\s*\{(?=.{0,3000}"messages"\s*:\s*\[)(?=.{0,3000}"type"\s*:\s*"(?:\w+_(?:chat|group|supergroup|channel)|saved_messages)")', re.S)
 
 
 def read(path: str, params: dict) -> dict:
@@ -14,16 +18,19 @@ def read(path: str, params: dict) -> dict:
     if head.startswith(b"%PDF"):
         kind, text = "pdf", _pdf(path)
     elif head.startswith(b"PK\x03\x04"):
-        kind, text = "docx", _docx(path)
+        kind, text = ("docx", _docx(path)) if _office(path) else ("zip", "")
     else:
         with open(path, "rb") as f:
             data = f.read(LIMIT * 4)
+        if _PICTURE(data):
+            return {"kind": "binary", "text": "", "looks_like": "IMAGE"}
         if b"\x00" in data[:4096] and data[:2] not in (b"\xff\xfe", b"\xfe\xff"):
-            return {"kind": "binary", "text": ""}
+            return {"kind": "binary", "text": "", "looks_like": None}
         kind, text = "text", decode(data)
         if text.lstrip()[:200].lower().startswith(("<!doctype html", "<html", "<?xml")) or "</div>" in text[:20000]:
             kind, text = "html", strip_html(text)
-    return {"kind": kind, "text": text[:LIMIT].replace("\x00", "")}
+    other = "CHAT" if kind == "text" and _TELEGRAM.match(text[:4000]) else "DUMP" if kind == "zip" else None
+    return {"kind": kind, "text": text[:LIMIT].replace("\x00", ""), "looks_like": other}
 
 
 def strip_html(text: str) -> str:
@@ -46,6 +53,12 @@ def _pdf(path: str) -> str:
         if size > LIMIT:
             break
     return "\n".join(out)
+
+
+def _office(path: str) -> bool:
+    """A document in a ZIP says so inside. Any other ZIP is an archive."""
+    with zipfile.ZipFile(path) as z:
+        return not {"[Content_Types].xml", "word/document.xml"}.isdisjoint(z.namelist())
 
 
 def _docx(path: str) -> str:

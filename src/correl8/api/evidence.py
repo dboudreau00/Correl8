@@ -12,7 +12,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import Field, StringConstraints
 
 from correl8 import crypto, exports, items, store, views
-from correl8.api.core import Body, Fresh, Paged, Signed, Who, ok
+from correl8.api.core import Body, Fresh, Paged, Signed, Who, moment, ok
 from correl8.db import transaction
 from correl8.errors import Refused, conflict
 
@@ -23,6 +23,7 @@ Confidence = Literal["LOW", "MODERATE", "HIGH"]
 Provenance = Literal["PARTY", "OPEN_GROUP", "SEIZED", "DISCLOSED", "LEAKED", "THIRD_PARTY", "UNKNOWN"]
 State = Literal["POSSIBLE", "LINKED", "SEALED", "RULED_OUT"]
 Kind = Literal["IMAGE", "LINK", "CHAT", "DUMP", "DUMP_MATCH", "FILE", "TEXT", "ANALYSIS"]
+Branding = Literal["AVATAR", "LOGO", "BANNER", "THREAD", "ADVERT", "SITE", "OTHER"]
 
 
 #: A space at either end of a password is part of it.
@@ -40,20 +41,23 @@ class Upload(Body):
     provenance_class: Provenance | None = None
     authority: str | None = Field(None, max_length=500)
     password: Password | None = None
+    branding: Branding | None = None
 
 
 class Text(Body):
-    title: str = Field(min_length=1, max_length=300)
+    title: str | None = Field(None, max_length=300)
     body: str = Field(min_length=1, max_length=items.MAX_TEXT)
     occurred_at: dt.datetime | None = None
     written_by_subject: bool = False
     provenance_class: Provenance | None = None
+    source_url: str | None = Field(None, max_length=2000)
 
 
 class Link(Body):
     url: str = Field(max_length=2000)
     title: str | None = Field(None, max_length=300)
     note: str = Field("", max_length=20_000)
+    force: bool = False
 
 
 class Edit(Body):
@@ -63,6 +67,16 @@ class Edit(Body):
     occurred_at: dt.datetime | None = None
     classification: Tlp | None = None
     written_by_subject: bool | None = None
+    branding: Branding | None = None
+    kind: Literal["IMAGE", "CHAT", "DUMP", "FILE"] | None = None
+    provenance_class: Provenance | None = None
+    authority: str | None = Field(None, max_length=500)
+    source_url: str | None = Field(None, max_length=2000)
+
+
+class Move(Body):
+    profile_id: UUID
+    reason: str = Field(max_length=2000)
 
 
 class Judgement(Body):
@@ -134,8 +148,12 @@ def _handed_out(file: BinaryIO, name: str) -> StreamingResponse:
 
 @router.get("/items")
 def listing(ctx: Signed, page: Paged, state: State | None = None, kind: Kind | None = None, profile_id: UUID | None = None,
-            q: Annotated[str | None, Query(max_length=500)] = None, mine: bool = False, expiring: bool = False):
-    return ok(items.listing(ctx.conn, ctx.user, page, state=state, kind=kind, profile_id=profile_id, q=q, mine=mine, expiring=expiring))
+            q: Annotated[str | None, Query(max_length=500)] = None, mine: bool = False, expiring: bool = False,
+            branding: Branding | Literal["any"] | None = None, added_from: Annotated[str | None, Query(max_length=40)] = None,
+            added_to: Annotated[str | None, Query(max_length=40)] = None):
+    return ok(items.listing(ctx.conn, ctx.user, page, state=state, kind=kind, profile_id=profile_id, q=q, mine=mine, expiring=expiring,
+                            branding=branding, added_from=moment(added_from, end=False) if added_from else None,
+                            added_to=moment(added_to, end=True) if added_to else None))
 
 
 @router.post("/profiles/{id}/items/upload")
@@ -173,6 +191,16 @@ def detail(ctx: Signed, id: UUID):
 @router.patch("/items/{id}")
 def edit(ctx: Signed, id: UUID, body: Edit):
     return ok(items.edit(ctx.conn, ctx.user, id, body.model_dump(exclude_unset=True)))
+
+
+@router.get("/items/{id}/processing")
+def processing(ctx: Signed, id: UUID):
+    return ok(items.processing(ctx.conn, ctx.user, id))
+
+
+@router.post("/items/{id}/move")
+def move(ctx: Signed, id: UUID, body: Move):
+    return ok(items.move(ctx.conn, ctx.user, id, body.profile_id, body.reason))
 
 
 @router.post("/items/{id}/state")

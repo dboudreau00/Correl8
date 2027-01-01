@@ -7,6 +7,8 @@ read by somebody who may open both.
 """
 from __future__ import annotations
 
+import datetime as dt
+
 from correl8 import access, claims, ledger
 from correl8.accounts import User
 from correl8.db import Conn, all_rows, one
@@ -265,13 +267,14 @@ def add(conn: Conn, user: User, profile_id, *, type: str, direction: str, other_
     return _one(conn, user, row["id"], home["id"])
 
 
-def _open(conn: Conn, user: User, relationship_id, *, write: bool = False) -> tuple[dict, dict]:
-    """The tie and the profile its claim is on. A suggestion has no claim: it belongs to whichever end the reader may change."""
+def _open(conn: Conn, user: User, relationship_id, *, write: bool = False, also=()) -> tuple[dict, dict]:
+    """The tie and the profile its claim is on. A suggestion has no claim: it belongs to whichever end the reader may change.
+    `also` are profiles to lock with them."""
     row = one(conn, SEEN + " AND r.id = %(id)s", access.params(user, id=relationship_id))
     if row is None:
         raise not_found("That relationship")
     if write:
-        claims.lock_reach(conn, claim_ids=[row["claim_id"]] if row["claim_id"] else (), profile_ids=[i for i in (row["source_id"], row["target_id"]) if i])
+        claims.lock_reach(conn, claim_ids=[row["claim_id"]] if row["claim_id"] else (), profile_ids=[i for i in (row["source_id"], row["target_id"], *also) if i])
         row = one(conn, SEEN + " AND r.id = %(id)s", access.params(user, id=relationship_id))     # again, now that it is ours
         if row is None:
             raise not_found("That relationship")
@@ -292,8 +295,12 @@ def _one(conn: Conn, user: User, relationship_id, profile_id) -> dict:
 
 
 def change(conn: Conn, user: User, relationship_id, changes: dict) -> dict:
-    """`changes` holds only what was sent: role, valid_from, valid_to, and suggested=False, which accepts a suggestion."""
-    row, home = _open(conn, user, relationship_id, write=True)
+    """`changes` holds only what was sent: role, valid_from, valid_to, suggested=False, which accepts a suggestion, and other_id,
+    which joins an end that is only a name to its profile. The claim and its evidence stay. Its grade was given to a name."""
+    joined = changes.get("other_id")
+    if joined:
+        access.open_profile(conn, user, joined)
+    row, home = _open(conn, user, relationship_id, write=True, also=[joined])
     if changes.get("suggested"):
         raise invalid("A relationship cannot be turned back into a suggestion. Remove it instead.")
     now = {k: changes.get(k, row[k]) for k in ("role", "valid_from", "valid_to")}
@@ -303,24 +310,52 @@ def change(conn: Conn, user: User, relationship_id, changes: dict) -> dict:
     accepted = row["suggested"] and changes.get("suggested") is False
     out = row["source_id"] == home["id"]
     far = "target" if out else "source"
+    label, name = row["classification"], row[f"{far}_name"]
+    if joined:
+        other = _joining(conn, user, row, home, far, joined, now["valid_to"])
+        label, name = access.strictest(label, other["classification"]), other["display_name"]
+        row = row | {f"{far}_id": other["id"], f"{far}_kind": other["kind"], f"{far}_display": name}
     said, what = _words(row["type"], out, row[f"{far}_kind"], _name(row, far), now["role"])
     was = {k: row[k] for k, v in now.items() if v != row[k]}
     claim_id = row["claim_id"]
     if accepted:
         claim_id = claims.create(conn, user, home["id"], section="GROUPS", label=said, value_=what, valid_from=now["valid_from"],
-                                 valid_to=now["valid_to"], classification=row["classification"])["id"]
+                                 valid_to=now["valid_to"], classification=label)["id"]
     elif claim_id:
-        if was:             # the grade was given to the role and the dates as they stood
+        if was or joined:             # the grade was given to the role, the dates and the name as they stood
             claims._clear_grade(conn, claim_id)
-            claims.supersede(conn, user, claim_ids=[claim_id], why="the role or the dates of a relationship changed")
-            claims.edit(conn, user, claim_id, value_=what)
-        conn.execute("UPDATE claim SET valid_from = %s, valid_to = %s WHERE id = %s", (now["valid_from"], now["valid_to"], claim_id))
-    conn.execute("UPDATE relationship SET role = %s, valid_from = %s, valid_to = %s, suggested = suggested AND NOT %s, claim_id = %s WHERE id = %s",
-                 (now["role"], now["valid_from"], now["valid_to"], accepted, claim_id, row["id"]))
+            # One reason for every change, and no words of the claim: with the name it had, they would tell those who may not open
+            # the profile it was joined to that there is one.
+            claims.supersede(conn, user, claim_ids=[claim_id], why="a relationship changed")
+            claims.edit(conn, user, claim_id, value_=what, quoted=not joined)
+        conn.execute("UPDATE claim SET valid_from = %s, valid_to = %s, classification = greatest(classification, %s::tlp) WHERE id = %s",
+                     (now["valid_from"], now["valid_to"], label, claim_id))
+    conn.execute(f"""UPDATE relationship SET role = %s, valid_from = %s, valid_to = %s, suggested = suggested AND NOT %s, claim_id = %s,
+                            {far}_id = %s, {far}_name = %s, classification = %s WHERE id = %s""",
+                 (now["role"], now["valid_from"], now["valid_to"], accepted, claim_id, row[f"{far}_id"], name, label, row["id"]))
     ledger.record(conn, user, "RELATIONSHIP_ACCEPTED" if accepted else "RELATIONSHIP_CHANGED", "relationship", row["id"], home["id"],
-                  **{k: now[k] for k in was}, was=was, **({"grade_removed": row["confidence"]} if was and row["confidence"] else {}))
+                  **{k: now[k] for k in was}, was=was, **({"grade_removed": row["confidence"]} if (was or joined) and row["confidence"] else {}),
+                  **({"other": str(joined), "value": row[f"{far}_name"]} if joined else {}))       # `value` is the name it had
     access.touched(conn, home["id"])
     return _one(conn, user, row["id"], home["id"])
+
+
+def _joining(conn: Conn, user: User, row: dict, home: dict, far: str, other_id, ends) -> dict:
+    """The profile that the name at the far end turns out to be, if the tie can have it there."""
+    if row[f"{far}_id"]:
+        raise conflict(f"The other end is {row[f'{far}_display']} already. Remove the relationship and add the right one.")
+    other = access.open_profile(conn, user, other_id)
+    if other["merged_into_id"]:
+        raise conflict("That profile was merged into another one. Choose the one it became.")
+    if other["id"] == home["id"]:
+        raise invalid("A profile cannot have a relationship with itself.")
+    kinds = {far: other["kind"], "source" if far == "target" else "target": home["kind"]}
+    _permit(row["type"], kinds["source"], kinds["target"])
+    ids = {far: other["id"], "source" if far == "target" else "target": home["id"]}
+    if (ends is None or ends >= dt.date.today()) and existing(conn, user, row["type"], (ids["source"], ""), (ids["target"], "")):
+        raise conflict(f"{home['display_name']} and {other['display_name']} have that relationship already. Remove this one, or give one of the "
+                       "two an end date first.")
+    return other
 
 
 def remove(conn: Conn, user: User, relationship_id) -> None:

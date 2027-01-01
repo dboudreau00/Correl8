@@ -9,6 +9,7 @@ still turns into a proper refusal. Routes parse and call a service; the service 
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import hmac
 import ipaddress
@@ -29,7 +30,7 @@ from starlette.exceptions import HTTPException
 from correl8 import access, accounts, outside, store
 from correl8.accounts import User
 from correl8.db import Conn, transaction
-from correl8.errors import Refused
+from correl8.errors import Refused, invalid
 from correl8.jsonutil import dumps
 
 log = logging.getLogger("correl8.api")
@@ -145,6 +146,18 @@ def _window(limit: Annotated[int, Query(ge=1, le=200)] = 50, offset: Annotated[i
 
 
 Paged = Annotated[Window, Depends(_window)]
+
+
+def moment(text: str, *, end: bool) -> dt.datetime:
+    """A day or a time. A day given as the end includes all of it."""
+    try:
+        if len(text) == 10:
+            day = dt.date.fromisoformat(text) + dt.timedelta(days=1 if end else 0)
+            return dt.datetime.combine(day, dt.time(), dt.UTC)
+        at = dt.datetime.fromisoformat(text)
+    except (ValueError, OverflowError):
+        raise invalid("Give dates as 2026-12-09, or as a full time.") from None
+    return at if at.tzinfo else at.replace(tzinfo=dt.UTC)
 
 
 def client_ip(request: Request) -> str:

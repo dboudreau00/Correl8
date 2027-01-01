@@ -66,7 +66,7 @@ def test_things_that_are_not_identifiers(text):
 
 
 def test_the_same_identifier_written_twice_is_one():
-    assert len(ids.extract("Bit_Forge@jabber.example.test\njabber: bit_forge@jabber.example.test")) == 1
+    assert len(ids.extract("Bit_Forge@Jabber.Example.test\njabber: bit_forge@jabber.example.test")) == 1
 
 
 def test_a_url_is_not_also_read_for_what_is_inside_it():

@@ -110,7 +110,7 @@ def test_a_file_is_hashed_stored_read_and_recorded(tx, desk):
     assert {(f["type"], f["strong"]) for f in d["found"]} >= {("TOX_PK", True)}
     assert {"ITEM_ADDED", "ITEM_READ", "ITEM_OPENED"} <= actions(d) and d["custody"][-1]["detail"]["sha256"] == d["sha256"]
     e = error(send(b, p, data), 409, "conflict")
-    assert "Contact page" in e["message"]
+    assert "Contact page" in e["message"] and e["existing"] == {"id": card["id"], "title": "Contact page", "state": "POSSIBLE"}
     r = b.get(f"/items/{card['id']}/download")
     assert r.content == data and r.headers["content-type"] == "application/octet-stream"
     assert r.headers["content-disposition"].startswith("attachment;") and "/" not in d["filename"] and "\u202e" not in d["filename"]
@@ -130,8 +130,11 @@ def test_what_an_upload_has_to_say(desk):
 
 def test_a_link_is_a_reference_and_two_to_one_page_are_one_source(desk):
     b, u, p = desk
-    add = lambda: b.post(f"/profiles/{p['id']}/items/link", json={"url": "https://forum.example.test/t/99", "note": "Sale thread"}).json()  # noqa: E731
-    first, second = add(), add()
+    add = lambda **more: b.post(f"/profiles/{p['id']}/items/link", json={"url": "https://forum.example.test/t/99", "note": "Sale thread"} | more)  # noqa: E731
+    first = add().json()
+    e = error(add(), 409, "conflict")
+    assert e["existing"] == {"id": first["id"], "title": first["title"], "state": "POSSIBLE"}
+    second = add(force=True).json()
     assert first["title"] == "forum.example.test/t/99" and first["processing"] == "DONE" and first["source_url"].endswith("/99")
     assert second["sources_shared_with"] == 1
     error(b.post(f"/profiles/{p['id']}/items/link", json={"url": "file:///etc/passwd"}), 400, "invalid")

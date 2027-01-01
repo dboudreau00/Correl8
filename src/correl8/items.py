@@ -36,7 +36,7 @@ from correl8 import (
     store,
     views,
 )
-from correl8.accounts import User
+from correl8.accounts import TLP, User
 from correl8.db import Conn, Jsonb, all_rows, one, transaction, value
 from correl8.errors import Refused, conflict, invalid, not_found
 from correl8.sandbox.common import clean_name
@@ -139,25 +139,45 @@ def _provenance(kind: str, provenance_class: str | None, authority: str | None) 
         raise invalid("Seized or disclosed material needs the authority it was obtained under, such as a warrant or a case number.")
 
 
-def _refuse_copy(conn: Conn, user: User, profile_id, sha256: bytes) -> None:
-    same = one(conn, """SELECT i.title, i.processing FROM item i JOIN blob b ON b.id = i.blob_id
-                         WHERE b.sha256 = %s AND i.profile_id = %s AND i.purged_at IS NULL AND i.classification <= %s::tlp LIMIT 1""",
-               (sha256, profile_id, user.clearance))
+def _refuse_copy(conn: Conn, user: User, profile_id, sha256: bytes, where: str = "This profile") -> None:
+    """One this reader may not open is not mentioned, and does not stand in the way."""
+    same = one(conn, """SELECT i.id, i.title, i.state, i.processing FROM item i JOIN blob b ON b.id = i.blob_id
+                         WHERE b.sha256 = %s AND i.profile_id = %s AND i.purged_at IS NULL AND i.classification <= %s::tlp
+                         ORDER BY i.state = 'RULED_OUT', i.created_at LIMIT 1""", (sha256, profile_id, user.clearance))
     if same:
-        raise conflict(f"This profile already has that file, as “{same['title']}”. Open it there"
-                       + (" and have it read again." if same["processing"] == "FAILED" else "."))
+        raise _existing(same, f"{where} already has that file", " and have it read again" if same["processing"] == "FAILED" else "")
+
+
+def _refuse_address(conn: Conn, user: User, profile_id, url: str) -> None:
+    same = one(conn, """SELECT id, title, state FROM item WHERE kind = 'LINK' AND source_url = %s AND profile_id = %s AND purged_at IS NULL
+                           AND classification <= %s::tlp ORDER BY state = 'RULED_OUT', created_at LIMIT 1""", (url, profile_id, user.clearance))
+    if same:
+        raise _existing(same, "This profile already has that address")
+
+
+def _existing(same: dict, said: str, then: str = "") -> Refused:
+    """A refusal that names the item there is, which the caller has checked this reader may open."""
+    out = same["state"] == "RULED_OUT"
+    refused = conflict(f"{said}, {'ruled out, ' if out else ''}as “{same['title']}”. Open it there"
+                       + (" and return it to possible if it does belong here." if out else f"{then}."))
+    refused.more = {"existing": {k: same[k] for k in ("id", "title", "state")}}
+    return refused
 
 
 def _take(conn: Conn, user: User, profile_id, received, *, kind: str, title: str, media_type: str, filename: str | None = None,
           classification: str | None = None, source_url: str | None = None, provenance_class: str | None = None,
-          authority: str | None = None, unique: bool = True, blob: dict | None = None, **columns) -> dict:
-    """Store the bytes, then the row, then the ledger entry that holds their hash. `blob` is given when they are stored."""
+          authority: str | None = None, unique: bool = True, blob: dict | None = None, address: str | None = None,
+          **columns) -> dict:
+    """Store the bytes, then the row, then the ledger entry that holds their hash. `blob` is given when they are stored, and
+    `address` when the profile may not have that one yet."""
     _provenance(kind, provenance_class, authority)
     source_url = _link(source_url) if source_url else None
     if classification:
         access.need_clearance(user, classification)
     if unique:
         _refuse_copy(conn, user, profile_id, received.sha256)
+    if address:
+        _refuse_address(conn, user, profile_id, address)
     if not re.fullmatch(r"[\w.+-]{1,80}/[\w.+-]{1,100}", media_type or ""):
         media_type = "application/octet-stream"
     if columns.get("origin", "EXTERNAL") == "EXTERNAL" and _ours(conn, received.sha256, _words(received)):
@@ -166,6 +186,8 @@ def _take(conn: Conn, user: User, profile_id, received, *, kind: str, title: str
     p = access.open_profile(conn, user, profile_id, write=True)
     if unique:
         _refuse_copy(conn, user, profile_id, received.sha256)
+    if address:
+        _refuse_address(conn, user, profile_id, address)
     row = _insert(conn, user, {
         "profile_id": p["id"], "kind": kind, "title": _title(title), "blob_id": blob["id"], "source_url": source_url,
         "classification": access.strictest(classification or p["classification"], p["classification"]),
@@ -203,7 +225,8 @@ def _insert(conn: Conn, actor, columns: dict, blob: dict) -> dict:
                     tuple(Jsonb(v) if isinstance(v, dict) else v for v in columns.values()))
     ledger.record(conn, actor, "ITEM_ADDED", "item", item_id, columns["profile_id"], kind=columns["kind"],
                   sha256=bytes(blob["sha256"]).hex(), size=blob["size"],
-                  **({"from_item": str(columns["parent_id"])} if columns.get("parent_id") else {}))
+                  **({"from_item": str(columns["parent_id"])} if columns.get("parent_id") else {}),
+                  **({"branding": columns["branding"]} if columns.get("branding") else {}))
     return _row(conn, item_id)
 
 
@@ -214,21 +237,30 @@ def _on_the_clock(conn: Conn) -> dt.datetime:
 def add_file(conn: Conn, user: User, profile_id, received, *, kind: str, media_type: str, filename: str | None, title: str | None = None,
              description: str = "", occurred_at: dt.datetime | None = None, source_url: str | None = None,
              classification: str | None = None, provenance_class: str | None = None, authority: str | None = None,
-             password: str | None = None, acquisition: str = "MANUAL_UPLOAD", origin_group=None, blob: dict | None = None) -> dict:
+             password: str | None = None, acquisition: str = "MANUAL_UPLOAD", origin_group=None, blob: dict | None = None,
+             branding: str | None = None) -> dict:
     """A possible, queued to be read. The caller owns `received` and removes it. Gives the item row. `origin_group` is for
     a caller who knows it is the same source as another item, and `blob` for one that has stored the file already."""
     if kind not in TASKS:
         raise invalid("A file is added as an image, a chat, a dump or a file.")
     if password and kind != "DUMP":
         raise invalid("A password is only used to open a dump. Leave it out, or add the file as a dump.")
+    _only_pictures(kind, branding)
     may_add(conn, user, profile_id)
     name = _name(filename)
     row = _take(conn, user, profile_id, received, kind=kind, title=title or name or "Untitled", media_type=media_type, filename=name,
                 classification=classification, source_url=source_url, provenance_class=provenance_class, authority=authority,
                 description=description, occurred_at=_utc(occurred_at), acquisition=acquisition, blob=blob,
-                **({"origin_group": origin_group} if origin_group else {}))
+                **({"origin_group": origin_group} if origin_group else {}), **({"branding": branding} if branding else {}))
     _queue(conn, user, row, password)
+    if not origin_group:
+        _join_page(conn, user, row["id"])
     return row
+
+
+def _only_pictures(kind: str, branding: str | None) -> None:
+    if branding and kind != "IMAGE":
+        raise invalid("Only a picture can show branding. Leave the branding kind out, or add the file as an image.")
 
 
 @contextmanager
@@ -240,38 +272,43 @@ def _bytes(data: bytes):
         os.unlink(received.path)
 
 
-def add_text(conn: Conn, user: User, profile_id, *, title: str, body: str, occurred_at: dt.datetime | None = None,
+def _first_line(text: str) -> str:
+    return next((line.strip()[:80] for line in text.splitlines() if line.strip()), "")
+
+
+def add_text(conn: Conn, user: User, profile_id, *, title: str | None = None, body: str, occurred_at: dt.datetime | None = None,
              written_by_subject: bool = False, provenance_class: str | None = None, authority: str | None = None,
-             classification: str | None = None, source_url: str | None = None, description: str = "", kind: str = "TEXT") -> dict:
-    """Pasted text, kept as a file like everything else. Nothing has to be opened, so it is read at once."""
+             classification: str | None = None, source_url: str | None = None, description: str = "", kind: str = "TEXT", imported: bool = False) -> dict:
+    """Pasted text, kept as a file like everything else. Nothing has to be opened, so it is read at once. Without a title it
+    goes by its first line. `imported` says that it was pasted to start an import."""
     body = body.replace("\x00", "")
     if not body.strip():
         raise invalid("There is no text in it.")
     may_add(conn, user, profile_id, file=False)
     found = _digest(body)
     with _bytes(body.encode("utf-8", "replace")) as received:
-        row = _take(conn, user, profile_id, received, kind=kind, title=title, media_type="text/plain", acquisition="PASTED",
+        row = _take(conn, user, profile_id, received, kind=kind, title=title or _first_line(body), media_type="text/plain", acquisition="PASTED",
                     occurred_at=_utc(occurred_at), written_by_subject=written_by_subject, provenance_class=provenance_class,
                     authority=authority, classification=classification, source_url=source_url, description=description)
-    _keep_reading(conn, row, found)
+    _keep_reading(conn, row, found, imported=imported)
     _join_copies(conn, user, row, found)
+    _join_page(conn, user, row["id"])
     return _row(conn, row["id"])
 
 
-def add_link(conn: Conn, user: User, profile_id, *, url: str, title: str | None = None, note: str = "") -> dict:
-    """The address, the time and the note, as a small JSON record that can be hashed and sealed."""
+def add_link(conn: Conn, user: User, profile_id, *, url: str, title: str | None = None, note: str = "", force: bool = False) -> dict:
+    """The address, the time and the note, as a small JSON record that can be hashed and sealed. `force` adds an address the
+    profile has already, because a page can be worth recording twice."""
     url, now = _link(url), dt.datetime.now(dt.UTC)
     may_add(conn, user, profile_id, file=False)
     parts = urlsplit(url)
     record = json.dumps({"url": url, "captured_at": now.isoformat(), "note": note}, ensure_ascii=False, indent=1)
     with _bytes(record.encode("utf-8", "replace")) as received:
         row = _take(conn, user, profile_id, received, kind="LINK", title=title or f"{parts.hostname}{parts.path}".rstrip("/"),
-                    media_type="application/json", source_url=url, description=note, acquisition="PASTED", captured_at=now)
+                    media_type="application/json", source_url=url, description=note, acquisition="PASTED", captured_at=now,
+                    address=None if force else url)
     _keep_reading(conn, row, _digest(f"{url}\n{note}".strip(), prose=False))
-    same = value(conn, "SELECT origin_group FROM item WHERE kind = 'LINK' AND source_url = %s AND id <> %s ORDER BY created_at LIMIT 1",
-                 (url, row["id"]))
-    if same:                     # two references to one page are one source
-        regroup(conn, user, [row["id"]], same)
+    _join_page(conn, user, row["id"])
     from correl8 import capture
     if capture.enabled():
         jobs.enqueue(conn, "capture_link", {"item_id": str(row["id"])}, user=user, profile_id=row["profile_id"])
@@ -343,19 +380,33 @@ def _copied_from(conn: Conn, item: dict, found: Digest) -> object | None:
 
 def _join_copies(conn: Conn, actor, item: dict, found: Digest) -> None:
     """Count an item that has just been read as one source with what it is a copy of. What came in with it goes along: a dump
-    and its matches, or a link and its captured page. Call it after the ledger row, whose lock lets one writer at a time look,
-    so that two copies arriving together still find each other."""
-    item = one(conn, "SELECT id, profile_id, parent_id, kind, acquisition, blob_id, origin, origin_group FROM item WHERE id = %s", (item["id"],))
+    and its matches, a link and its captured page, or what else there is from that page. Call it after the ledger row, whose
+    lock lets one writer at a time look, so that two copies arriving together still find each other."""
+    item = one(conn, "SELECT id, profile_id, parent_id, kind, acquisition, blob_id, origin, origin_group, source_url FROM item WHERE id = %s", (item["id"],))
     if item["origin"] != "EXTERNAL" or (group := _copied_from(conn, item, found)) is None:
         return
     root = item["parent_id"] or item["id"]
     captured = item["acquisition"] == "LINK_CAPTURE"
     with_it = [r["id"] for r in all_rows(conn, "SELECT id FROM item WHERE origin_group = %s", (item["origin_group"],))]
     strangers = value(conn, """SELECT 1 FROM item WHERE origin_group = %(g)s AND (profile_id <> %(p)s OR NOT (
-                                      id = %(root)s OR parent_id IS NOT DISTINCT FROM %(root)s
+                                      id = %(root)s OR parent_id IS NOT DISTINCT FROM %(root)s OR coalesce(source_url = %(url)s, false)
                                       OR %(captured)s AND (kind = 'LINK' OR acquisition = 'LINK_CAPTURE'))) LIMIT 1""",
-                      {"g": item["origin_group"], "p": item["profile_id"], "root": root, "captured": captured})
+                      {"g": item["origin_group"], "p": item["profile_id"], "root": root, "captured": captured, "url": item["source_url"]})
     regroup(conn, actor, [item["id"]] if strangers else with_it, group)
+
+
+def _join_page(conn: Conn, actor, item_id) -> None:
+    """Two items from one address are one source, whatever each shows of the page. What this one is counted with on its own profile
+    goes along. Call it when the item is new or gets its address, after the ledger row: an analyst may take them apart again."""
+    item = one(conn, "SELECT id, profile_id, parent_id, origin, origin_group, source_url FROM item WHERE id = %s", (item_id,))
+    if item["origin"] != "EXTERNAL" or not item["source_url"]:
+        return
+    groups = [r["origin_group"] for r in all_rows(conn, """
+        SELECT origin_group FROM item WHERE source_url = %(url)s AND id <> %(id)s AND parent_id IS DISTINCT FROM %(id)s AND origin = 'EXTERNAL'
+         ORDER BY profile_id <> %(home)s, created_at, id""", {"url": item["source_url"], "id": item["id"], "home": item["profile_id"]})]
+    if groups and item["origin_group"] not in groups:
+        regroup(conn, actor, [r["id"] for r in all_rows(conn, "SELECT id FROM item WHERE origin_group = %s AND profile_id = %s",
+                                                        (item["origin_group"], item["profile_id"]))], groups[0])
 
 
 def regroup(conn: Conn, actor, item_ids: list, group) -> None:
@@ -383,7 +434,9 @@ def same_source_as(conn: Conn, user: User, item_id, other_id) -> dict:
 # -- reading ---------------------------------------------------------------------------------------------------
 
 def _queue(conn: Conn, user: User, item: dict, password: str | None) -> None:
-    payload = {"item_id": str(item["id"])}
+    """Only the reading asked for last counts, so each has a mark of its own, which the item keeps until it is read."""
+    payload = {"item_id": str(item["id"]), "reading": str(uuid.uuid4())}
+    conn.execute("UPDATE item SET derived = derived || %s WHERE id = %s", (Jsonb({"reading": payload["reading"]}), item["id"]))
     if password:
         # Wrapped like a file key, and erased from the row as soon as the job is over.
         secret, kek_id = crypto.wrap(password.encode(), _PASSWORD)
@@ -397,11 +450,16 @@ def _forget_password(conn: Conn, payload: dict) -> None:
                      (payload["ticket"],))
 
 
+def _overtaken(payload: dict, item: dict) -> bool:
+    """Whether another reading was asked for after this one. It is queued, and what this one found may be gone already."""
+    return payload.get("reading") != item["derived"].get("reading")
+
+
 def _could_not_read(payload: dict, message: str) -> None:
     with transaction() as conn:
         _forget_password(conn, payload)
         item = _pending(conn, payload["item_id"])
-        if item:
+        if item and not _overtaken(payload, item):
             conn.execute("UPDATE item SET processing = 'FAILED', derived = derived || %s WHERE id = %s", (Jsonb({"note": message}), item["id"]))
             ledger.record(conn, ledger.SYSTEM, "ITEM_READ_FAILED", "item", item["id"], item["profile_id"], reason=message)
 
@@ -438,7 +496,7 @@ def read_item(payload: dict) -> None:
 def _read(payload: dict) -> None:
     with transaction() as conn:
         item = one(conn, "SELECT * FROM item WHERE id = %s AND processing = 'PENDING' AND purged_at IS NULL", (payload["item_id"],))
-        if item is None:
+        if item is None or _overtaken(payload, item):
             return _forget_password(conn, payload)
         blob, params, skipped = _evidence(conn, item), {}, []
         if item["kind"] == "DUMP":
@@ -492,10 +550,11 @@ def _save(conn: Conn, payload: dict, item: dict, result: dict, shown: bytes | No
         more = {"image": {k: result[k] for k in ("width", "height", "format", "exif", "ocr_state")}, "dhash": result["dhash"]}
     else:
         text = result["text"]
-        more = {"format": result["kind"]} | ({} if text.strip() else {"note": "No text could be read from it. The file itself is kept."})
+        note = _OTHER_KIND.get(result.get("looks_like")) or ("" if text.strip() else "No text could be read from it. The file itself is kept.")
+        more = {"format": result["kind"], "looks_like": result.get("looks_like")} | ({"note": note} if note else {})
     found = _digest(text)
     item = _pending(conn, item["id"])
-    if item is None:             # another run finished first
+    if item is None or _overtaken(payload, item):             # another run finished first, or it is to be read once more
         raise Rollback
     _forget_password(conn, payload)
     if item["kind"] == "DUMP":
@@ -508,29 +567,45 @@ def _save(conn: Conn, payload: dict, item: dict, result: dict, shown: bytes | No
         if item["kind"] == "CHAT":
             _keep_chat(conn, item["id"], result["messages"])
         elif display:
-            conn.execute("UPDATE item SET display_blob_id = %s WHERE id = %s", (display["id"], item["id"]))
+            conn.execute("UPDATE item SET display_blob_id = %s, dhash = %s WHERE id = %s",
+                         (display["id"], int.from_bytes(bytes.fromhex(result["dhash"]), "big", signed=True), item["id"]))
         _keep_reading(conn, item, found, more)
         made = [(item, found)]
-    ledger.record(conn, ledger.SYSTEM, "ITEM_READ", "item", item["id"], item["profile_id"],
+    ended = item["retention_until"] if item["kind"] in ("IMAGE", "CHAT") and item["state"] == "LINKED" else None
+    if ended:               # it was linked as a dump, and is none
+        conn.execute("UPDATE item SET retention_until = NULL WHERE id = %s", (item["id"],))
+    ledger.record(conn, ledger.SYSTEM, "ITEM_READ", "item", item["id"], item["profile_id"], **({"clock_ended": ended} if ended else {}),
                   **({"matched": result["matched"], "lines": result["lines"], "new_items": len(matches)} if item["kind"] == "DUMP" else {}))
     for row, words in made:
         _join_copies(conn, ledger.SYSTEM, row, words)
+    if item["kind"] == "IMAGE":              # after the ledger row as well, so that two arriving together find each other
+        alerts.shared_branding(conn, item["id"])
 
 
-def _keep_reading(conn: Conn, item: dict, found: Digest, derived: dict | None = None) -> None:
+#: Said of a file whose reader saw that it is something else (sandbox/text.py). Which it is, a person decides.
+_OTHER_KIND = {"IMAGE": "This is a picture. Change its kind to Image to see it.",
+               "CHAT": "This looks like a Telegram export. Change its kind to Chat to read who said what.",
+               "DUMP": "This is an archive. Change its kind to Dump to search the files inside."}
+
+
+def _keep_reading(conn: Conn, item: dict, found: Digest, derived: dict | None = None, imported: bool = False) -> None:
     """Text, identifiers, and the alerts about them."""
     conn.execute("UPDATE item SET text_body = %s, simhash = %s, text_key = %s, derived = %s, processing = 'DONE' WHERE id = %s",
                  (found.text, found.simhash, found.key, Jsonb(derived or {}), item["id"]))
-    _keep_identifiers(conn, item, found.found)
+    _keep_identifiers(conn, item, found.found, imported)
 
 
-def _keep_identifiers(conn: Conn, item: dict, found: list) -> None:
+def _keep_identifiers(conn: Conn, item: dict, found: list, imported: bool = False) -> None:
     if not found:
         return
     with conn.cursor() as cur:
         cur.executemany("""INSERT INTO item_identifier (item_id, type, value, norm, strong) VALUES (%s, %s, %s, %s, %s)
                            ON CONFLICT DO NOTHING""", [(item["id"], f.type, f.value[:2000], f.norm, f.strong) for f in found])
-    strong = {(f.type, f.norm): f.value for f in found if f.strong}
+    _tell_holders(conn, item, {(f.type, f.norm): f.value for f in found if f.strong}, imported)
+
+
+def _tell_holders(conn: Conn, item: dict, strong: dict, imported: bool = False) -> None:
+    """An alert for each of these identifiers, {(type, norm): value}, that another profile holds."""
     if not strong:
         return
     for r in all_rows(conn, """SELECT DISTINCT a.type, a.norm FROM unnest(%s::text[], %s::text[]) AS w(type, norm)
@@ -539,16 +614,17 @@ def _keep_identifiers(conn: Conn, item: dict, found: list) -> None:
                       ([t for t, _ in strong], [n for _, n in strong], item["profile_id"])):
         # Told only to owners cleared for the item: the value, and that it is there at all, come from it.
         alerts.shared_identifier(conn, item["profile_id"], r["type"], r["norm"],
-                                 f"{views.type_label(r['type'])} {strong[r['type'], r['norm']][:24]}", classification=item["classification"])
+                                 f"{views.type_label(r['type'])} {strong[r['type'], r['norm']][:24]}", classification=item["classification"],
+                                 item_id=item["id"], imported=imported)
 
 
 def _keep_chat(conn: Conn, item_id, messages: list[dict]) -> None:
     refs, speakers = {}, {}
     with conn.cursor() as cur, cur.copy(
-            "COPY chat_message (item_id, seq, speaker, speaker_key, sent_at, body, clean, reply_to) FROM STDIN") as copy:
+            "COPY chat_message (item_id, seq, speaker, speaker_key, sent_at, body, clean, reply_to, forwarded_from) FROM STDIN") as copy:
         for m in messages:
             reply = refs.get(str(m["reply"])) if m["reply"] is not None else None
-            copy.write_row((item_id, m["seq"], m["speaker"], m["key"], m["at"], m["body"], m["clean"], reply))
+            copy.write_row((item_id, m["seq"], m["speaker"], m["key"], m["at"], m["body"], m["clean"], reply, m.get("forwarded_from")))
             if m["ref"] is not None:
                 refs[str(m["ref"])] = m["seq"]
             s = speakers.setdefault(m["key"], {"name": m["speaker"], "n": 0, "at": []})
@@ -613,6 +689,8 @@ def _keep_matches(conn: Conn, dump: dict, matches: list[dict]) -> list[tuple[dic
     """One item for each file inside. What comes out of our own output is our own output."""
     made = []
     clock = _on_the_clock(conn)
+    labels = {r["path"]: r["label"] for r in all_rows(conn, """SELECT derived->>'path' AS path, max(classification) AS label FROM item
+                                                                WHERE parent_id = %s AND kind = 'DUMP_MATCH' GROUP BY 1""", (dump["id"],))}
     person = SimpleNamespace(id=dump["created_by"], name=dump["created_by_name"])
     for m in matches:
         found = m["found"]
@@ -620,7 +698,9 @@ def _keep_matches(conn: Conn, dump: dict, matches: list[dict]) -> list[tuple[dic
                    "description": f"{len(m['lines'])} matching rows, for {', '.join(m['needles'])[:500]}", "blob_id": m["blob"]["id"],
                    "acquisition": "EXTRACTED", "captured_at": dump["captured_at"], "occurred_at": dump["occurred_at"],
                    "source_url": dump["source_url"], "provenance_class": dump["provenance_class"], "authority": dump["authority"],
-                   "classification": dump["classification"], "origin": "CORREL8_EXPORT" if m["ours"] else dump["origin"],
+                   # Somebody may have given what was found in this file before a stricter label.
+                   "classification": access.strictest(dump["classification"], labels.get(m["path"], "CLEAR")),
+                   "origin": "CORREL8_EXPORT" if m["ours"] else dump["origin"],
                    "origin_group": dump["origin_group"], "retention_until": clock, "text_body": found.text, "simhash": found.simhash,
                    "text_key": found.key, "derived": {"path": m["path"], "lines": m["lines"]}, "processing": "DONE"}
         row = _insert(conn, person, columns, m["blob"])
@@ -666,18 +746,19 @@ _LOST_SOON = dt.timedelta(days=7)
 
 
 def drop_dump_originals(limit: int = 200) -> int:
-    """For the daily job. An unsealed dump's original goes when its time is up, whatever the dump's state: what matched, the
-    listing and the hash stay. `set_retention` is how somebody keeps one longer, and the owner of a linked one is told a week
-    before. Each is put on record in its own transaction, and then the bytes of everything on record as deleted go."""
+    """For the daily job. An unsealed dump's original goes when its time is up, whatever the dump's state, and so does that of
+    a file that was linked as a dump and is called something else now: what matched, the listing and the hash stay.
+    `set_retention` is how somebody keeps one longer, and the owner of a linked one is told a week before. Each is put on record
+    in its own transaction, and then the bytes of everything on record as deleted go."""
     with transaction() as conn:
         for r in all_rows(conn, """SELECT i.id, i.profile_id, i.retention_until FROM item i JOIN blob b ON b.id = i.blob_id
-                                    WHERE i.kind = 'DUMP' AND i.state = 'LINKED' AND i.purged_at IS NULL AND b.deleted_at IS NULL
+                                    WHERE i.state = 'LINKED' AND i.purged_at IS NULL AND b.deleted_at IS NULL
                                       AND i.retention_until BETWEEN now() AND now() + %s ORDER BY i.retention_until""", (_LOST_SOON,)):
             alerts.tell_owner(conn, r["profile_id"], "RETENTION_DUE", f"The original of a linked dump is deleted after {r['retention_until']:%Y-%m-%d}. "
-                              "What matched stays. Open Evidence to keep the original longer, or seal it.", f"{r['id']}:{r['retention_until']:%Y-%m-%d}")
+                              "What matched stays. Open Evidence to keep the original longer, or seal it.", f"{r['id']}:{r['retention_until']:%Y-%m-%d}", item_id=r["id"])
         due = [r["id"] for r in all_rows(conn, """
             SELECT i.id FROM item i JOIN blob b ON b.id = i.blob_id
-             WHERE i.kind = 'DUMP' AND i.sealed_blob_id IS NULL AND i.purged_at IS NULL AND i.processing <> 'PENDING'
+             WHERE (i.kind = 'DUMP' OR i.state = 'LINKED') AND i.sealed_blob_id IS NULL AND i.purged_at IS NULL AND i.processing <> 'PENDING'
                AND i.retention_until <= now() AND b.deleted_at IS NULL ORDER BY i.retention_until LIMIT %s""", (limit,))]
     done = 0
     for item_id in due:
@@ -696,6 +777,28 @@ def drop_dump_originals(limit: int = 200) -> int:
 
 
 # -- judging ---------------------------------------------------------------------------------------------------
+
+def _dump_clock(conn: Conn, since: dt.datetime) -> dt.datetime:
+    """When the original goes of a file linked before it was called a dump: as if it had been one all along, with a week's notice."""
+    return max(_on_the_clock(conn) - (dt.datetime.now(dt.UTC) - since), dt.datetime.now(dt.UTC) + _LOST_SOON)
+
+
+def _was_dump(conn: Conn, item: dict) -> bool:
+    return value(conn, "SELECT 1 FROM ledger WHERE object_id = %s AND action = 'ITEM_CHANGED' AND detail->'was'->>'kind' = 'DUMP' LIMIT 1",
+                 (item["id"],)) is not None
+
+
+def _still_dump(conn: Conn, item: dict) -> bool:
+    """A dump, or one under another name: it was added as one, and is an archive or has not been read as anything else yet."""
+    return item["kind"] == "DUMP" or item["kind"] in TASKS and (
+        item["processing"] != "DONE" or item["derived"].get("looks_like") == "DUMP") and _was_dump(conn, item)
+
+
+def _may_hold_others(conn: Conn, item: dict) -> bool:
+    """Whether the file may be a collection of other people's data. One that nobody could read yet may be anything."""
+    return item["kind"] in TASKS and (item["kind"] == "DUMP" or item["processing"] != "DONE" or item["kind"] == "FILE" and (
+        item["derived"].get("looks_like") == "DUMP" or _was_dump(conn, item)))
+
 
 _MOVES = {"LINKED": "ITEM_LINKED", "RULED_OUT": "ITEM_RULED_OUT", "POSSIBLE": "ITEM_RETURNED_TO_POSSIBLE"}
 
@@ -718,18 +821,25 @@ def set_state(conn: Conn, user: User, item_id, state: str, *, reason: str, relev
         raise conflict("Sealed evidence cannot go back to possible. Rule it out if it does not concern this actor.")
     elif state == was:
         raise conflict("It is already ruled out." if state == "RULED_OUT" else "It is already a possible.")
-    conn.execute("""UPDATE item SET state = %(state)s, relevance = %(relevance)s, relevance_reason = %(reason)s,
-                           retention_until = CASE WHEN %(state)s = 'SEALED' OR %(state)s = 'LINKED' AND kind <> 'DUMP' THEN NULL
-                                                  ELSE coalesce(retention_until, %(clock)s) END WHERE id = %(id)s""",
-                 {"state": state, "relevance": relevance if asked == "LINKED" else None, "reason": reason.strip(),
-                  "clock": _on_the_clock(conn), "id": item["id"]})
+    if state == "SEALED":
+        until = None
+    elif state != "LINKED" or _still_dump(conn, item):
+        until = item["retention_until"] or _on_the_clock(conn)
+    else:                                   # accepting it once more does not change how long it is kept
+        until = item["retention_until"] if was == "LINKED" else None
+    conn.execute("UPDATE item SET state = %s, relevance = %s, relevance_reason = %s, retention_until = %s WHERE id = %s",
+                 (state, relevance if asked == "LINKED" else None, reason.strip(), until, item["id"]))
     ledger.record(conn, user, _MOVES[asked], "item", item["id"], item["profile_id"], was=was, reason=reason.strip(), relevance=relevance)
     dropped = _judged(conn, user, item["id"], was, state)
     access.touched(conn, item["profile_id"])
-    return {"item": _card(conn, user, item["id"]), "lowered": [r["label"] for r in all_rows(
-        conn, f"""SELECT c.label FROM claim c JOIN profile p ON p.id = c.profile_id
-                   WHERE c.id = ANY(%(ids)s) AND {claims.READABLE} AND {access.VISIBLE} ORDER BY c.label""",
-        claims.readable_params(user, ids=dropped))]}
+    return {"item": _card(conn, user, item["id"]), "lowered": _labels(conn, user, dropped)}
+
+
+def _labels(conn: Conn, user: User, claim_ids: list) -> list[str]:
+    """What those of these claims that this person may read are called."""
+    return [r["label"] for r in all_rows(conn, f"""SELECT c.label FROM claim c JOIN profile p ON p.id = c.profile_id
+                                                    WHERE c.id = ANY(%(ids)s) AND {claims.READABLE} AND {access.VISIBLE} ORDER BY c.label""",
+                                         claims.readable_params(user, ids=claim_ids))]
 
 
 def _judged(conn: Conn, actor, item_id, was: str, state: str) -> list:
@@ -754,8 +864,18 @@ def _comparisons_of(conn: Conn, item_id, who=None) -> list[dict]:
 def _end_comparisons(conn: Conn, actor, item_id, why: str, *, who=None,
                      because: str = "A text it compared is no longer accepted. Run the comparison again.") -> list:
     """A saved comparison is only as good as the texts it read. When one goes, so does the result, and what rested on it."""
+    return _end_saved(conn, actor, _comparisons_of(conn, item_id, who), why, because)
+
+
+def end_parted(conn: Conn, actor, item_ids, why: str) -> list:
+    """The same for those that read one of these for an actor whose words it no longer holds."""
+    from correl8 import style
+    return _end_saved(conn, actor, style.parted(conn, item_ids), why, "Words it read are no longer taken for this actor's. Run the comparison again.")
+
+
+def _end_saved(conn: Conn, actor, saved: list[dict], why: str, because: str) -> list:
     dropped = []
-    for made in _comparisons_of(conn, item_id, who):
+    for made in saved:
         conn.execute("""UPDATE item SET state = 'RULED_OUT', relevance = NULL, retention_until = coalesce(retention_until, %s),
                                relevance_reason = %s WHERE id = %s""", (_on_the_clock(conn), because, made["id"]))
         ledger.record(conn, actor, _MOVES["RULED_OUT"], "item", made["id"], made["profile_id"], was=made["state"], reason=why)
@@ -779,9 +899,13 @@ def seal(conn: Conn, user: User, item_id, *, days: int | None = None, relevance:
     days = least if days is None else days
     if days < least:
         raise invalid(f"Evidence is sealed for at least {least} days here. Choose a longer time.")
-    if item["kind"] == "DUMP" and not accept_third_party_data:
-        raise conflict("Sealing a dump locks everything in it, other people's data included, and nobody can undo that before the lock "
-                       "ends. Seal the matches instead, or confirm that you accept this.")
+    others = _may_hold_others(conn, item)
+    if others and not accept_third_party_data:
+        raise Refused(409, "Sealing a dump locks everything in it, other people's data included, and nobody can undo that before the lock "
+                      "ends. Seal the matches instead, or confirm that you accept this." if item["kind"] == "DUMP" else
+                      "This file is or may be an archive. Sealing locks everything in it, other people's data included, and nobody can undo "
+                      "that before the lock ends. " + ("It has not been read yet: wait until it is" if item["processing"] != "DONE" else
+                      "Change its kind to Dump and seal the matches instead") + ", or confirm that you accept this.", code="third_party_data")
     if item["state"] == "RULED_OUT":
         raise conflict("This item was ruled out. Link it again before you seal it.")
     until = dt.datetime.now(dt.UTC).replace(microsecond=0) + dt.timedelta(days=days)
@@ -799,20 +923,32 @@ def seal(conn: Conn, user: User, item_id, *, days: int | None = None, relevance:
     conn.execute("""UPDATE item SET state = 'SEALED', sealed_blob_id = %s, sealed_at = now(), sealed_by = %s, relevance = %s,
                            relevance_reason = %s, retention_until = NULL WHERE id = %s""", (copy["id"], user.id, relevance, reason, item["id"]))
     ledger.record(conn, user, "ITEM_SEALED", "item", item["id"], item["profile_id"], sha256=bytes(copy["sha256"]).hex(),
-                  until=until.isoformat(), **({"accepted_third_party_data": True} if item["kind"] == "DUMP" else {}))
+                  until=until.isoformat(), **({"accepted_third_party_data": True} if others else {}))
     _judged(conn, user, item["id"], item["state"], "SEALED")
     access.touched(conn, item["profile_id"])
     return _card(conn, user, item["id"])
 
 
+#: What sending null empties. Of anything else, null says nothing.
+_EMPTIED = ("occurred_at", "branding", "provenance_class", "authority", "source_url")
+
+
 def edit(conn: Conn, user: User, item_id, fields: dict) -> dict:
-    """`fields` holds only what was sent."""
-    item = _open_to_judge(conn, user, item_id) if fields.get("classification") else open_item(conn, user, item_id, write=True)
+    """`fields` holds only what was sent. A new `kind` has the file read again."""
+    reaches = any(fields.get(k) for k in ("classification", "kind", "source_url")) or fields.get("written_by_subject") is False
+    item = _open_to_judge(conn, user, item_id) if reaches else open_item(conn, user, item_id, write=True)
     if set(fields) - {"pinned"}:
         _not_purged(item)
-        if item["sealed_blob_id"]:
-            raise conflict("Sealed evidence cannot be changed. It can still be pinned.")
-    fields = {k: v for k, v in fields.items() if k == "occurred_at" or v is not None}
+        if item["sealed_blob_id"] and set(fields) - {"pinned", "branding"}:
+            raise conflict("Sealed evidence cannot be changed. It can still be pinned, and a picture can be given a branding kind.")
+    fields = {k: v for k, v in fields.items() if k in _EMPTIED or v is not None}
+    kind = fields.get("kind", item["kind"])
+    if kind != item["kind"]:
+        _need_rereadable(conn, user, item)
+        if kind != "IMAGE":
+            fields.setdefault("branding", None)
+    _only_pictures(kind, fields.get("branding"))
+    _origin_fields(item, kind, fields)
     if "title" in fields:
         fields["title"] = _title(fields["title"])
     if "occurred_at" in fields:
@@ -825,17 +961,235 @@ def edit(conn: Conn, user: User, item_id, fields: dict) -> dict:
     changed = {k: v for k, v in fields.items() if v != item[k]}
     if not changed:
         return _card(conn, user, item["id"])
-    conn.execute(f"UPDATE item SET {', '.join(f'{k} = %({k})s' for k in changed)} WHERE id = %(id)s", changed | {"id": item["id"]})
+    cleared = _clear_reading(conn, item, kind) if "kind" in changed else {"columns": {}, "matches": []}
+    columns = changed | cleared["columns"]
+    conn.execute(f"UPDATE item SET {', '.join(f'{k} = %({k})s' for k in columns)} WHERE id = %(id)s", columns | {"id": item["id"]})
     if "classification" in changed:
         _label_what_rests_on(conn, item["id"], label)
+    if "kind" in changed:
+        _queue(conn, user, item | changed, None)
+        if cleared["files"]:
+            jobs.enqueue(conn, "remove_files", {}, user=user)
+    told = changed | {k: v for k, v in columns.items() if k == "retention_until" and v != item[k]}
     ledger.record(conn, user, "ITEM_CHANGED", "item", item["id"], item["profile_id"], fields=sorted(changed),
-                  was=_told(item, changed), now=_told(changed, changed))
+                  was=_told(item, told), now=_told(told, told), **({"avatar_cleared": True} if cleared.get("avatar") else {}))
+    for m in cleared["matches"]:
+        ledger.record(conn, user, "ITEM_PURGED", "item", m["id"], m["profile_id"], reason="The dump it was taken from is read as something else now.")
+    if "kind" in changed:
+        _end_comparisons(conn, user, item["id"], "a text it read is being read again",
+                         because="A text it compared is being read again. Run the comparison again.")
+        claims.supersede(conn, user, item_ids=[item["id"], *(m["id"] for m in cleared["matches"])], why="a source is being read again")
+    if changed.get("written_by_subject") is False:
+        end_parted(conn, user, [item["id"]], "a text it read is no longer taken for this actor's")
+    if changed.get("source_url"):
+        _join_page(conn, user, item["id"])
     if "classification" in changed and access.strictest(label, item["classification"]) == label:
         claims.supersede(conn, user, item_ids=[item["id"], *(r["id"] for r in all_rows(
             conn, "SELECT id FROM item WHERE parent_id = %s", (item["id"],)))], why="a source was given a stricter label")
+    if changed.get("branding") and not item["branding"] and "kind" not in changed:        # not each time it is called something else
+        alerts.shared_branding(conn, item["id"])
     if set(changed) - {"pinned"}:
         access.touched(conn, item["profile_id"])
     return _card(conn, user, item["id"])
+
+
+def _origin_fields(item: dict, kind: str, fields: dict) -> None:
+    """How an item was come by, put right. Checked as it would be for a new one."""
+    asked = {"kind", "provenance_class", "authority", "source_url"} & set(fields)
+    if asked and item["kind"] == "ANALYSIS":
+        raise invalid("Correl8 made this itself, so it has no origin to change.")
+    if "authority" in fields:
+        fields["authority"] = (fields["authority"] or "").strip() or None
+    if "source_url" in fields:
+        fields["source_url"] = _link(fields["source_url"]) if fields["source_url"] else None
+        if fields["source_url"] != item["source_url"] and (item["kind"] == "LINK" or item["acquisition"] == "LINK_CAPTURE"):
+            raise conflict("The address is part of what was recorded here. Add the right address as another link.")
+    if asked - {"source_url"}:
+        _provenance(kind, *(fields.get(k, item[k]) for k in ("provenance_class", "authority")))
+
+
+# -- reading it as something else -----------------------------------------------------------------------------
+
+def _need_rereadable(conn: Conn, user: User, item: dict) -> None:
+    """Whether the file may be given another kind: what the old reading made goes, so nothing may rest on it."""
+    if item["kind"] not in TASKS:
+        raise invalid("Only an uploaded file is read by its kind. This one has no other way to be read.")
+    if item["state"] == "RULED_OUT":
+        raise conflict("This file was ruled out. Return it to possible first.")
+    if _evidence(conn, item)["deleted_at"]:
+        raise conflict("The original was deleted under its retention rule, so it cannot be read again. Add the file again.")
+    said = {"claim": "The claim “{}” uses it. Remove it there first.",
+            "indicator": "The behaviour indicator “{}” quotes it. Remove the indicator first.",
+            "event": "The event “{}” uses it. Take it off the event first.",
+            "hypothesis": "It was weighed for the hypothesis “{}”. Take that answer back first.",
+            "speaker": "Somebody has said who “{}” is, or set those words aside. Take that back first.",
+            "match": "The match “{}” was judged. Return it to possible first.",
+            "import": "The group map read from it is still under review. Apply or discard it first."}
+    rests = all_rows(conn, f"""WITH t AS (SELECT * FROM item WHERE %(item)s IN (id, parent_id))
+        SELECT 'claim' AS what, c.label AS name, t.classification <= %(clearance)s::tlp AND {claims.READABLE} AS seen
+          FROM t JOIN claim_item ci ON ci.item_id = t.id JOIN claim c ON c.id = ci.claim_id WHERE c.withdrawn_at IS NULL
+        UNION {_QUOTED}
+        UNION SELECT 'event', e.title, t.classification <= %(clearance)s::tlp AND {events.VISIBLE}
+          FROM t JOIN event_item ei ON ei.item_id = t.id JOIN event e ON e.id = ei.event_id WHERE e.removed_at IS NULL
+        UNION SELECT 'hypothesis', h.statement, t.classification <= %(clearance)s::tlp AND (NOT h.names_person OR 'IDENTITY' = ANY(%(sections)s))
+          FROM t JOIN hypothesis_item x ON x.item_id = t.id JOIN hypothesis h ON h.id = x.hypothesis_id WHERE h.removed_at IS NULL
+        UNION SELECT 'speaker', s.speaker, s.profile_id IS NULL OR EXISTS (SELECT 1 FROM profile p WHERE p.id = s.profile_id AND {access.VISIBLE})
+          FROM chat_speaker s WHERE s.item_id = %(item)s AND (s.profile_id IS NOT NULL OR s.incidental)
+        UNION SELECT 'match', t.title, t.classification <= %(clearance)s::tlp
+          FROM t WHERE t.id <> %(item)s AND (t.state <> 'POSSIBLE' OR t.classification > %(clearance)s::tlp) AND t.purged_at IS NULL
+        UNION {_UNDER_REVIEW}
+        ORDER BY what, name""", claims.readable_params(user, item=item["id"]))
+    _refuse_while(rests, said, "The kind stays as it is, because something rests on how the file was read.")
+
+
+#: The behaviour indicators that quote one of the items `t`.
+_QUOTED = f"""SELECT 'indicator' AS what, d.statement AS name, t.classification <= %(clearance)s::tlp AND {claims.READABLE} AS seen
+          FROM t JOIN indicator_excerpt x ON x.item_id = t.id JOIN indicator d ON d.id = x.indicator_id JOIN claim c ON c.id = d.claim_id
+         WHERE d.removed_at IS NULL"""
+#: The group maps read from one of them that somebody is still deciding on.
+_UNDER_REVIEW = """SELECT 'import', '', t.classification <= %(clearance)s::tlp FROM t JOIN import_batch b ON b.item_id = t.id WHERE b.state = 'REVIEW'"""
+
+
+def _refuse_while(rests: list[dict], said: dict, message: str) -> None:
+    """Refuse while there are `rests`, {what, name, seen}, and name those the reader may open."""
+    if rests:
+        reasons = [said[r["what"]].format(r["name"][:120]) for r in rests if r["seen"]][:20]
+        if not all(r["seen"] for r in rests):
+            reasons.append("Something you cannot open also rests on it. Ask somebody cleared for it to do this.")
+        raise conflict(message, reasons)
+
+
+def _clear_reading(conn: Conn, item: dict, kind: str) -> dict:
+    """Take away what the last reading made, matches nobody judged included. Gives the columns to set on the item itself, the
+    matches that went, whether there are files to remove, and whether it was the profile's picture."""
+    matches = all_rows(conn, f"{views.ITEM} WHERE i.parent_id = %s AND i.purged_at IS NULL ORDER BY i.id FOR NO KEY UPDATE OF i", (item["id"],))
+    files = [{"id": i} for m in matches for i in (m["blob_id"], m["display_blob_id"]) if i] + [{"id": i} for i in (item["display_blob_id"],) if i]
+    for m in matches:
+        # Without its lines, so that the same rows are found again if it turns out a dump after all, and then get its label.
+        _empty(conn, m["id"], {"path": m["derived"].get("path")})
+    _forget_reading(conn, item["id"])
+    for blob in files:
+        store.delete(conn, blob)
+    # A reading that is still queued is dropped when its turn comes, and its password is not needed any more.
+    conn.execute("UPDATE job SET payload = payload - 'secret' - 'kek' WHERE kind = 'read_item' AND payload->>'item_id' = %s", (str(item["id"]),))
+    avatar = value(conn, "UPDATE profile SET avatar_item_id = NULL WHERE avatar_item_id = %s RETURNING 1", (item["id"],))
+    clock = {"retention_until": item["retention_until"] or _dump_clock(conn, item["created_at"])} if kind == "DUMP" else {}
+    return {"matches": matches, "files": bool(files), "avatar": avatar is not None,
+            "columns": clock | {"processing": "PENDING", "text_body": "", "simhash": None, "text_key": None, "dhash": None, "display_blob_id": None,
+                                "derived": Jsonb({})}}
+
+
+def _forget_reading(conn: Conn, item_id) -> None:
+    for table in ("chat_message", "chat_speaker", "item_identifier"):
+        conn.execute(f"DELETE FROM {table} WHERE item_id = %s", (item_id,))
+
+
+def _empty(conn: Conn, item_id, kept: dict) -> None:
+    """Everything read from an item goes, but for `kept`. Title, hash and history stay."""
+    _forget_reading(conn, item_id)
+    conn.execute("""UPDATE item SET purged_at = now(), text_body = '', description = '', simhash = NULL, text_key = NULL, dhash = NULL, derived = %s,
+                           pinned = false WHERE id = %s""", (Jsonb(kept), item_id))
+
+
+# -- to another profile ---------------------------------------------------------------------------------------
+
+def move(conn: Conn, user: User, item_id, profile_id, reason: str) -> dict:
+    """{item, lowered, identifiers_removed}. An item and its matches go to the profile they belong to. Whether they concern that
+    actor has not been judged, so they arrive as possibles, and what rested on them where they were loses them, as that profile
+    loses the identifiers it had from them. Sealed evidence stays."""
+    from correl8 import profiles
+    item = open_item(conn, user, item_id)
+    access.need_writer(user)
+    to = access.open_profile(conn, user, profile_id)
+    if to["id"] == item["profile_id"]:
+        raise invalid("It is on that profile already. Choose another one.")
+    if not reason.strip():
+        raise invalid("Say in a sentence why it belongs there.")
+    ids = [r["id"] for r in all_rows(conn, "SELECT id FROM item WHERE %(i)s IN (id, parent_id)", {"i": item["id"]})]
+    read_by = all_rows(conn, """SELECT s.item_id FROM style_saved s JOIN style_comparison c ON c.id = s.comparison_id
+                                 WHERE c.inputs ?| %s::text[]""", ([str(i) for i in ids],))
+    named = all_rows(conn, "SELECT id FROM claim WHERE profile_id = %s AND section = 'IDENTITY' AND withdrawn_at IS NULL", (item["profile_id"],))
+    claims.lock_reach(conn, claim_ids=[r["id"] for r in named], item_ids=[*ids, *(r["item_id"] for r in read_by)], profile_ids=[to["id"]])
+    item = open_item(conn, user, item_id, write=True)
+    home, to = (access.open_profile(conn, user, i, write=True) for i in (item["profile_id"], to["id"]))
+    moving = all_rows(conn, f"{views.ITEM} WHERE %(i)s IN (i.id, i.parent_id) ORDER BY i.id FOR NO KEY UPDATE OF i", {"i": item["id"]})
+    _need_movable(conn, user, item)
+    if profiles.opens_wider(conn, to, home):
+        raise conflict(f"{home['display_name']} is restricted, and {to['display_name']} is open to more people. Restrict {to['display_name']} to "
+                       "the same people first, or add the file there yourself if its readers may see it.")
+    _refuse_copy(conn, user, to["id"], store.get(conn, item["blob_id"])["sha256"], to["display_name"])
+
+    ids, live = [m["id"] for m in moving], [m for m in moving if not m["purged_at"]]
+    conn.execute("""UPDATE item SET profile_id = %(to)s, classification = greatest(classification, %(label)s::tlp), written_by_subject = false
+                     WHERE id = ANY(%(ids)s)""", {"to": to["id"], "label": to["classification"], "ids": ids})
+    conn.execute("""UPDATE item SET state = 'POSSIBLE', relevance = NULL, relevance_reason = '', retention_until = coalesce(retention_until, %s)
+                     WHERE id = ANY(%s)""", (_on_the_clock(conn), [m["id"] for m in live]))
+    conn.execute("UPDATE import_batch SET profile_id = %s WHERE item_id = ANY(%s)", (to["id"], ids))
+    avatar = value(conn, "UPDATE profile SET avatar_item_id = NULL WHERE id = %s AND avatar_item_id = ANY(%s) RETURNING 1", (home["id"], ids))
+    gone = all_rows(conn, """DELETE FROM account a USING item i WHERE i.id = a.item_id AND a.profile_id = %s AND a.item_id = ANY(%s)
+                             RETURNING a.id, a.type, a.value, a.strong, a.item_id, i.classification""", (home["id"], ids))
+    now = {r["id"]: r for r in all_rows(conn, "SELECT * FROM item WHERE id = ANY(%s)", (ids,))}
+    for m in moving:
+        new = now[m["id"]]
+        changed = [k for k in ("state", "classification", "written_by_subject", "relevance", "retention_until") if new[k] != m[k]]
+        about = {"was": {k: m[k] for k in changed}, "now": {k: new[k] for k in changed}, "reason": reason.strip()}
+        ledger.record(conn, user, "ITEM_MOVED", "item", m["id"], home["id"], new_profile=str(to["id"]), **about,
+                      **({"avatar_cleared": True} if avatar and m["id"] == item["id"] else {}))
+        ledger.record(conn, user, "ITEM_MOVED", "item", m["id"], to["id"], source_profile=str(home["id"]), **about)
+    why, dropped = "a source was moved to another profile", []
+    for m in live:
+        if m["state"] in ACCEPTED:
+            dropped += claims.item_changed(conn, user, m["id"], why, accepted=False)
+            events.recheck(conn, user, [m["id"]])
+            dropped += _end_comparisons(conn, user, m["id"], why)
+    _take_off_claims(conn, user, ids, why)
+    for a in gone:
+        ledger.record(conn, user, "ACCOUNT_REMOVED", "account", a["id"], home["id"], type=a["type"], value=a["value"], item=str(a["item_id"]), reason=why)
+    if any(a["strong"] for a in gone):
+        dropped += claims.recheck_profile(conn, user, home["id"], "a strong identifier was removed", "IDENTITY")
+    for m in moving:
+        if now[m["id"]]["classification"] != m["classification"]:
+            _label_what_rests_on(conn, m["id"], now[m["id"]]["classification"])
+    profiles._drop_stances(conn, user, [home["id"]])
+    claims.supersede(conn, user, item_ids=ids, why=why)
+    for m in all_rows(conn, "SELECT id, profile_id, classification, branding FROM item WHERE id = ANY(%s) ORDER BY id", ([m["id"] for m in live],)):
+        _tell_holders(conn, m, {(r["type"], r["norm"]): r["value"] for r in all_rows(
+            conn, "SELECT type, norm, value FROM item_identifier WHERE item_id = %s AND strong", (m["id"],))})
+        if m["branding"]:
+            alerts.shared_branding(conn, m["id"])
+    for p in (home, to):
+        access.touched(conn, p["id"])
+    return {"item": _card(conn, user, item["id"]), "lowered": _labels(conn, user, list(dict.fromkeys(dropped))),
+            "identifiers_removed": sorted(a["value"] for a in gone if TLP.index(a["classification"]) <= TLP.index(user.clearance))}
+
+
+def _need_movable(conn: Conn, user: User, item: dict) -> None:
+    _not_purged(item)
+    if item["parent_id"]:
+        raise conflict("A dump match moves with its dump. Move the dump instead.")
+    if item["kind"] == "ANALYSIS":
+        raise conflict("Correl8 made this from the material of this profile, so it stays here.")
+    if item["sealed_blob_id"]:
+        raise conflict("Sealed evidence cannot be moved. Rule it out here if it does not concern this actor, then add the file to the other profile.")
+    if item["processing"] == "PENDING":
+        raise conflict("It is being read now. Try again in a minute.")
+    _refuse_while(all_rows(conn, f"""WITH t AS (SELECT * FROM item WHERE %(item)s IN (id, parent_id))
+        {_QUOTED}
+        UNION SELECT 'match', t.title, t.classification <= %(clearance)s::tlp FROM t WHERE t.sealed_blob_id IS NOT NULL AND t.purged_at IS NULL
+        UNION {_UNDER_REVIEW}
+        ORDER BY what, name""", claims.readable_params(user, item=item["id"])),
+        {"indicator": "The behaviour indicator “{}” quotes it. Remove the indicator first.",
+         "match": "The match “{}” was sealed, and sealed evidence cannot be moved.",
+         "import": "The group map read from it is still under review. Apply or discard it first."},
+        "Nothing was moved, because something holds it on this profile.")
+
+
+def _take_off_claims(conn: Conn, user: User, item_ids: list, why: str) -> None:
+    """A claim rests on the material of its own profile, so what has left is no longer under it, accepted or not."""
+    for r in all_rows(conn, """DELETE FROM claim_item ci USING claim c WHERE c.id = ci.claim_id AND ci.item_id = ANY(%s) AND c.withdrawn_at IS NULL
+                                RETURNING ci.claim_id, ci.item_id, ci.role, c.profile_id""", (item_ids,)):
+        claims._clear_review(conn, r["claim_id"])
+        ledger.record(conn, user, "CLAIM_ITEM_REMOVED", "claim", r["claim_id"], r["profile_id"], item=str(r["item_id"]), reason=why)
 
 
 def _told(values: dict, keys) -> dict:
@@ -859,7 +1213,7 @@ def set_retention(conn: Conn, user: User, item_id, until: dt.datetime, reason: s
     item = open_item(conn, user, item_id, write=True)
     _not_purged(item)
     until = _utc(until)
-    if item["state"] == "SEALED" or item["state"] == "LINKED" and item["kind"] != "DUMP":
+    if item["state"] == "SEALED" or item["state"] == "LINKED" and item["kind"] != "DUMP" and not item["retention_until"]:
         raise conflict("Only possibles, ruled-out items and the originals of dumps are on a clock. Linked and sealed evidence is kept.")
     if not reason.strip():
         raise invalid("Say why it is kept until then.")
@@ -886,13 +1240,8 @@ def purge(conn: Conn, user: User, item_ids: list, reason: str) -> dict:
             continue
         gone.append((item, blobs))
     for item, blobs in gone:
-        i = item["id"]
-        for table in ("chat_message", "chat_speaker", "item_identifier"):
-            conn.execute(f"DELETE FROM {table} WHERE item_id = %s", (i,))
         # Which lines were taken says nothing about them, and keeps a new search from bringing them back.
-        kept = {k: item["derived"][k] for k in ("path", "lines") if item["kind"] == "DUMP_MATCH" and k in item["derived"]}
-        conn.execute("""UPDATE item SET purged_at = now(), text_body = '', description = '', simhash = NULL, text_key = NULL, derived = %s,
-                               pinned = false WHERE id = %s""", (Jsonb(kept), i))
+        _empty(conn, item["id"], {k: item["derived"][k] for k in ("path", "lines") if item["kind"] == "DUMP_MATCH" and k in item["derived"]})
         for blob in blobs:
             store.delete(conn, blob)
     for item, _ in gone:
@@ -948,7 +1297,7 @@ def broken(conn: Conn, actor, item_id) -> bool:
         return False
     conn.execute("UPDATE item SET integrity_failed_at = coalesce(integrity_failed_at, now()) WHERE id = %s", (item_id,))
     alerts.tell_owner(conn, item["profile_id"], "INTEGRITY_FAILED", "A file on this profile no longer matches the hash taken when it arrived. "
-                      "Exports of the profile stop until an administrator has looked into it.", str(item_id))
+                      "Exports of the profile stop until an administrator has looked into it.", str(item_id), item_id=item_id)
     alerts.tell_admins(conn, "INTEGRITY_FAILED", f"Stored file of item {item_id} no longer matches the hash taken when it arrived. Check the "
                        "storage server and its access log.", item["profile_id"])
     ledger.record(conn, actor, "ITEM_INTEGRITY_FAILED", "item", item_id, item["profile_id"])
@@ -993,26 +1342,34 @@ def cards(conn: Conn, user: User, where: str, params: dict, page, *, order: str 
                                      for r, card in zip(rows, views.item_cards(conn, rows, user), strict=True)]}
 
 
-def listing(conn: Conn, user: User, page, *, state=None, kind=None, profile_id=None, q=None, mine=False, expiring=False) -> dict:
+def listing(conn: Conn, user: User, page, *, state=None, kind=None, profile_id=None, q=None, mine=False, expiring=False,
+            branding=None, added_from: dt.datetime | None = None, added_to: dt.datetime | None = None) -> dict:
+    """Added from a moment on, and before another."""
     where, params = ["true"], {}
     for name, given in (("state", state), ("kind", kind), ("profile_id", profile_id)):
         if given:
             where.append(f"i.{name} = %(f_{name})s")
             params[f"f_{name}"] = given
+    if branding:
+        where.append("i.branding IS NOT NULL" if branding == "any" else "i.branding = %(f_branding)s")
+        params["f_branding"] = branding
     if q and q.strip():
         where.append("(i.search @@ websearch_to_tsquery('simple', %(q)s) OR i.title ILIKE %(like)s)")
         params |= {"q": q.strip(), "like": "%" + re.sub(r"([\\%_])", r"\\\1", q.strip()) + "%"}
     if mine:
         where.append("i.created_by = %(uid)s")
+    for name, sign, given in (("added_from", ">=", added_from), ("added_to", "<", added_to)):
+        if given:
+            where.append(f"i.created_at {sign} %({name})s")
+            params[name] = given
     if expiring:
-        where.append("(i.state IN ('POSSIBLE', 'RULED_OUT') OR i.kind = 'DUMP' AND i.state = 'LINKED') "
-                     "AND i.retention_until <= now() + interval '14 days'")
+        where.append("i.state <> 'SEALED' AND i.retention_until <= now() + interval '14 days'")
     if expiring or state == "POSSIBLE":
         where.append("i.purged_at IS NULL")
     out = cards(conn, user, " AND ".join(where), params, page, order="i.retention_until, i.id" if expiring else "i.created_at, i.id" if state == "POSSIBLE" else "i.created_at DESC, i.id")
     if out["rows"]:                  # titles and excerpts of evidence are on them, so a page of these is a reading of it
         ledger.record(conn, user, "EVIDENCE_SEARCHED", profile_id=profile_id, shown=len(out["rows"]), total=out["total"],
-                      **{k: v for k, v in (("state", state), ("kind", kind)) if v})
+                      **{k: v for k, v in (("state", state), ("kind", kind), ("branding", branding)) if v})
     return out
 
 
@@ -1031,6 +1388,12 @@ def _found(conn: Conn, user: User, item: dict) -> list[dict]:
     others = views.holders(conn, user, [(r["type"], r["norm"]) for r in rows], other_than=item["profile_id"])
     return [{"type": r["type"], "type_label": views.type_label(r["type"]), "value": r["value"], "norm": r["norm"], "strong": r["strong"],
              "on_profile": r["held"], "also_on": others[r["type"], r["norm"]]} for r in rows]
+
+
+def processing(conn: Conn, user: User, item_id) -> dict:
+    """How far the reader is. Nothing of the evidence is in it, so asking is not put on record as opening the item."""
+    item = open_item(conn, user, item_id)
+    return {"processing": item["processing"], "processing_note": item["derived"].get("note", "")}
 
 
 def detail(conn: Conn, user: User, item_id) -> dict:

@@ -14,7 +14,7 @@ from correl8.config import owner_database_url, settings
 #: Tables the running application may add to but never alter or empty.
 APPEND_ONLY = ("ledger_anchor", "policy_version", "policy_text", "profile_version", "review", "gate_override",
                "declaration", "style_calibration", "style_fingerprint", "style_comparison",
-               "style_saved", "exported_file", "version_holds", "report_holds")
+               "style_saved", "exported_file", "version_holds", "report_holds", "version_offer")
 #: All of a stored file's record that the running application may change.
 BLOB_CHANGES = ("locked_until", "deleted_at", "removed_at")
 
@@ -67,6 +67,8 @@ def _grant(conn: psycopg.Connection, app_url: str) -> None:
     conn.execute(sql.SQL("REVOKE UPDATE ON blob FROM {}").format(r))
     conn.execute(sql.SQL("GRANT UPDATE ({}) ON blob TO {}").format(sql.SQL(", ").join(map(sql.Identifier, BLOB_CHANGES)), r))
     for table in APPEND_ONLY:
+        if conn.execute("SELECT to_regclass(%s)", (table,)).fetchone()[0] is None:       # a later file makes it
+            continue
         conn.execute(sql.SQL("REVOKE UPDATE, DELETE ON {} FROM {}").format(sql.Identifier(table), r))
 
 

@@ -561,12 +561,14 @@ def compare(conn: Conn, user: User, profile_id, other_id) -> dict:
             band = _band(value, known)
             reasons = _reasons(a, b, background, band)
     items = sorted({str(t.item_id) for s in (a, b) for t in s.texts})
+    sides = [{"who": str(i), "item_id": item, "account": account} for i, s in ((p["id"], a), (other["id"], b))
+             for item, account in sorted({(str(t.item_id), t.source) for t in s.texts})]
     access.open_profile(conn, user, p["id"], write=True)
     row = one(conn, """INSERT INTO style_comparison (profile_id, other_id, language, words, other_words, background, score, band, reasons,
-                                                     calibration_id, inputs, created_by)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *""",
+                                                     calibration_id, inputs, sides, created_by)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *""",
               (p["id"], other["id"], language, a.words, b.words, len(background), value, band, Jsonb(reasons),
-               known["id"] if known and value is not None else None, Jsonb(items), user.id))
+               known["id"] if known and value is not None else None, Jsonb(items), Jsonb(sides), user.id))
     for page, against in ((p, other), (other, p)):
         ledger.record(conn, user, "STYLE_COMPARED", "style_comparison", row["id"], page["id"], language=language, band=band, method=METHOD,
                       items=sorted({str(t.item_id) for t in (a if page is p else b).texts}), with_kind=against["kind"])
@@ -576,19 +578,19 @@ def compare(conn: Conn, user: User, profile_id, other_id) -> dict:
 
 def _comparisons(conn: Conn, user: User, rows: list[dict], profile_id) -> list[dict]:
     """StyleComparison read from `profile_id`'s side, without those that name a profile or rest on an item this reader may not
-    open, or on one that was since ruled out or deleted."""
+    open, on one that was since ruled out or deleted, or on words that are no longer taken for those of the actor they were read for."""
     if not rows:
         return []
     far = {r["id"]: r["profile_id"] if str(r["other_id"]) == str(profile_id) else r["other_id"] for r in rows}
     known = views.refs(conn, user, far.values())
-    usable = _usable(conn, user, {i for r in rows for i in r["inputs"]})
+    usable = _theirs(conn, [side for r in rows for side in _sides(r)], user)
     rules = _rules(conn)
     ids = [r["id"] for r in rows]
     saved = {r["comparison_id"]: r["item_id"] for r in all_rows(conn, "SELECT * FROM style_saved WHERE comparison_id = ANY(%s)", (ids,))}
     used = {c["id"]: c for c in all_rows(conn, "SELECT * FROM style_calibration WHERE id = ANY(%s)", ([r["calibration_id"] for r in rows],))}
     out = []
     for r in rows:
-        if far[r["id"]] not in known or not set(r["inputs"]) <= usable:
+        if far[r["id"]] not in known or not _stands(r, usable):
             continue
         flip = far[r["id"]] == r["profile_id"]
         words, other_words = (r["other_words"], r["words"]) if flip else (r["words"], r["other_words"])
@@ -600,16 +602,66 @@ def _comparisons(conn: Conn, user: User, rows: list[dict], profile_id) -> list[d
     return out
 
 
-def _usable(conn: Conn, user: User, item_ids) -> set[str]:
-    return {str(r["id"]) for r in all_rows(conn, f"SELECT i.id FROM item i JOIN profile p ON p.id = i.profile_id WHERE i.id = ANY(%(ids)s::uuid[]) AND {_USABLE}",
-                                           access.params(user, ids=list(item_ids)))} if item_ids else set()
+def _sides(row: dict) -> list[tuple]:
+    """(profile, item, speaker) for all that a comparison read. The speaker is None where it was not written down."""
+    return [(s["who"], s["item_id"], s["account"]) for s in row["sides"]]
+
+
+def _stands(row: dict, usable: set[tuple]) -> bool:
+    """Whether all that a comparison read is among `usable`. What it read for nobody in particular never is."""
+    sides = _sides(row)
+    return set(row["inputs"]) <= {item for _, item, _ in sides} and set(sides) <= usable
+
+
+def _theirs(conn: Conn, wanted, user: User | None = None) -> set[tuple]:
+    """Those of `wanted`, (profile, item, speaker), that are still that actor's words: a text on their page and marked as written
+    by them, or a speaker who is taken for them. Words on a profile that was merged are those of the one it became. With a `user`,
+    only what is accepted as evidence and open to them."""
+    wanted = list(set(wanted))
+    if not wanted:
+        return set()
+    who, items, accounts = (list(x) for x in zip(*wanted, strict=True))
+    p = {"who": who, "items": items, "accounts": accounts}
+    return {(str(r["who"]), str(r["item_id"]), r["account"]) for r in all_rows(conn, f"""
+        WITH RECURSIVE w AS (SELECT * FROM unnest(%(who)s::uuid[], %(items)s::uuid[], %(accounts)s::text[]) AS w(who, item_id, account)),
+             became AS (SELECT who, who AS now FROM w
+                        UNION SELECT b.who, o.merged_into_id FROM became b JOIN profile o ON o.id = b.now WHERE o.merged_into_id IS NOT NULL)
+        SELECT w.* FROM w JOIN item i ON i.id = w.item_id JOIN profile p ON p.id = i.profile_id
+         WHERE {_USABLE if user else "true"} AND (
+               coalesce(w.account, '') = '' AND i.written_by_subject AND i.kind <> 'CHAT'
+               AND i.profile_id IN (SELECT now FROM became b WHERE b.who = w.who)
+            OR EXISTS (SELECT 1 FROM chat_speaker s WHERE s.item_id = i.id AND s.speaker_key = coalesce(w.account, s.speaker_key) AND NOT s.incidental
+                          AND s.profile_id IN (SELECT now FROM became b WHERE b.who = w.who)))""",
+        access.params(user, **p) if user else p)}
+
+
+def signed(conn: Conn, profile_ids) -> set:
+    """Those of these profiles with a typing signature that still rests on their own accepted words, whoever may read them."""
+    prints = all_rows(conn, """SELECT DISTINCT ON (profile_id, language) profile_id, inputs FROM style_fingerprint WHERE profile_id = ANY(%s)
+                                ORDER BY profile_id, language, created_at DESC""", (list(profile_ids),))
+    drawn = [(f["profile_id"], {(str(f["profile_id"]), i["item_id"], i.get("account")) for i in f["inputs"]}) for f in prints]
+    accepted = {str(r["id"]) for r in all_rows(conn, "SELECT id FROM item WHERE id = ANY(%s::uuid[]) AND state IN ('LINKED', 'SEALED')",
+                                                ([item for _, sides in drawn for _, item, _ in sides],))}
+    usable = {side for side in _theirs(conn, [s for _, sides in drawn for s in sides]) if side[1] in accepted}
+    return {who for who, sides in drawn if sides <= usable}
+
+
+def parted(conn: Conn, item_ids) -> list[dict]:
+    """{id, profile_id, state} of the saved comparisons, still accepted, that read one of these items for somebody whose words it no
+    longer holds."""
+    rows = all_rows(conn, """SELECT c.inputs, c.sides, i.id, i.profile_id, i.state FROM style_comparison c JOIN style_saved s ON s.comparison_id = c.id
+                               JOIN item i ON i.id = s.item_id WHERE c.inputs ?| %s::text[] AND i.state IN ('LINKED', 'SEALED') ORDER BY i.id""",
+                    ([str(i) for i in item_ids],))
+    usable = _theirs(conn, [side for r in rows for side in _sides(r)])
+    return [r for r in rows if not _stands(r, usable)]
 
 
 def report(conn: Conn, user: User, profile_id) -> dict:
     p = access.open_profile(conn, user, profile_id)
     prints = all_rows(conn, """SELECT DISTINCT ON (language) * FROM style_fingerprint WHERE profile_id = %s
                                 ORDER BY language, created_at DESC""", (p["id"],))
-    usable = _usable(conn, user, {i["item_id"] for f in prints for i in f["inputs"]})
+    drawn = {f["id"]: {(str(p["id"]), i["item_id"], i.get("account")) for i in f["inputs"]} for f in prints}
+    usable = _theirs(conn, set().union(*drawn.values()), user)
     compared = all_rows(conn, """SELECT * FROM (SELECT DISTINCT ON (least(profile_id, other_id), greatest(profile_id, other_id), language) *
                                    FROM style_comparison WHERE profile_id = %(id)s OR other_id = %(id)s
                                   ORDER BY least(profile_id, other_id), greatest(profile_id, other_id), language, created_at DESC) x
@@ -617,7 +669,7 @@ def report(conn: Conn, user: User, profile_id) -> dict:
     texts = _load(conn, user, [p["id"]])[p["id"]]
     by = {k: sum(len(_WORD.findall(t.body)) for t in v) for k, v in _by_language(texts).items()}
     return {"fingerprints": [{k: f[k] for k in ("id", "language", "words", "messages", "sufficiency", "habits", "rhythm", "created_at")}
-                             for f in sorted(prints, key=lambda f: -f["words"]) if {i["item_id"] for i in f["inputs"]} <= usable],
+                             for f in sorted(prints, key=lambda f: -f["words"]) if drawn[f["id"]] <= usable],
             "comparisons": _comparisons(conn, user, compared, p["id"]),
             "sources": {"items": len({t.item_id for t in texts}), "words": sum(by.values())},
             "calibration": _calibration(_latest(conn, max(by, key=by.get))) if by else None}

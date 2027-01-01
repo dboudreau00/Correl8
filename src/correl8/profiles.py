@@ -638,9 +638,9 @@ def page(conn: Conn, user: User, profile_id) -> dict:
         "gates": gates.evaluate(conn, pid, "ACTOR", user=user),
         "versions": versions.for_profile(conn, user, pid),
         "reports": reports.for_profile(conn, user, pid),
-        "imports": all_rows(conn, """SELECT b.id, b.source, b.created_at FROM import_batch b JOIN item i ON i.id = b.item_id
-                                      WHERE b.profile_id = %s AND b.state = 'REVIEW' AND i.classification <= %s::tlp
-                                      ORDER BY b.created_at DESC""", (pid, user.clearance)),
+        "imports": all_rows(conn, f"""SELECT b.id, b.source, b.created_at FROM import_batch b JOIN item i ON i.id = b.item_id JOIN profile p ON p.id = i.profile_id
+                                       WHERE b.profile_id = %(id)s AND b.state = 'REVIEW' AND i.classification <= %(clearance)s::tlp AND {access.VISIBLE}
+                                       ORDER BY b.created_at DESC""", access.params(user, id=pid)),
         "behaviour": behaviour.indicators(conn, user, pid),
         "ideology": None if (motives := behaviour.motivations(conn, user, pid)) is None else {"motivations": motives},
         "attribution": {"hypotheses": attribution.hypotheses(conn, user, pid), "identity_locked": "IDENTITY" not in user.sections}}
@@ -682,7 +682,7 @@ def _timeline(conn: Conn, user: User, pid) -> list[dict]:
     for i in _item_rows(conn, user, pid):
         if i["state"] != "RULED_OUT" and not i["purged_at"]:
             add(i["occurred_at"] or i["captured_at"], "EVIDENCE", i["title"],
-                f"{LABELS['item_kind'][i['kind']]}, {LABELS['item_state'][i['state']].lower()}", "item", i["id"],
+                f"{LABELS['branding'][i['branding']] if i['branding'] else LABELS['item_kind'][i['kind']]}, {LABELS['item_state'][i['state']].lower()}", "item", i["id"],
                 suggested=i["state"] == "POSSIBLE")
     for a in _account_rows(conn, user, pid):
         label = views.type_label(a["type"])
@@ -713,10 +713,12 @@ def _shown(table: str, alias: str, *conditions: str, join: str = "") -> str:
 _CLEARED, _NOT_SHUT = "x.classification <= %(clearance)s::tlp", "NOT x.sections && %(shut)s::text[]"
 _WITH_CLAIM = f"EXISTS (SELECT 1 FROM claim c WHERE c.id = x.claim_id AND {claims.READABLE})"
 _ONLY_OPEN_ENDS = f"NOT EXISTS (SELECT 1 FROM profile p WHERE p.id IN ({{}}) AND NOT {access.VISIBLE})"
+_CLAIM = _shown("claim", "x", _claim_seen("x"))
 #: What a ledger row can be about, and which of `ids` this reader may open. An alias or an identifier that is gone is not
 #: hidden by this; where it was read from, which its rows name, can still hide it.
 _MAY_OPEN = {
-    "claim": _shown("claim", "x", _claim_seen("x")),
+    # Rows about the claim of a tie hold the name that was at its other end, before that was joined to a profile.
+    "claim": f"""{_CLAIM} AND NOT EXISTS (SELECT 1 FROM relationship r WHERE r.claim_id = x.id AND NOT {_ONLY_OPEN_ENDS.format("r.source_id, r.target_id")})""",
     "item": _shown("item", "x", _CLEARED),
     "event": f"""SELECT x.id FROM event x WHERE x.id = ANY(%(ids)s::uuid[]) AND {_CLEARED} AND (
                     NOT EXISTS (SELECT 1 FROM event_participant ep WHERE ep.event_id = x.id AND ep.profile_id IS NOT NULL)
@@ -732,7 +734,8 @@ _MAY_OPEN = {
     "hypothesis": _shown("hypothesis", "x", "(NOT x.names_person OR 'IDENTITY' = ANY(%(sections)s))"),
     "relationship": f"""SELECT x.id FROM relationship x WHERE x.id = ANY(%(ids)s::uuid[]) AND {_CLEARED}
                            AND (x.claim_id IS NULL OR {_WITH_CLAIM}) AND {_ONLY_OPEN_ENDS.format("x.source_id, x.target_id")}""",
-    "import": _shown("import_batch", "x", "i.classification <= %(clearance)s::tlp", join="JOIN item i ON i.id = x.item_id"),
+    "import": _shown("import_batch", "x", "i.classification <= %(clearance)s::tlp", _ONLY_OPEN_ENDS.format("i.profile_id"),
+                     join="JOIN item i ON i.id = x.item_id"),
     "account": f"""SELECT unnest(%(ids)s::uuid[]) AS id EXCEPT SELECT a.id FROM account a JOIN profile p ON p.id = a.profile_id
                     WHERE a.id = ANY(%(ids)s::uuid[]) AND NOT ({access.VISIBLE} AND {access.ACCOUNT_SEEN})""",
     "alias": f"""SELECT unnest(%(ids)s::uuid[]) AS id EXCEPT SELECT x.id FROM alias x JOIN profile p ON p.id = x.profile_id
@@ -763,8 +766,9 @@ def _closed(conn: Conn, user: User, pairs) -> set[str]:
 
 
 def hidden_claims(conn: Conn, user: User, ids) -> set[str]:
-    """Which of these claims this reader may not open."""
-    return _closed(conn, user, [("claim", i) for i in ids])
+    """Which of these claims this reader may not open. One of a tie with a closed end is on the page without its name, so it is not."""
+    ids = {str(i) for i in ids if i}
+    return ids - {str(r["id"]) for r in all_rows(conn, _CLAIM, claims.readable_params(user, ids=[i for i in ids if _uuid(i)]))}
 
 
 def history(conn: Conn, user: User, profile_id, limit: int = 50, offset: int = 0) -> dict:
@@ -1038,7 +1042,10 @@ def _drop_stances(conn: Conn, user: User, profiles: list) -> None:
 
 def _hold(conn: Conn, *ids) -> None:
     """Lock these profiles and every other one that a move between them can reach, before anything is changed or recorded."""
-    rows = all_rows(conn, "SELECT id, 'claim' AS what FROM claim WHERE profile_id = ANY(%(p)s::uuid[]) UNION ALL SELECT id, 'item' FROM item WHERE profile_id = ANY(%(p)s::uuid[])",
+    rows = all_rows(conn, """SELECT id, 'claim' AS what FROM claim WHERE profile_id = ANY(%(p)s::uuid[])
+                             UNION ALL SELECT id, 'item' FROM item WHERE profile_id = ANY(%(p)s::uuid[])
+                             UNION ALL SELECT s.item_id, 'item' FROM style_saved s JOIN style_comparison c ON c.id = s.comparison_id
+                                        WHERE c.profile_id = ANY(%(p)s::uuid[]) OR c.other_id = ANY(%(p)s::uuid[])""",
                     {"p": [str(i) for i in ids]})
     claims.lock_reach(conn, claim_ids=[r["id"] for r in rows if r["what"] == "claim"], item_ids=[r["id"] for r in rows if r["what"] == "item"],
                       profile_ids=ids)
@@ -1163,6 +1170,7 @@ def _untouched(conn: Conn, m: dict) -> bool:
 
 def undo_merge(conn: Conn, user: User, merge_id) -> None:
     """Moves back exactly the rows the merge recorded, where they are still on the winner."""
+    from correl8 import items as items_mod
     access.need_writer(user)
     access.need_fresh(user)
     m = one(conn, "SELECT * FROM profile_merge WHERE id = %s", (merge_id,))
@@ -1217,6 +1225,7 @@ def undo_merge(conn: Conn, user: User, merge_id) -> None:
     both = value(conn, "SELECT 1 FROM profile_version WHERE profile_id = %s AND number > %s LIMIT 1", (winner["id"], moved["winner"].get("version", 0)))
     claims.supersede(conn, user, claim_ids=moved["claim"], item_ids=items, profile_id=winner["id"] if both else None, why="a merge was undone")
     _drop_stances(conn, user, [winner["id"], loser["id"]])
+    items_mod.end_parted(conn, user, [*items, *(i for i, _ in moved["speaker"])], "a merge was undone")
     # The label goes back down only if nothing was written under the higher one since.
     if untouched:
         before = moved["winner"]
@@ -1234,6 +1243,7 @@ def undo_merge(conn: Conn, user: User, merge_id) -> None:
 def split(conn: Conn, user: User, profile_id, *, display_name: str, subject_basis: str, alias_ids=(), account_ids=(), item_ids=(),
           claim_ids=()) -> dict:
     """The chosen rows move to a new profile with the same label, visibility, owner and access as the one they left."""
+    from correl8 import items as items_mod
     access.need_writer(user)
     access.need_fresh(user)
     access.open_profile(conn, user, profile_id)
@@ -1279,6 +1289,7 @@ def split(conn: Conn, user: User, profile_id, *, display_name: str, subject_basi
     # A finished report said all of this about the old profile, names and identifiers included.
     claims.supersede(conn, user, claim_ids=move["claims"], item_ids=items, profile_id=source["id"], why="part of the profile was split off")
     _drop_stances(conn, user, [source["id"], new])
+    items_mod.end_parted(conn, user, items, "a text it read was split off")
     ledger.record(conn, user, "PROFILE_SPLIT", "profile", source["id"], source["id"], new_profile=new)
     ledger.record(conn, user, "PROFILE_CREATED", "profile", new, new, source_profile=source["id"], kind=source["kind"],
                   classification=source["classification"], visibility=source["visibility"])

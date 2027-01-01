@@ -211,7 +211,9 @@ def lock_reach(conn: Conn, *, claim_ids=(), item_ids=(), event_ids=(), profile_i
                         UNION SELECT profile_id FROM claim WHERE id = ANY(%(c)s::uuid[])
                         UNION SELECT profile_id FROM item WHERE id = ANY(%(i)s::uuid[])
                         UNION SELECT profile_id FROM event_participant WHERE event_id = ANY(%(e)s::uuid[])
-                        UNION SELECT profile_id FROM profile_version WHERE version_ids(content) && %(held)s::text[])
+                        UNION SELECT profile_id FROM profile_version WHERE version_ids(content) && %(held)s::text[]
+                        UNION SELECT r.profile_id FROM report r JOIN report_holds h ON h.report_id = r.id
+                               WHERE r.type = 'CUSTOM' AND h.object_id = ANY(%(i)s::uuid[]))
                      ORDER BY id FOR NO KEY UPDATE""",
                  {"p": [str(i) for i in profile_ids], "c": list(claim_ids), "i": items, "e": list(event_ids),
                   "held": [*claim_ids, *items, *event_ids]})
@@ -248,13 +250,18 @@ def _end(conn: Conn, actor, ids: list, why: str, *, says: list[dict] | None = No
                         ([str(i) for i in ids], says is None, [Jsonb(x) for x in says or []])) if ids else []
     if profile_id:
         versions += all_rows(conn, "SELECT id, profile_id, purpose FROM profile_version WHERE profile_id = %s", (profile_id,))
-    if not versions:
+    # A custom report can also hold an item its version says nothing about. Only that report falls, and the profile stays finished.
+    holding = all_rows(conn, """SELECT DISTINCT r.id, r.profile_id FROM report r JOIN report_holds h ON h.report_id = r.id
+                                 WHERE r.type = 'CUSTOM' AND r.superseded_at IS NULL AND h.object_id = ANY(%s::uuid[])""",
+                       ([str(i) for i in ids],)) if ids and says is None else []
+    if not versions and not holding:
         return
     finished = sorted({v["profile_id"] for v in versions if v["purpose"] != "WORKING"})
-    conn.execute("SELECT 1 FROM profile WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (sorted({v["profile_id"] for v in versions}),))
-    reports = all_rows(conn, """UPDATE report SET superseded_at = now(), superseded_reason = %s
-                                 WHERE version_id = ANY(%s) AND superseded_at IS NULL RETURNING id, profile_id""",
-                       (said, [v["id"] for v in versions]))
+    conn.execute("SELECT 1 FROM profile WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (sorted({x["profile_id"] for x in versions + holding}),))
+    reports = [r for column, those, words in (("version_id", versions, said), ("id", holding, "Something in this report changed."))
+               for r in all_rows(conn, f"""UPDATE report SET superseded_at = now(), superseded_reason = %s
+                                            WHERE {column} = ANY(%s) AND superseded_at IS NULL RETURNING id, profile_id""",
+                                 (words, [x["id"] for x in those]))]
     reopened = [r["id"] for r in all_rows(conn, """UPDATE profile SET work_state = 'REOPENED', updated_at = now()
                                                     WHERE id = ANY(%s) AND work_state IN ('COMPLETE', 'IN_REVIEW') RETURNING id""", (finished,))]
     for r in reports:
@@ -409,9 +416,10 @@ def confirm_current(conn: Conn, user: User, claim_id) -> None:
 
 
 def edit(conn: Conn, user: User, claim_id, *, label: str | None = None, value_: str | None = None, stance=UNSET,
-         key_judgement: bool | None = None, contradiction_note=UNSET, alone: bool = False) -> None:
+         key_judgement: bool | None = None, contradiction_note=UNSET, alone: bool = False, quoted: bool = True) -> None:
     """Changing what a claim says clears its grade: the old grade was given to different words. None empties the stance or
-    the note. `alone` says it was asked for on the claim itself, and not by the relationship it belongs to."""
+    the note. `alone` says it was asked for on the claim itself, and not by the relationship it belongs to. Without `quoted` the
+    ledger says that it changed, and not from what to what."""
     c = open_claim(conn, user, claim_id)
     now = {"label": c["label"] if label is None else label.strip(), "value": c["value"] if value_ is None else value_.strip(),
            "stance": c["stance"] if stance is UNSET else stance,
@@ -433,7 +441,7 @@ def edit(conn: Conn, user: User, claim_id, *, label: str | None = None, value_: 
     conn.execute("""UPDATE claim SET label = %(label)s, value = %(value)s, stance = %(stance)s, key_judgement = %(key_judgement)s,
                            contradiction_note = %(contradiction_note)s WHERE id = %(id)s""", now | {"id": claim_id})
     kept = lambda row: {k: on_record(c["section"], row[k]) if k in ("label", "value", "contradiction_note") else row[k] for k in changed}  # noqa: E731
-    ledger.record(conn, user, "CLAIM_CHANGED", "claim", claim_id, c["profile_id"], reworded=reworded, was=kept(c), now=kept(now))
+    ledger.record(conn, user, "CLAIM_CHANGED", "claim", claim_id, c["profile_id"], reworded=reworded, **({"was": kept(c), "now": kept(now)} if quoted else {}))
     recheck(conn, user, [claim_id], "it was edited")
     if "contradiction_note" in changed and _loaded(conn, claim_id)["has_open_contradiction"]:
         supersede(conn, user, claim_ids=[claim_id], why="a contradiction is open again")
@@ -526,7 +534,8 @@ def recheck(conn: Conn, actor, claim_ids: list, why: str) -> list:
     return dropped
 
 
-def recheck_profile(conn: Conn, actor, profile_id, why: str, section: str | None = None) -> None:
+def recheck_profile(conn: Conn, actor, profile_id, why: str, section: str | None = None) -> list:
+    """The claims that dropped."""
     ids = [r["id"] for r in all_rows(conn, "SELECT id FROM claim WHERE profile_id = %s AND confidence IS NOT NULL AND withdrawn_at IS NULL "
                                      "AND (%s::text IS NULL OR section = %s)", (profile_id, section, section))]
-    recheck(conn, actor, ids, why)
+    return recheck(conn, actor, ids, why)

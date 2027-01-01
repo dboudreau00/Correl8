@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from correl8 import access, ledger, views
+from correl8 import access, branding, ledger, views
 from correl8.accounts import User
 from correl8.db import Conn, Jsonb, all_rows, one, value
 from correl8.errors import conflict, invalid, not_found
@@ -179,7 +179,8 @@ def compare(conn: Conn, user: User, a_id, b_id) -> dict:
                                   AND i.classification <= %(clearance)s::tlp AND j.classification <= %(clearance)s::tlp
                                   AND i.purged_at IS NULL AND j.purged_at IS NULL ORDER BY i.created_at, j.created_at LIMIT 50""",
                      access.params(user, a=a_id, b=b_id))
-    wanted = [p[k] for p in pairs for k in ("a", "b")]
+    alike = branding.between(conn, user, a_id, b_id)
+    wanted = [p[k] for p in pairs + alike for k in ("a", "b")]
     items = {c["id"]: c for c in views.item_cards(conn, all_rows(conn, views.ITEM + " WHERE i.id = ANY(%s)", (wanted,)), user)}
     theirs = {str(g["id"] or g["name"].casefold()) for g in b["groups"]}
     merged = profiles.merges(conn, user, "(m.winner_id, m.loser_id) IN ((%s, %s), (%s, %s))", (a_id, b_id, b_id, a_id))
@@ -191,6 +192,7 @@ def compare(conn: Conn, user: User, a_id, b_id) -> dict:
             "shared_aliases": [v for k, v in a_names.items() if k in b_names],
             "similar_aliases": similar,
             "shared_sources": [{"a": items[p["a"]], "b": items[p["b"]]} for p in pairs],
+            "shared_branding": [{"a": items[p["a"]], "b": items[p["b"]], "same_file": p["same_file"]} for p in alike],
             "shared_groups": [{"name": g["name"], "id": g["id"]} for g in a["groups"] if str(g["id"] or g["name"].casefold()) in theirs],
             "style": compared,
             "previous_merge": merged[0] if merged else None}

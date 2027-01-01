@@ -30,6 +30,7 @@ class RelationshipChange(Body):
     valid_from: dt.date | None = None
     valid_to: dt.date | None = None
     suggested: bool | None = None
+    other_id: UUID | None = None
 
 
 class NewImport(Body):

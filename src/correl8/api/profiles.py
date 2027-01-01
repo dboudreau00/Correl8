@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from pydantic import Field
 
-from correl8 import crypto, items, profiles
+from correl8 import branding, crypto, items, profiles
 from correl8.api.core import Body, Fresh, Paged, Signed, Who, done, ok
 from correl8.db import transaction
 from correl8.errors import conflict
@@ -163,6 +163,11 @@ def avatar(user: Who, id: UUID):
         raise conflict("The stored picture no longer matches its hash, so it was not shown. The profile's owner and the "
                        "administrators were told.") from exc
     return Response(data, media_type="image/webp")
+
+
+@router.get("/profiles/{id}/branding")
+def branding_of(ctx: Signed, id: UUID):
+    return ok(branding.of_profile(ctx.conn, ctx.user, id))
 
 
 @router.get("/profiles/{id}/timeline")

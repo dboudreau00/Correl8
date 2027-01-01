@@ -37,11 +37,7 @@ def start(conn: Conn, user: User, profile_id, *, source: str, item_id=None, text
     if source == "STAFF_LIST" and p["kind"] != "GROUP":
         raise invalid("Start a staff list from the group's own page, so that its members have a group to belong to.")
     if item_id:
-        item = items.open_item(conn, user, item_id)
-        if item["profile_id"] != p["id"]:
-            raise not_found("That item")
-        if item["state"] == "RULED_OUT" or item["purged_at"]:
-            raise conflict("That item was ruled out or deleted, so nothing can be read from it.")
+        item = _source(conn, user, p, item_id)
     if source == "CHAT":
         found = _from_chat(conn, item)
     else:
@@ -51,8 +47,12 @@ def start(conn: Conn, user: User, profile_id, *, source: str, item_id=None, text
     parties, ties, notes = _tidy(found)
     _match(conn, user, p, parties)
     if text:            # kept as evidence once it has been read, so a mistake in pasting leaves nothing behind
-        item = items.add_text(conn, user, p["id"], title=f"{LABELS['import_source'][source]} (pasted)", body=text)
+        item = items.add_text(conn, user, p["id"], title=f"{LABELS['import_source'][source]} (pasted)", body=text, imported=True)
     access.open_profile(conn, user, p["id"], write=True)
+    if item_id:         # it could be moved, ruled out or read again until the profile was locked
+        now = _source(conn, user, p, item_id)
+        if (now["kind"], now["processing"]) != (item["kind"], item["processing"]):
+            raise conflict("That item was changed while it was being read. Open it, then start the import again.")
     batch = one(conn, "INSERT INTO import_batch (profile_id, source, item_id, notes, created_by) VALUES (%s, %s, %s, %s, %s) RETURNING id",
                 (p["id"], source, item["id"], Jsonb(notes), user.id))
     with conn.cursor() as cur:
@@ -69,6 +69,16 @@ def start(conn: Conn, user: User, profile_id, *, source: str, item_id=None, text
     ledger.record(conn, user, "IMPORT_STARTED", "import", batch["id"], p["id"], source=source, item=str(item["id"]),
                   parties=len(parties), ties=len(ties))
     return _read(conn, user, batch["id"])
+
+
+def _source(conn: Conn, user: User, page: dict, item_id) -> dict:
+    from correl8 import items
+    item = items.open_item(conn, user, item_id)
+    if item["profile_id"] != page["id"]:
+        raise not_found("That item")
+    if item["state"] == "RULED_OUT" or item["purged_at"]:
+        raise conflict("That item was ruled out or deleted, so nothing can be read from it.")
+    return item
 
 
 def _parse(data: bytes, params: dict) -> dict:
@@ -226,9 +236,9 @@ def _match(conn: Conn, user: User, page: dict, parties: list[dict]) -> None:
 # -- reading and deciding -------------------------------------------------------------------------------------
 
 def _open(conn: Conn, user: User, batch_id, *, write: bool = False) -> tuple[dict, dict]:
-    b = one(conn, """SELECT b.*, u.name AS created_by_name, i.purged_at, i.state AS item_state, i.classification AS item_classification
-                       FROM import_batch b JOIN app_user u ON u.id = b.created_by JOIN item i ON i.id = b.item_id
-                      WHERE b.id = %s AND i.classification <= %s::tlp""", (batch_id, user.clearance))
+    b = one(conn, f"""SELECT b.*, u.name AS created_by_name, i.purged_at, i.state AS item_state, i.classification AS item_classification
+                        FROM import_batch b JOIN app_user u ON u.id = b.created_by JOIN item i ON i.id = b.item_id JOIN profile p ON p.id = i.profile_id
+                       WHERE b.id = %(id)s AND i.classification <= %(clearance)s::tlp AND {access.VISIBLE}""", access.params(user, id=batch_id))
     if b is None:
         raise not_found("That import")
     try:
