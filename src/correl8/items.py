@@ -30,6 +30,7 @@ from correl8 import (
     crypto,
     custody,
     events,
+    forums,
     identifiers,
     jobs,
     ledger,
@@ -859,6 +860,7 @@ _ADDED_FROM = """EXISTS (SELECT 1 FROM share_receipt sr JOIN share_told st ON st
 RESTED_ON = f"""({CITED}
     OR EXISTS (SELECT 1 FROM payment_item x JOIN payment y ON y.id = x.payment_id WHERE x.item_id = i.id AND y.removed_at IS NULL)
     OR EXISTS (SELECT 1 FROM account a WHERE a.item_id = i.id)
+    OR EXISTS (SELECT 1 FROM forum_sighting s WHERE s.item_id = i.id AND s.removed_at IS NULL)
     OR {_ADDED_FROM} i.id)
     OR EXISTS (SELECT 1 FROM import_batch b WHERE b.item_id = i.id AND b.state = 'REVIEW')
     OR EXISTS (SELECT 1 FROM profile p WHERE p.avatar_item_id = i.id))"""
@@ -1210,6 +1212,7 @@ def _need_rereadable(conn: Conn, user: User, item: dict) -> None:
             "event": "The event “{}” uses it. Take it off the event first.",
             "hypothesis": "It was weighed for the hypothesis “{}”. Take that answer back first.",
             "payment": "A payment of {} rests on it. Take it off the payment first.",
+            "forum": "What {} showed was seen in it. Take that sighting back first.",
             "speaker": "Somebody has said who “{}” is, or set those words aside. Take that back first.",
             "match": "The match “{}” was judged. Return it to possible first.",
             "cited": "A version or a report cites the match “{}”, so it is kept, and the file is read as the dump it was.",
@@ -1224,6 +1227,8 @@ def _need_rereadable(conn: Conn, user: User, item: dict) -> None:
           FROM t JOIN hypothesis_item x ON x.item_id = t.id JOIN hypothesis h ON h.id = x.hypothesis_id WHERE h.removed_at IS NULL
         UNION SELECT 'payment', coalesce(x.amount::text || ' ' || x.asset, 'an amount not known'), x.classification <= %(clearance)s::tlp
           FROM t JOIN payment_item pi ON pi.item_id = t.id JOIN payment x ON x.id = pi.payment_id WHERE x.removed_at IS NULL
+        UNION SELECT 'forum', a.forum, s.classification <= %(clearance)s::tlp
+          FROM t JOIN forum_sighting s ON s.item_id = t.id JOIN forum_account a ON a.id = s.account_id WHERE s.removed_at IS NULL
         UNION SELECT 'speaker', s.speaker, s.profile_id IS NULL OR EXISTS (SELECT 1 FROM profile p WHERE p.id = s.profile_id AND {access.VISIBLE})
           FROM chat_speaker s WHERE s.item_id = %(item)s AND (s.profile_id IS NOT NULL OR s.incidental)
         UNION SELECT 'match', t.title, t.classification <= %(clearance)s::tlp
@@ -1337,6 +1342,7 @@ def move(conn: Conn, user: User, item_id, profile_id, reason: str) -> dict:
             dropped += _end_comparisons(conn, user, m["id"], why)
     _take_off_claims(conn, user, ids, why)
     payments.let_go(conn, user, ids, why)
+    forums.let_go(conn, user, ids, why)
     for a in gone:
         ledger.record(conn, user, "ACCOUNT_REMOVED", "account", a["id"], home["id"], type=a["type"], value=a["value"], item=str(a["item_id"]), reason=why)
     if any(a["strong"] for a in gone):
@@ -1399,7 +1405,9 @@ def _label_what_rests_on(conn: Conn, item_id, label: str) -> None:
                 """UPDATE event SET classification = %(l)s::tlp WHERE classification < %(l)s::tlp AND id IN (
                           SELECT ei.event_id FROM event_item ei JOIN item i ON i.id = ei.item_id WHERE %(id)s IN (i.id, i.parent_id))""",
                 """UPDATE payment SET classification = %(l)s::tlp WHERE classification < %(l)s::tlp AND id IN (
-                          SELECT pi.payment_id FROM payment_item pi JOIN item i ON i.id = pi.item_id WHERE %(id)s IN (i.id, i.parent_id))"""):
+                          SELECT pi.payment_id FROM payment_item pi JOIN item i ON i.id = pi.item_id WHERE %(id)s IN (i.id, i.parent_id))""",
+                """UPDATE forum_sighting SET classification = %(l)s::tlp WHERE classification < %(l)s::tlp AND item_id IN (
+                          SELECT i.id FROM item i WHERE %(id)s IN (i.id, i.parent_id))"""):
         conn.execute(sql, {"l": label, "id": item_id})
 
 
@@ -1457,6 +1465,7 @@ _HELD_BY = {"report": "{} cites it.",
             "shared": "A name or a connection on a profile was added from it.",
             "account": "The identifier “{}” was read from it. Remove the identifier first, or keep the item.",
             "payment": "A payment of {} rests on it. Take it off the payment first.",
+            "forum": "What {} showed was seen in it. Take that sighting back first.",
             "import": "The group map read from it is still under review. Apply or discard it first.",
             "avatar": "It is the profile's picture. Choose another picture first."}
 
@@ -1483,6 +1492,8 @@ def held(conn: Conn, user: User, item: dict) -> list[dict]:
         UNION SELECT 'account', a.value, true FROM t JOIN account a ON a.item_id = t.id
         UNION SELECT 'payment', coalesce(x.amount::text || ' ' || x.asset, 'an amount not known'), x.classification <= %(clearance)s::tlp
           FROM t JOIN payment_item pi ON pi.item_id = t.id JOIN payment x ON x.id = pi.payment_id WHERE x.removed_at IS NULL
+        UNION SELECT 'forum', a.forum, s.classification <= %(clearance)s::tlp
+          FROM t JOIN forum_sighting s ON s.item_id = t.id JOIN forum_account a ON a.id = s.account_id WHERE s.removed_at IS NULL
         UNION {_UNDER_REVIEW}
         UNION SELECT 'avatar', '', true FROM profile p WHERE p.avatar_item_id = %(item)s
         ORDER BY what, name""", reports._params(user) | claims.readable_params(user, item=item["id"]))
@@ -1904,7 +1915,7 @@ def processing(conn: Conn, user: User, item_id) -> dict:
 def detail(conn: Conn, user: User, item_id) -> dict:
     """ItemDetail. Opening an item is recorded. Asking again while it is being read is the page waiting, not another look."""
     item = open_item(conn, user, item_id)
-    from correl8 import profiles
+    from correl8 import links, profiles
     intake, owner = store.get(conn, item["blob_id"]), access.open_profile(conn, user, item["profile_id"])
     locked = store.get(conn, item["sealed_blob_id"]) if item["sealed_blob_id"] else None
     d = item["derived"]
@@ -1936,7 +1947,7 @@ def detail(conn: Conn, user: User, item_id) -> dict:
                  **{k: d[k] for k in ("lines", "matched", "needles", "skipped")},
                  "truncated": d["truncated"] or len(d["listing"]) > SHOWN_LISTING,
                  "original_deleted": intake["deleted_at"] is not None} if "listing" in d else None,
-        "used_by": used, "events": events.titles_for_item(conn, user, item["id"]), **custody.for_detail(conn, user, item)}
+        "checks": links.of(conn, item["id"]), "used_by": used, "events": events.titles_for_item(conn, user, item["id"]), **custody.for_detail(conn, user, item)}
 
 
 def messages(conn: Conn, user: User, item_id, page, *, speaker: str | None = None, q: str | None = None) -> dict:

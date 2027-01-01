@@ -208,6 +208,7 @@ def lock_reach(conn: Conn, *, claim_ids=(), item_ids=(), event_ids=(), profile_i
     items, others = [str(i) for i in item_ids], {str(i) for i in other_ids}
     if items:
         others |= {str(r["payment_id"]) for r in all_rows(conn, "SELECT payment_id FROM payment_item WHERE item_id = ANY(%s::uuid[])", (items,))}
+        others |= {str(r["account_id"]) for r in all_rows(conn, "SELECT account_id FROM forum_sighting WHERE item_id = ANY(%s::uuid[])", (items,))}
         claim_ids |= {str(r["claim_id"]) for r in all_rows(conn, "SELECT claim_id FROM claim_item WHERE item_id = ANY(%s::uuid[])", (items,))}
         event_ids |= {str(r["event_id"]) for r in all_rows(conn, "SELECT event_id FROM event_item WHERE item_id = ANY(%s::uuid[])", (items,))}
     conn.execute("""SELECT id FROM profile WHERE id IN (
@@ -237,7 +238,9 @@ def supersede(conn: Conn, actor, *, claim_ids=(), item_ids=(), event_ids=(), oth
 
 
 #: What a superseded report says of itself when the cause was an exhibit, for everybody who may list it: the cause, and no name.
-_BECAUSE = {"a source was ruled out": "An exhibit this version cites was ruled out.",
+_BECAUSE = {**dict.fromkeys(("a forum account was seen again", "a sighting on a forum was taken back", "why a forum account is the same one was said anew",
+                            "the reason that a forum account is the same one was taken back"), "A forum account in this version changed."),
+            "a source was ruled out": "An exhibit this version cites was ruled out.",
             "a source went back to possible": "An exhibit this version cites is no longer accepted as evidence.",
             "a source was moved to another profile": "An exhibit this version cites was moved to another profile.",
             "a source is being read again": "An exhibit this version cites is being read again as another kind of file.",
@@ -527,8 +530,8 @@ def item_changed(conn: Conn, actor, item_id, why: str, *, accepted: bool) -> lis
     if accepted:
         supersede(conn, actor, claim_ids=against, why="material that contradicts a claim was accepted")
     else:
-        from correl8 import payments
-        supersede(conn, actor, item_ids=[item_id], other_ids=payments.unsupported(conn, [item_id]), why=why)
+        from correl8 import forums, payments
+        supersede(conn, actor, item_ids=[item_id], other_ids=[*payments.unsupported(conn, [item_id]), *forums.unsupported(conn, [item_id])], why=why)
     return dropped
 
 

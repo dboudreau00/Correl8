@@ -80,6 +80,10 @@ const words: [string, Slot, string?][] = [
     'Firm',
     'Another team with its own Correl8. What it sends waits under Sharing and changes nothing until you add it. Your copy stays yours.',
   ],
+  [
+    'Sighting',
+    'What a forum showed on one day: a user ID, a name, a page. It is never rewritten. Whoever runs a forum can change all of it, so a user ID is a lead and not proof of who somebody is.',
+  ],
   ['Entry', 'One thing said about a subject: a name, an identifier, a claim. Firms share and answer entry by entry.'],
   [
     'Invitation and shared secret',

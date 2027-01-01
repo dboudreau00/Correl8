@@ -372,6 +372,19 @@ function Results({
             : []),
         ]),
       )}
+      {h &&
+        group(
+          'Forums',
+          h.forums.map((f) =>
+            option(
+              <>
+                <code>{f.profile.display_name}</code>
+                <small>{[f.handle, f.uid && 'user ID ' + f.uid].filter(Boolean).join(', ') + ' on ' + f.forum}</small>
+              </>,
+              urlFor(f.profile) + '?tab=accounts',
+            ),
+          ),
+        )}
       {h && (
         <>
           {(['INDIVIDUAL', 'GROUP'] as const).map((k) => {

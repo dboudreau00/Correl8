@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.0, 1 January 2027
+
+### Accounts on forums
+- **What a forum showed, and when.** Record a user ID, name, address, status, join date, post count and PGP key as they were shown on one day, with the evidence. Whoever runs
+  a forum can change all of it, so nothing is written over: a user ID that changed is two sightings, and both are found in search.
+- **Why it is still the same account.** When an ID, name or key changed, say what shows that it is the same one. What the forum cannot forge, such as a signed message or control
+  of a wallet, can carry a higher grade. What its staff could have made up carries a low one at most. The database holds that.
+- **Weak points in words,** on the page and in the report: a change nobody explained, a key that changed because the account may have been sold, and staff who are on record for
+  selling changes. Reports say what the forum showed, and never that the subject is that user.
+- **Another profile with the same ID or name on the same forum** is shown as a possible. It raises no alert, ties nobody, and lifts no grade.
+- **Is the page still there?** On every saved link, say whether it is still there, changed or gone. Your sealed copy stays. Where link capture is set up, Correl8 can ask the address
+  once when you press the button. It never visits a forum by itself.
+- Forum accounts are in the timeline, in search, in the CSV, in reports and STIX, and can be shared with other firms. [docs/design/forums.md](docs/design/forums.md) says why it is so.
+
+### Fixed
+- **The same user ID on two forums** was kept only once on a profile, and the second was dropped without a word. Two profiles with the same number on different forums were shown as
+  sharing it. A user ID is now compared within its forum. What was recorded before gets its forum on the update. What was dropped has to be added again.
+- Since 0.4.1, commands such as `correl8 ledger verify` ended with an error about a thread after they had done their work. They end quietly again.
+
+### Upgrading from 0.4.x
+Unpack the new version over the old folder (or `git pull`), then `./install.sh --update`. Migration 0029 is applied for you and your data stays. A firm on 0.4.x that you share with
+sees a forum entry as one it could not read, until it updates.
+
 ## 0.4.1, 1 January 2027
 
 Maintenance. Nothing changes in how Correl8 is used, and there is no new migration.

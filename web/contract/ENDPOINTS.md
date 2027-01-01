@@ -44,7 +44,7 @@ code, `POST /auth/confirm`, then repeat the request.
 | GET | `/profiles/{id}/timeline` | | `TimelineEntry[]`, newest first |
 | GET | `/profiles/{id}/network` | `depth` 1 or 2 | `Network` |
 | GET | `/profiles/{id}/history` | `limit, offset` | `Page<LedgerRow>` |
-| GET | `/profiles/{id}/export.csv` | `table`: `identifiers, claims, evidence, timeline, relationships, payments, indicators` (what a detection tool can match on, each row with a defanged value and its TLP label) | CSV |
+| GET | `/profiles/{id}/export.csv` | `table`: `identifiers, claims, evidence, timeline, relationships, payments, forums, indicators` (what a detection tool can match on, each row with a defanged value and its TLP label) | CSV |
 | GET, PUT | `/profiles/{id}/access` | `{people: {user_id, can_write}[]}` | `{people: (PersonRef & {can_write})[]}` |
 | POST, DELETE | `/profiles/{id}/aliases`, `/aliases/{id}` | `{value, note?}` | `Alias` |
 | POST | `/profiles/{id}/accounts` | `{type, value, platform?, control?, first_seen?, last_seen?, note?, item_id?, held_by?, holder?, cluster?}` | `Account`. 400 when the value cannot be that type, or its checksum is wrong. 409 when it is there as somebody else's than `held_by` says. A `WALLET` has its chain in front: `Cardano:addr1...` |
@@ -54,6 +54,15 @@ code, `POST /auth/confirm`, then repeat the request.
 | POST | `/profiles/{id}/payments` | `{sender, receiver, amount?, asset?, chain?, txid?, paid_at?, precision?, note?, classification?, item_ids?, text?, relevance?, reason?}`. An end is `{type?, value, held_by?, holder?}` or null | `Payment`. With `held_by` the profile keeps whose the end is. `text` is kept as an item it rests on. 409 when it is on record already, or when it belongs on a profile that fewer people may open |
 | POST | `/profiles/{id}/payments/read` | `{text}` | `PaymentDraft`. Nothing is kept |
 | PATCH, DELETE | `/payments/{id}` | the same fields without `text` | `Payment`, 204 |
+| GET | `/forums` | | `string[]`: forums this reader has seen named |
+| POST | `/profiles/{id}/forums` | `{forum, seen_at, precision?, uid?, handle?, url?, status?, rank?, posts?, joined_on?, key_fpr?, note?, classification?, item_id?, text?, relevance?, reason?}` | `ForumAccount`. At least one of `uid`, `handle` and `url`. `text` is kept as the item it rests on |
+| POST | `/forums/{id}/sightings` | the same without `forum` | `ForumAccount`. Nothing seen before is changed |
+| POST | `/forums/sightings/{id}/take-back` | `{reason}` | `ForumAccount`, or null when it was the last one |
+| POST | `/forums/{id}/links` | `{before, after, basis[], confidence, reason}` | `ForumAccount`. 409 for more than `LOW` when `basis` holds only what the forum controls |
+| DELETE | `/forums/links/{id}` | | `ForumAccount` |
+| POST, DELETE | `/forums/{id}/remarks`, `/forums/remarks/{id}` | `{reason, classification?}` | `ForumAccount`, 204 |
+| POST | `/items/{id}/checks` | `{result: THERE, CHANGED or GONE, note?}` | `LinkCheck[]`. What a person saw |
+| POST | `/items/{id}/checks/ask` | | `LinkCheck[]`. Asks the address once. 409 when link capture is not set up |
 | POST | `/profiles/{id}/accounts/reviewed` | | 204 |
 | POST, DELETE | `/profiles/{id}/notes`, `/notes/{id}` | `{body}` | `Note` |
 | POST | `/profiles/{id}/tasks` | `{title, due?, assignee_id?}` | `Task` |

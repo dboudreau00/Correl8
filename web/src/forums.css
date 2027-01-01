@@ -1,0 +1,76 @@
+/* Accounts on forums: what was shown, what changed, and why it is still the same one. */
+.forum {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--line);
+}
+.forum h3 {
+  margin: 0;
+}
+.forum h3 code {
+  margin-left: 6px;
+}
+.forum .sightings td {
+  vertical-align: top;
+}
+.forum .tight,
+.forumchange .tight {
+  gap: 4px;
+}
+.forumchange {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.forumchange.open {
+  border-left: 3px solid var(--accent);
+}
+.forumchange p {
+  margin: 0;
+}
+.changed {
+  overflow-wrap: anywhere;
+}
+.changed > span:first-child {
+  color: var(--ink-3);
+}
+.forum .remark {
+  align-items: start;
+}
+.forum .suggestion {
+  border-left: 1px dashed var(--ink-3);
+  padding-left: 8px;
+}
+.forum .quiet {
+  color: var(--ink-3);
+}
+.evidence-of > label.stack {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  font-weight: 600;
+}
+@media (max-width: 767px) {
+  .forum {
+    padding: 14px 12px;
+  }
+  .forum .sightings tr {
+    border-top: 1px solid var(--line);
+    padding: 6px 0;
+  }
+}
+@media (min-width: 768px) {
+  .forum .sightings :is(td, th):nth-child(-n + 2) {
+    white-space: nowrap;
+  }
+  .forum .sightings td:nth-child(3) {
+    min-width: 14ch;
+  }
+  .forum .sightings td:last-child button {
+    white-space: nowrap;
+  }
+}

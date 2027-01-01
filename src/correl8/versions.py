@@ -102,6 +102,7 @@ def snapshot(conn: Conn, user: User, p: dict, purpose: str, *, include_identity:
         "relationships": _relationships(conn, user, p, {c["id"] for c in frozen}, top),
         "events": _events(conn, user, pid, top, wanted),
         "payments": _payments(conn, user, p, top, wanted),
+        "forums": _forums(conn, p, top, wanted),
         **_style(conn, user, pid),
         "indicators": [] if "BEHAVIOUR" in without else _indicators(conn, pid, wanted),
         "motivations": [] if "IDEOLOGY" in without else all_rows(
@@ -152,6 +153,13 @@ def _accounts(conn: Conn, p: dict, top: str, wanted: set) -> list[dict]:
 def _payments(conn: Conn, user: User, p: dict, top: str, wanted: set) -> list[dict]:
     from correl8 import payments
     rows, rests_on = payments.frozen(conn, user, p, top, lambda ids: _nameable(conn, user, ids))
+    wanted |= rests_on
+    return rows
+
+
+def _forums(conn: Conn, p: dict, top: str, wanted: set) -> list[dict]:
+    from correl8 import forums
+    rows, rests_on = forums.frozen(conn, p, top)
     wanted |= rests_on
     return rows
 
@@ -684,7 +692,7 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
     """Why a version may no longer be approved or made into anything, in words without naming what changed. Empty when what it
     says is still what the live rows say: the same claims about the same subject, as sure, on evidence that is still
     accepted, and under no stricter label. Where only some readers may know that there is anything, it is not counted."""
-    from correl8 import payments
+    from correl8 import forums, payments
     pid = str(v["profile_id"])
     exhibits, drawn = [e["id"] for e in content["exhibits"]], [d["id"] for k in ("fingerprints", "comparisons") for x in content[k] for d in x.get("drawn_from", [])]
     standing = {str(r["id"]) for r in all_rows(conn, "SELECT id FROM item WHERE id = ANY(%s::uuid[]) AND profile_id = %s AND state = ANY(%s)",
@@ -715,6 +723,8 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
         (lost, "accounts or aliases were removed, moved to another profile or given a weaker control"),
         (others, "identifiers turned out to belong to somebody else than it says"),
         (payments.moved(conn, pid, paid), "payments were changed, removed or left without accepted evidence, or have another holder"),
+        (forums.moved(conn, one(conn, "SELECT * FROM profile WHERE id = %s", (pid,)), content.get("forums", [])),
+         "forum accounts were seen again, changed, taken back or left without accepted evidence"),
         (raised, "parts were given a stricter label"),
         (closed, "related profiles were closed to most people")) if n] + [f"{what} since." for changed, what in (
             (_explanations_moved(conn, pid, content["hypotheses"]), "The explanations considered were changed, rejected, removed or contradicted"),

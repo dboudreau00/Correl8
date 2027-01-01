@@ -15,7 +15,7 @@ from correl8 import __version__
 from correl8.api import core
 
 #: Each has a `router`. Routes name their path as the contract does, without the prefix.
-ROUTERS = ("session", "admin", "profiles", "workspace", "first_steps", "evidence", "claims", "events", "groups", "money", "analysis", "reports", "search", "partners")
+ROUTERS = ("session", "admin", "profiles", "workspace", "first_steps", "evidence", "claims", "events", "groups", "money", "forums", "analysis", "reports", "search", "partners")
 PREFIX = "/api/v1"
 
 

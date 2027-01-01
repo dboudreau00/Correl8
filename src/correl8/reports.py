@@ -25,6 +25,7 @@ from correl8 import (
     alerts,
     crypto,
     exports,
+    forums,
     gates,
     groups,
     ledger,
@@ -102,7 +103,7 @@ def _env() -> Environment:
     env.filters |= {"day": _when, "time": lambda v: _when(v, True), "event_day": _event_day, "zip": zip}
     env.globals["moment"] = when.moment
     env.globals |= {"word": _word, "dimensions": DIMENSIONS, "motivations": MOTIVATIONS, "labels": LABELS, "belongs": ownership.belongs,
-                    "how_much": payments.how_much, "end_of": payments.in_report}
+                    "how_much": payments.how_much, "end_of": payments.in_report, "outside": forums.OUTSIDE}
     return env
 
 
@@ -142,6 +143,7 @@ def select(content: dict, include, *, identity: bool = True, top: str = "RED", b
     c["relationships"] = [r for r in c["relationships"] if (not r["claim_id"] or r["claim_elsewhere"] or r["claim_id"] in kept) and low([r]) and low([r["other"]])]
     c["accounts"], c["events"], c["rejected"] = low(c["accounts"]), low(c["events"]), low(c["rejected"])
     c["payments"] = low(c["payments"]) if "payments" in c else None       # None: a version from before they were kept with it
+    c["forums"] = forums.low(c["forums"], top) if "forums" in c else None       # None as well
     for end in (x[side] for x in c["payments"] or () for side in ("sender", "receiver") if x[side]):
         end["profiles"] = low(end["profiles"])
     c["fingerprints"], c["comparisons"] = low(c["fingerprints"]), [x for x in low(c["comparisons"]) if low([x["other"]])]
@@ -163,7 +165,7 @@ def cited(c: dict) -> set:
     return {i["id"] for x in c["claims"] for i in x["items"]} | {i for e in c["events"] for i in e["items"]} \
         | {a["item_id"] for a in c["accounts"]} | {i for h in c["hypotheses"] for i in h["stances"]} \
         | {q["item_id"] for x in c["indicators"] for q in x["excerpts"]} | {b["id"] for b in c["branding"]} \
-        | {i for p in c["payments"] or () for i in p["items"]}
+        | {i for p in c["payments"] or () for i in p["items"]} | {s["item_id"] for a in c["forums"] or () for s in a["sightings"]}
 
 
 def judgements(content: dict) -> list[dict]:

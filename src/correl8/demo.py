@@ -27,6 +27,7 @@ from correl8 import (
     claims,
     demo_art,
     events,
+    forums,
     gates,
     groups,
     imports,
@@ -370,6 +371,18 @@ def _money(analyst, p: dict, e: dict) -> None:
         relevance="MODERATE", reason="Posted under the same handle a day after the chat.")
 
 
+def _forums(analyst, p: dict, e: dict) -> None:
+    """The forum gave the actor another user ID in the autumn. Two captures show it, and a signed message says that it is the same one."""
+    a = _do(forums.add, analyst, p["actor"], forum="Example Forum", uid="48213", handle=_ACTOR, url="http://forum.example.test/members/48213",
+            seen_at=dt.datetime(2026, 9, 14, tzinfo=dt.UTC), joined_on=dt.date(2024, 2, 11), posts=318, rank="Seller", item_id=e["sale"])
+    a = _do(forums.see, analyst, a["id"], uid="90177", handle=_ACTOR, url="http://forum.example.test/members/90177",
+            seen_at=dt.datetime(2026, 10, 20, tzinfo=dt.UTC), joined_on=dt.date(2024, 2, 11), posts=21, rank="Seller", item_id=e["dispute"])
+    [c] = a["changes"]
+    _do(forums.link, analyst, a["id"], before=c["before"], after=c["after"], basis=["SIGNED_KEY", "JOINED"], confidence="MODERATE",
+        reason="A message under the new ID is signed with the key used in September.")
+    _do(forums.remark, analyst, a["id"], "An administrator offered in public to change user IDs for a fee.")
+
+
 def _around_it(analyst, reviewer, p: dict, e: dict) -> None:
     who = p["actor"]
     sale = _do(events.create, analyst, title="Access to a freight firm offered for sale", kind="SALE", starts_on=dt.date(2026, 9, 14),
@@ -499,6 +512,7 @@ def run(say: Callable[[str], None] = print, sharing_too: bool = False) -> dict:
     _group_map(analyst, p, e)
     _neighbours(analyst, p, e)
     _money(analyst, p, e)
+    _forums(analyst, p, e)
     _around_it(analyst, reviewer, p, e)
     say("Claims, analysis, group map and events recorded.")
     files = _reports(analyst, reviewer, p["actor"])

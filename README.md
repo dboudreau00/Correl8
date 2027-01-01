@@ -55,6 +55,7 @@ One self-hosted program for the whole job: from the first pasted post to a repor
 | **Analysis** | Claims graded on a fixed scale, with a ceiling worked out from the evidence, and a reason for every grade | ● | ● | ● |
 | | Crews and networks, membership over time, group maps imported from rosters and staff lists | ● | ● | ● |
 | | Payments between wallets with amount, asset, transaction id and time, on the timeline and the network | | ● | ● |
+| | Accounts on forums as they were shown, changes of user ID with the reason they are still one account, and weak points in words | ● | ● | ● |
 | | Timeline of events, evidence, accounts and ties | ● | ● | ● |
 | | Typing signature, behaviour indicators with dated quotes, motivation | ● | ● | |
 | | Competing explanations weighed against the same evidence; naming a real person needs a second reviewer | ● | ● | ● |
@@ -148,6 +149,21 @@ Every wallet says **whose it is**: the actor's own, or an exchange's, a mixer's,
 never links two people. Bitcoin, Ethereum, Monero, Tron, Solana, Litecoin, Bitcoin Cash and Lightning addresses are checked by their own checksum, so a typing slip is refused.
 
 ![An actor's identifiers, each with its holder](docs/images/accounts.webp)
+
+## Forums, whose staff can be paid
+
+A forum's administrator can change a user ID, rename an account, edit a post or sell all of that. So Correl8 keeps **what the forum showed, and on which day**, with the capture it was
+read from, and never takes an ID for a person.
+
+![An account on a forum whose user ID changed, with the reason it is held to be the same](docs/images/forums.webp)
+
+- **An ID that changed is two sightings.** Both are found in search, and the page shows between which days it changed.
+- **Say why it is still the same account.** A signed message or a payment from a known wallet can carry a grade. A join date or a word from staff carries a low one at most, and the
+  database holds that.
+- **Weak points are named** on the page and in the report, before somebody else names them: a change nobody explained, a key that changed, staff known to sell changes.
+- **Saved pages can be looked at again.** Still there, changed or gone, with the day and who looked. Your sealed copy stays.
+
+[docs/design/forums.md](docs/design/forums.md) has the whole design.
 
 ## Keep it, and prove it
 
@@ -264,7 +280,7 @@ sudo usermod -aG docker $USER      # then close the terminal and open a new one
 Take the newest version from the [Releases page](https://github.com/dboudreau00/Correl8/releases) and put its number in the first line:
 
 ```sh
-V=0.4.1
+V=0.5.0
 curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/correl8-$V.tar.gz
 curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/SHA256SUMS
 sha256sum -c SHA256SUMS && tar xzf correl8-$V.tar.gz && cd correl8 && ./install.sh

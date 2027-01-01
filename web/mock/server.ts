@@ -32,6 +32,7 @@ import { digits, hint, marked, money, paidEdges, paidEntries, paymentsOf, settle
 import { firstSteps, putAway } from './first-steps.ts'
 import { audit, notices, signingKeys } from './audit.ts'
 import { actions } from './actions.ts'
+import { forums, seedForums } from './forums.ts'
 import { sharing, sharingOf, sharingOn, sharingWaits } from './sharing.ts'
 
 // What was uploaded, kept so that a file can be recognised, and read again as another kind.
@@ -239,6 +240,7 @@ const shownTo = (user: T.User): T.Settings =>
           d.by?.id === user.id ? d : { ...d, value: null, by: null, at: null },
         ),
       }
+seedForums(users)
 const sessions = new Map<string, T.User>()
 const d0 = (i: T.ItemCard) => details.get(i.id)!
 const views: T.SavedView[] = []
@@ -521,6 +523,8 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
     if (custom) return send(custom.body, custom.status)
     const shared = sharing({ path: path.split('/'), method, b, q, user })
     if (shared) return send(shared.body, shared.status)
+    const board = forums({ path: path.split('/'), method, b, user })
+    if (board) return send(board.body, board.status)
     const moved = money({ path: path.split('/'), method, b, user })
     if (moved) return send(moved.body, moved.status)
     if (sub === 'export.csv') {
@@ -606,6 +610,14 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         events: foundEvents.slice(0, 5),
         items: foundItems.slice(0, 5),
         identifiers: identifiers(term),
+        forums: pages.flatMap((p) =>
+          p.forums.flatMap((x) =>
+            x.sightings
+              .filter((s) => term && [s.uid, s.handle].some((v) => v.toLowerCase() === term.toLowerCase()))
+              .slice(0, 1)
+              .map((s) => ({ profile: ref(p.profile), forum: x.forum, uid: s.uid, handle: s.handle, seen_at: s.seen_at })),
+          ),
+        ),
         totals: {
           actors: matches.filter((p) => p.kind === 'INDIVIDUAL').length,
           groups: matches.filter((p) => p.kind === 'GROUP').length,

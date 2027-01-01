@@ -179,6 +179,19 @@ def bundle(version: dict, content: dict) -> bytes:
             add(thing("relationship", a["classification"], _id("relationship", p["id"], "indicator", a["id"]), p["created_at"], a["id"],
                       relationship_type="related-to" if whose else "indicates", source_ref=found, target_ref=actor["id"],
                       description=f"Used by the actor, and belongs to {whose}." if whose else None))
+    for a in content.get("forums") or ():
+        for s in a["sightings"]:
+            if not (s["uid"] or s["handle"]):
+                spare += 1
+                continue
+            labels.add(s["classification"])
+            about = {"type": "user-account", "spec_version": "2.1", "account_type": "forum", **({"user_id": _clean(s["uid"])} if s["uid"] else {}),
+                     **({"account_login": _clean(s["handle"])} if s["handle"] else {}), "display_name": f"{_clean(s['handle'] or s['uid'])} on {_clean(a['forum'])}"}
+            about["id"] = f"user-account--{uuid.uuid5(_OBSERVED, _canonical({k: about[k] for k in ('account_type', 'user_id', 'account_login') if k in about} | {'forum': _clean(a['forum'])}))}"
+            ref = add(about | {"object_marking_refs": [_marking(s["classification"])["id"]]})
+            add(thing("relationship", s["classification"], _id("relationship", p["id"], "forum", s["id"]), s["created_at"], s["id"], relationship_type="related-to",
+                      source_ref=actor["id"], target_ref=ref, start_time=_time(s["seen_at"]),
+                      description=f"Shown by {_clean(a['forum'])}, whose staff can change it. {' '.join(a['doubts'])}".strip()))
     for x in content["payments"] or ():
         if x["sender"] is None or x["receiver"] is None or {x["sender"]["type"], x["receiver"]["type"]} & _NO_OBJECT:
             spare += 1
