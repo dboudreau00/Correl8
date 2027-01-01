@@ -1,0 +1,34 @@
+# Postgres and MinIO for development and tests. Both listen on this machine only, and hold nothing worth keeping.
+#   docker compose -f dev/compose.yml up -d --wait
+name: correl8-dev
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: correl8
+      POSTGRES_PASSWORD: dev-only-owner
+      POSTGRES_DB: correl8
+    ports: ["127.0.0.1:55432:5432"]
+    tmpfs: ["/var/lib/postgresql/data"]
+    command: ["postgres", "-c", "fsync=off", "-c", "shared_buffers=128MB"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "correl8", "-d", "correl8"]
+      interval: 1s
+      retries: 30
+    mem_limit: 768m
+    cpus: 2
+  minio:
+    # The build NocTORnal pins. Object lock has to be real: a mock does not prove that a delete is refused.
+    image: ghcr.io/dboudreau00/minio:RELEASE.2025-04-22T22-12-26Z
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: correl8dev
+      MINIO_ROOT_PASSWORD: dev-only-storage
+    ports: ["127.0.0.1:59000:9000"]
+    tmpfs: ["/data"]
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 1s
+      retries: 30
+    mem_limit: 768m
+    cpus: 1

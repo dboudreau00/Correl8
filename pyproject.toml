@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Threat actor profiler: a profile database and workspace with sealed evidence, graded claims and gated reports."
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.115",
+    "fastapi>=0.121",
     "uvicorn[standard]>=0.30",
     "psycopg[binary,pool]>=3.2",
     "minio>=7.2,<8",
