@@ -622,7 +622,9 @@ def _time_in(text: str) -> tuple[dt.datetime | None, str, bool]:
 def _amount_in(text: str) -> tuple[str | None, str]:
     for m in _AMOUNT.finditer(text):
         number, asset = (m["n"] or m["m"]).replace("\u00a0", " "), (m["a"] or m["b"])
-        number = number.replace(",", ".") if re.fullmatch(r"\d+,(?:\d{1,2}|\d{4,})", number) else re.sub(r"[ ,]", "", number)
+        whole, comma, part = number.partition(",")     # one comma with one, two, or four and more digits after it is a decimal comma
+        decimal = bool(comma) and whole.isdecimal() and part.isdecimal() and len(part) != 3
+        number = f"{whole}.{part}" if decimal else number.replace(" ", "").replace(",", "")
         if re.search(r"[1-9]", number):
             return number, {"XBT": "BTC"}.get(asset.upper(), "sats" if asset.lower().startswith("sat") else asset.upper())
     return None, ""

@@ -83,3 +83,25 @@ def test_the_log_names_a_trashed_item_for_those_who_could_open_it(tx):
         items.trash(conn, u, [gone["id"]], "Not them")
     with tx() as conn:
         assert audit._labels(conn, [("item", gone["id"])]) == {("item", gone["id"]): "A namesake on another forum"}
+
+
+def test_a_long_run_of_question_marks_or_digits_is_read_at_once():
+    import time
+
+    from correl8 import identifiers
+    began = time.monotonic()
+    assert identifiers.make("BTC_ADDR", "?" * 200_000 + "\n" + "x" * 10) is None
+    assert payments._amount_in("9" * 200_000 + " BTC")[1] in ("BTC", "")
+    assert payments._amount_in("paid 1,5 BTC and 1,250 USDT")[0] == "1.5"
+    assert payments._amount_in("paid 1,250 USDT")[0] == "1250" and payments._amount_in("paid 0,4821 BTC")[0] == "0.4821"
+    assert time.monotonic() - began < 2
+
+
+def test_only_a_cookie_of_our_own_shape_is_handed_back(tx):
+    from correl8 import accounts
+    with tx() as conn:
+        u = make.user(conn)
+        ours = accounts.remember_device(conn, u.id, "")
+        assert accounts.remember_device(conn, u.id, ours) is None, "a browser that is known keeps its cookie"
+        odd = "a" * 19 + "; Domain=example.test"
+        assert accounts.remember_device(conn, u.id, odd) != odd

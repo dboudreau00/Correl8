@@ -132,7 +132,7 @@ def make(type_: str, value: str) -> Found | None:
     if type_ == "WALLET" and (m := _OTHER.fullmatch(value.strip())) and (known := _CHAINS.get(" ".join(m[1].casefold().split()))):
         return make(known, m[2])
     if type_ in WALLETS and type_ != "WALLET":
-        value = re.sub(r"\?.*$", "", _SCHEME.sub("", value.strip(), count=1))
+        value = _SCHEME.sub("", value.strip(), count=1).partition("?")[0]        # a payment link's amount and label are not the address
     if type_ in _OWN:
         norm = _OWN[type_](value.strip())
         return Found(type_, value.strip(), norm, t.is_strong) if norm else None

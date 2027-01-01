@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import ipaddress
 import logging
+import re
 import unicodedata
 from dataclasses import dataclass
 
@@ -208,7 +209,8 @@ def remember_device(conn: Conn, user_id, device: str = "") -> str | None:
     if device and value(conn, "UPDATE known_device SET last_used_at = now() WHERE token_hash = %s AND user_id = %s RETURNING 1",
                         (security.token_hash(device), user_id)) is not None:
         return None
-    device = device if 20 <= len(device) <= 100 else security.new_token()      # one browser, several accounts: one cookie
+    # One browser, several accounts: one cookie. Only one of the shape that is given out here is handed back.
+    device = device if re.fullmatch(r"[A-Za-z0-9_-]{20,100}", device) else security.new_token()
     conn.execute("INSERT INTO known_device (token_hash, user_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (security.token_hash(device), user_id))
     conn.execute("DELETE FROM known_device WHERE user_id = %s AND last_used_at < now() - %s", (user_id, DEVICE))
     return device
