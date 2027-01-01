@@ -138,7 +138,7 @@ _SAID = {"type", "value", "kind", "held_by", "holder", "section", "about", "titl
 def details(e: dict) -> list[dict]:
     """[{name, text}]: every word of an entry that its one line leaves out, so that nobody sends or takes what they were not shown."""
     out = [{"name": name, "text": LABELS["stance"][e[k]] if k == "stance" else LABELS["forum_status"][e[k]] if k == "status" else e[k]} for k, name in _DETAILS
-           if e.get(k) and (k != "status" or e["type"] == "forum")]
+           if e.get(k) and (k != "status" or e["type"] == "forum" and e[k] != "UNKNOWN")]
     if e["type"] == "event" and e["precision"] != "DAY":
         out.append({"name": "Known to the", "text": LABELS["precision"][e["precision"]].lower()})
     return out

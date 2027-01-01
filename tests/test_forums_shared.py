@@ -25,7 +25,7 @@ def test_a_sighting_is_shared_and_taken_as_theirs(pair):  # noqa: F811
     [row] = [r for r in _rows(b, tid).values() if r["type"] == "forum"]
     entry = row["cells"][0]["entry"]
     assert entry["words"] == "Example Forum showed user ID 4242, name glass__otter on 2026-05-03"
-    assert {(m["name"], m["text"]) for m in entry["more"]} == {("Address", "https://forum.example.test/u/4242"), ("The forum says", "Active"), ("Joined", "2024-02-11")}
+    assert {(m["name"], m["text"]) for m in entry["more"]} == {("Address", "https://forum.example.test/u/4242"), ("Joined", "2024-02-11")}
     _decide(b, tid, "take", {"keys": [row["key"]]})
     [x] = b.good("GET", f"/profiles/{pb}")["forums"]
     [s] = x["sightings"]

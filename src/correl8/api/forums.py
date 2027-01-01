@@ -23,7 +23,7 @@ class Sighting(Body):
     uid: str = Field("", max_length=200)
     handle: str = Field("", max_length=200)
     url: str = Field("", max_length=2000)
-    status: Literal["ACTIVE", "BANNED", "DELETED", "GONE", "UNKNOWN"] = "ACTIVE"
+    status: Literal["ACTIVE", "BANNED", "DELETED", "GONE", "UNKNOWN"] = "UNKNOWN"
     rank: str = Field("", max_length=200)
     posts: int | None = Field(None, ge=0, le=2_000_000_000)
     joined_on: dt.date | None = None
@@ -47,6 +47,8 @@ class Link(Body):
     basis: list[Basis] = Field(min_length=1, max_length=11)
     confidence: Literal["LOW", "MODERATE", "HIGH"]
     reason: str = Field(min_length=1, max_length=4000)
+    item_id: UUID | None = None
+    what: list[Literal["user ID", "name", "PGP key", "join date"]] | None = Field(None, min_length=1, max_length=4)
 
 
 class Reason(Body):

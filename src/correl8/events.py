@@ -277,10 +277,11 @@ def change(conn: Conn, user: User, event_id, fields: dict) -> dict:
             raise conflict("Keep at least one profile you can open in this event. Without one you could not open it again.")
     if item_ids is not None:
         _items(conn, user, item_ids)
-        conn.execute(f"""DELETE FROM event_item x USING item i JOIN profile p ON p.id = i.profile_id
-                          WHERE x.event_id = %(id)s AND i.id = x.item_id AND i.id <> ALL(%(keep)s::uuid[])
-                            AND i.classification <= %(clearance)s::tlp AND {access.VISIBLE}""",
-                     access.params(user, id=event_id, keep=list(item_ids)))
+        if all_rows(conn, f"""DELETE FROM event_item x USING item i JOIN profile p ON p.id = i.profile_id
+                               WHERE x.event_id = %(id)s AND i.id = x.item_id AND i.id <> ALL(%(keep)s::uuid[])
+                                 AND i.classification <= %(clearance)s::tlp AND {access.VISIBLE} RETURNING x.item_id""",
+                    access.params(user, id=event_id, keep=list(item_ids))) and not changed:
+            claims.supersede(conn, user, event_ids=[event_id], why="an event was changed")
         _add_items(conn, event_id, item_ids)
     # Never below what it is made of, the parts this person cannot see included.
     floor = value(conn, """SELECT max(c) FROM (SELECT p.classification AS c FROM event_participant ep JOIN profile p ON p.id = ep.profile_id

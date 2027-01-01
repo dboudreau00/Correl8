@@ -106,13 +106,14 @@ function Seen({ a, x, close }: { a: T.ProfilePage; x?: T.ForumAccount; close: ()
           <div className="grid">
             <label>
               The forum says
-              <select name="status" defaultValue="ACTIVE">
+              <select name="status" defaultValue="UNKNOWN">
                 <Options group="forum_status" />
               </select>
             </label>
             <label>
               Join date
-              <input name="joined_on" type="date" defaultValue={last?.joined_on ?? ''} />
+              <input name="joined_on" type="date" />
+              {last?.joined_on && <small>Last time {date(last.joined_on)}</small>}
             </label>
             <label>
               Rank
@@ -125,7 +126,12 @@ function Seen({ a, x, close }: { a: T.ProfilePage; x?: T.ForumAccount; close: ()
           </div>
           <label>
             PGP fingerprint
-            <input name="key_fpr" className="mono" maxLength={200} defaultValue={last?.key_fpr} />
+            <input name="key_fpr" className="mono" maxLength={200} />
+            {last?.key_fpr && (
+              <small>
+                Last time <code className="break">{last.key_fpr}</code>
+              </small>
+            )}
           </label>
           <label>
             Note
@@ -188,9 +194,11 @@ function Seen({ a, x, close }: { a: T.ProfilePage; x?: T.ForumAccount; close: ()
 
 // ---------------------------------------------------------------- why it is the same
 
-function Same({ x, c, close }: { x: T.ForumAccount; c: T.ForumChange; close: () => void }) {
+function Same({ a, x, c, close }: { a: T.ProfilePage; x: T.ForumAccount; c: T.ForumChange; close: () => void }) {
   const [basis, set] = useState<string[]>(c.link?.basis ?? []),
+    [sure, grade] = useState<string>(c.link?.given ?? 'LOW'),
     { label } = useSession(),
+    items = a.items.filter(usable),
     firm = basis.some((b) => outside.includes(b))
   const group = (title: string, keys: string[]) => (
     <fieldset className="stack tight">
@@ -216,9 +224,11 @@ function Same({ x, c, close }: { x: T.ForumAccount; c: T.ForumChange; close: () 
         request('/forums/' + x.id + '/links', {
           before: c.before,
           after: c.after,
+          what: c.what.map((w) => w.name),
           basis,
-          confidence: firm ? v.confidence : 'LOW',
+          confidence: firm ? sure : 'LOW',
           reason: v.reason,
+          item_id: v.item_id || null,
         })
       }
     >
@@ -228,7 +238,7 @@ function Same({ x, c, close }: { x: T.ForumAccount; c: T.ForumChange; close: () 
       {firm ? (
         <label>
           How sure
-          <select name="confidence" defaultValue={c.link?.confidence ?? 'MODERATE'}>
+          <select name="confidence" value={sure} onChange={(e) => grade(e.target.value)}>
             <Options group="confidence" values={['LOW', 'MODERATE', 'HIGH']} />
           </select>
         </label>
@@ -236,6 +246,18 @@ function Same({ x, c, close }: { x: T.ForumAccount; c: T.ForumChange; close: () 
         !!basis.length && <div className="warning">Low confidence at most: whoever runs the forum could have made all of this.</div>
       )}
       <Why label="What shows it?" first={c.link?.reason} />
+      <label>
+        Evidence
+        <select name="item_id" defaultValue={c.link?.item?.id ?? ''} required={firm && sure !== 'LOW'}>
+          <option value="">None</option>
+          {items.map((i) => (
+            <option key={i.id} value={i.id}>
+              {i.title}
+            </option>
+          ))}
+        </select>
+        {firm && sure !== 'LOW' && !items.length && <small>Above low needs accepted evidence, and this profile has none</small>}
+      </label>
     </Form>
   )
 }
@@ -243,13 +265,14 @@ const What = ({ c }: { c: T.ForumChange }) => (
   <div className="stack tight">
     {c.what.map((w) => (
       <div key={w.name} className="changed">
-        <span>{w.name[0].toUpperCase() + w.name.slice(1)}</span> <code>{w.was}</code> <span aria-label="became">→</span>{' '}
+        <span>{w.name[0].toUpperCase() + w.name.slice(1)}</span> <code>{w.was}</code>{' '}
+        {c.ordered ? <span aria-label="became">→</span> : 'and'}{' '}
         <code>{w.now}</code>
       </div>
     ))}
   </div>
 )
-function Change({ x, c, write }: { x: T.ForumAccount; c: T.ForumChange; write: boolean }) {
+function Change({ a, x, c, write }: { a: T.ProfilePage; x: T.ForumAccount; c: T.ForumChange; write: boolean }) {
   const { label } = useSession(),
     words = (keys: string[]) =>
       c.link!.basis
@@ -260,7 +283,7 @@ function Change({ x, c, write }: { x: T.ForumAccount; c: T.ForumChange; write: b
     <div className={'forumchange ' + (c.link ? '' : 'open')}>
       <div className="row">
         <strong>
-          Changed between {date(c.from)} and {date(c.to)}
+          {c.ordered ? `Changed between ${date(c.from)} and ${date(c.to)}` : `Both on ${date(c.to)}, order not known`}
         </strong>
         {c.link && <Confidence value={c.link.confidence} />}
       </div>
@@ -273,6 +296,12 @@ function Change({ x, c, write }: { x: T.ForumAccount; c: T.ForumChange; write: b
           <small>
             {c.link.by.name}, {date(c.link.at)}
           </small>
+          {c.link.item && <ItemLink i={c.link.item} />}
+          {c.link.given !== c.link.confidence && (
+            <small>
+              Given as {label('confidence', c.link.given).toLowerCase()}. It counts as low until accepted evidence shows it
+            </small>
+          )}
         </>
       ) : (
         <small>Nobody has said why this is still the same account</small>
@@ -280,7 +309,7 @@ function Change({ x, c, write }: { x: T.ForumAccount; c: T.ForumChange; write: b
       {write && (
         <div className="row">
           <Popup label={c.link ? 'Edit' : 'Why is it the same?'} title="Why is it the same account?" primary={!c.link}>
-            {(close) => <Same x={x} c={c} close={close} />}
+            {(close) => <Same a={a} x={x} c={c} close={close} />}
           </Popup>
           {c.link && (
             <Action doIt={() => request('/forums/links/' + c.link!.id, undefined, 'DELETE')}>Take back</Action>
@@ -346,7 +375,7 @@ function Account({ a, x }: { a: T.ProfilePage; x: T.ForumAccount }) {
         </div>
       ))}
       {x.changes.map((c) => (
-        <Change key={c.before + c.after} x={x} c={c} write={write} />
+        <Change key={c.before + c.after + c.what.map((w) => w.name)} a={a} x={x} c={c} write={write} />
       ))}
       <table className="sightings">
         <thead>
@@ -407,6 +436,7 @@ function Account({ a, x }: { a: T.ProfilePage; x: T.ForumAccount }) {
           ))}
         </tbody>
       </table>
+      {x.earlier > 0 && <small>{x.earlier.toLocaleString('en-US')} earlier not listed</small>}
     </article>
   )
 }

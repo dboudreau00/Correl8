@@ -21,15 +21,16 @@
 <p><b>{{ a.forum }}</b></p>
 <table>
   <thead><tr><th style="width:27mm">Shown on</th><th>User ID</th><th>Name</th><th style="width:38mm">Said of it</th><th style="width:17mm">Evidence</th></tr></thead>
-  {% for s in a.sightings %}<tr><td>{{ s.seen_at | day if s.precision == "DAY" else s.seen_at | time }}</td><td class="mono">{{ s.uid or "Not shown" }}</td><td class="mono">{{ s.handle or "Not shown" }}</td><td>{{ word("forum_status", s.status) }}{% if s.joined_on %}<br><span class="small">Joined {{ s.joined_on | day }}</span>{% endif %}{% if s.posts is not none %}<br><span class="small">{{ s.posts }} posts</span>{% endif %}</td><td>{{ part.cites([s.item_id], exhibit) }}</td></tr>
-  {% if s.url or s.key_fpr %}<tr><td></td><td colspan="4" class="small">{% if s.url %}<span class="mono">{{ s.url }}</span>{% endif %}{% if s.key_fpr %}{% if s.url %}<br>{% endif %}PGP key shown: <span class="mono">{{ s.key_fpr }}</span>{% endif %}</td></tr>{% endif %}{% endfor %}
+  {% for s in a.sightings %}<tr><td>{{ s.seen_at | day if s.precision == "DAY" else s.seen_at | time }}</td><td class="mono">{{ s.uid or "Not shown" }}</td><td class="mono">{{ s.handle or "Not shown" }}</td><td>{{ word("forum_status", s.status) }}{% if s.rank %}<br><span class="small">{{ s.rank }}</span>{% endif %}{% if s.joined_on %}<br><span class="small">Joined {{ s.joined_on | day }}</span>{% endif %}{% if s.posts is not none %}<br><span class="small">{{ s.posts }} posts</span>{% endif %}</td><td>{{ part.cites([s.item_id], exhibit) }}</td></tr>
+  {% if s.url or s.key_fpr or s.note %}<tr><td></td><td colspan="4" class="small">{% if s.url %}<span class="mono">{{ s.url }}</span>{% endif %}{% if s.key_fpr %}{% if s.url %}<br>{% endif %}PGP key shown: <span class="mono">{{ s.key_fpr }}</span>{% endif %}{% if s.note %}{% if s.url or s.key_fpr %}<br>{% endif %}<span class="pre">{{ s.note }}</span>{% endif %}</td></tr>{% endif %}{% endfor %}
 </table>
-{% for x in a.changes %}<p><b>Changed between {{ x.from | day }} and {{ x.to | day }}:</b> {% for w in x.what %}the {{ w.name }} from <span class="mono">{{ w.was }}</span> to <span class="mono">{{ w.now }}</span>{{ "" if loop.last else ", " }}{% endfor %}.
+{% if a.get("earlier") %}<p class="small">{{ a.earlier }} earlier {{ "sighting is" if a.earlier == 1 else "sightings are" }} not listed.</p>{% endif %}
+{% for x in a.changes %}{% if x.get("ordered", true) %}<p><b>Changed between {{ x.from | day }} and {{ x.to | day }}:</b> {% for w in x.what %}the {{ w.name }} from <span class="mono">{{ w.was }}</span> to <span class="mono">{{ w.now }}</span>{{ "" if loop.last else ", " }}{% endfor %}.{% else %}<p><b>Both on {{ x.to | day }}, in an order that is not known:</b> {% for w in x.what %}the {{ w.name }} <span class="mono">{{ w.was }}</span> and <span class="mono">{{ w.now }}</span>{{ "" if loop.last else ", " }}{% endfor %}.{% endif %}
 {% if x.link %}Held to be the same account, <b>{{ word("confidence", x.link.confidence) | lower }}</b> confidence.
 {% set firm = x.link.basis | select("in", outside) | list %}{% set soft = x.link.basis | reject("in", outside) | list %}
 {% if firm %}<br>Outside the forum's control: {% for b in firm %}{{ word("forum_basis", b) | lower }}{{ "" if loop.last else ", " }}{% endfor %}.{% endif %}
 {% if soft %}<br>Within the forum's control: {% for b in soft %}{{ word("forum_basis", b) | lower }}{{ "" if loop.last else ", " }}{% endfor %}.{% endif %}
-<br><span class="pre">{{ x.link.reason }}</span>{% else %}Nothing on record says why this is still the same account.{% endif %}</p>{% endfor %}
+<br><span class="pre">{{ x.link.reason }}</span>{% if x.link.get("by") %} <span class="small">Held by {{ x.link.by }}{% if x.link.get("item_id") %}, on {{ part.cites([x.link.item_id], exhibit) }}{% endif %}.</span>{% endif %}{% else %}Nothing on record says why this is still the same account.{% endif %}</p>{% endfor %}
 {% if a.doubts %}<p class="note"><b>Weak points.</b> {{ a.doubts | join(" ") }}</p>{% endif %}
 {% endfor %}
 {% endmacro %}

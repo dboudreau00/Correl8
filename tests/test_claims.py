@@ -155,7 +155,7 @@ def identity(tx):
         conn.execute("INSERT INTO account (profile_id, type, value, norm, strong, created_by) VALUES (%s, 'TOX_PK', 'x', %s, true, %s)",
                      (p["id"], uuid.uuid4().hex, u.id))
         for text in ("It is the forum owner", "It is a reseller"):
-            conn.execute("INSERT INTO hypothesis (profile_id, statement, created_by) VALUES (%s, %s, %s)", (p["id"], text, u.id))
+            make.hypothesis(conn, p, u, text)
         make.grade(conn, u, c)
     return u, p, c, other
 

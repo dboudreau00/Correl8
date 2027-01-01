@@ -10,7 +10,7 @@ from contextlib import contextmanager
 
 from correl8 import ledger, policy, store
 from correl8.accounts import TLP, User
-from correl8.claims import ORDER, ceiling
+from correl8.claims import NAMES, ORDER, REMARK, TESTED, ceiling
 from correl8.db import Conn, all_rows, one, transaction, value
 from correl8.errors import Refused, conflict, invalid, not_found
 from correl8.vocab import LABELS
@@ -30,7 +30,7 @@ SETTLED = """c.withdrawn_at IS NULL AND NOT EXISTS (SELECT 1 FROM relationship r
 #: Indicators `x` that still have a claim, and those that also still say what it says, on three accepted excerpts.
 CLAIMED = "x.removed_at IS NULL AND EXISTS (SELECT 1 FROM claim c WHERE c.id = x.claim_id AND c.withdrawn_at IS NULL)"
 HOLDS = f"""({CLAIMED} AND x.statement = (SELECT c.value FROM claim c WHERE c.id = x.claim_id)
-             AND (SELECT count(*) FROM indicator_excerpt q JOIN item i ON i.id = q.item_id
+             AND (SELECT count(DISTINCT {REMARK.replace("x.", "q.")}) FROM indicator_excerpt q JOIN item i ON i.id = q.item_id
                    WHERE q.indicator_id = x.id AND i.state IN ('LINKED', 'SEALED')) >= 3)"""
 
 
@@ -47,14 +47,15 @@ def _profiles(conn: Conn, ids: list, identity: bool) -> dict:
                u.is_active AS owner_active, u.clearance >= p.classification AS owner_cleared,
                (SELECT count(*) FROM account a WHERE a.profile_id = p.id AND a.held_by = 'ACTOR') AS accounts,
                greatest((SELECT max(a.created_at) FROM account a WHERE a.profile_id = p.id),
+                        (SELECT max(a.created_at) FROM forum_account a WHERE a.profile_id = p.id AND a.removed_at IS NULL),
                         (SELECT max(a.created_at) FROM alias a WHERE a.profile_id = p.id)) AS newest,
                EXISTS (SELECT 1 FROM relationship r WHERE p.id IN (r.source_id, r.target_id) AND r.removed_at IS NULL
                           AND NOT r.suggested) AS groups,
                EXISTS (SELECT 1 FROM indicator x WHERE x.profile_id = p.id AND {CLAIMED}) AS behaviour,
                (SELECT count(*) FROM indicator x WHERE x.profile_id = p.id AND {CLAIMED} AND NOT {HOLDS}) AS thin,
                EXISTS (SELECT 1 FROM motivation x WHERE x.profile_id = p.id AND {CLAIMED}) AS ideology,
-               EXISTS (SELECT 1 FROM account a WHERE a.profile_id = p.id AND a.strong) AS strong_identifier,
-               (SELECT count(*) FROM hypothesis h WHERE h.profile_id = p.id AND h.removed_at IS NULL) AS tested,
+               EXISTS (SELECT 1 FROM account a WHERE a.profile_id = p.id AND {NAMES}) AS strong_identifier,
+               (SELECT count(*) FROM hypothesis h WHERE h.profile_id = p.id AND {TESTED}) AS tested,
                (SELECT count(*) FROM hypothesis h WHERE h.profile_id = p.id AND h.removed_at IS NULL
                    AND (%(identity)s OR NOT h.names_person)) AS hypotheses,
                (SELECT count(*) FROM item i WHERE i.profile_id = p.id AND i.integrity_failed_at IS NOT NULL

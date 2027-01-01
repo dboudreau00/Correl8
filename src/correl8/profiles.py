@@ -567,7 +567,7 @@ def keep_account(conn: Conn, user: User, profile_id, *, type: str, value: str, h
 
 def change_account(conn: Conn, user: User, account_id, changes: dict) -> dict:
     """`changes` holds only what was sent. Saying whose it is reaches the reports that said otherwise."""
-    if {"held_by", "holder"} & set(changes):
+    if {"held_by", "holder", "platform"} & set(changes):
         claims.lock_reach(conn, other_ids=[account_id])
     row = part(conn, user, "account", account_id, "That account")
     new = {k: v for k, v in changes.items() if k in ("platform", "control", "first_seen", "last_seen", "note")}
@@ -594,6 +594,8 @@ def change_account(conn: Conn, user: User, account_id, changes: dict) -> dict:
                       **({"item": str(row["item_id"])} if row["item_id"] else {}))
         if {"held_by", "holder"} & set(new):
             _another_holder(conn, user, row, new)
+        if "norm" in new:               # a user ID is nothing without its forum
+            claims.supersede(conn, user, other_ids=[row["id"]], why="a user ID was put on another forum")
         access.touched(conn, row["profile_id"])
         row |= new
     return _accounts(conn, user, row["profile_id"], [row])[0]
@@ -1300,6 +1302,7 @@ def merge(conn: Conn, user: User, winner_id, loser_id, reason: str) -> None:
     ledger.record(conn, user, "PROFILE_MERGED", "profile", winner["id"], winner["id"], loser=loser["id"], merge=merge_id,
                   reason=reason.strip())
     ledger.record(conn, user, "PROFILE_MERGED", "profile", loser["id"], loser["id"], winner=winner["id"], merge=merge_id)
+    claims.review_again(conn, moved["claim"])
     claims.recheck_profile(conn, user, winner["id"], "two profiles were merged")
     # Undoing it asks what was written after this row, which is the last one the merge itself wrote.
     conn.execute("UPDATE profile_merge SET moved = moved || jsonb_build_object('seq', (SELECT max(seq) FROM ledger)) WHERE id = %s", (merge_id,))
@@ -1389,6 +1392,7 @@ def undo_merge(conn: Conn, user: User, merge_id) -> None:
     access.touched(conn, winner["id"])
     ledger.record(conn, user, "MERGE_UNDONE", "profile", winner["id"], winner["id"], loser=loser["id"], merge=m["id"])
     ledger.record(conn, user, "MERGE_UNDONE", "profile", loser["id"], loser["id"], winner=winner["id"], merge=m["id"])
+    claims.review_again(conn, moved["claim"])
     for p_id in (winner["id"], loser["id"]):
         claims.recheck_profile(conn, user, p_id, "a merge was undone")
 
@@ -1449,6 +1453,7 @@ def split(conn: Conn, user: User, profile_id, *, display_name: str, subject_basi
     ledger.record(conn, user, "PROFILE_SPLIT", "profile", source["id"], source["id"], new_profile=new)
     ledger.record(conn, user, "PROFILE_CREATED", "profile", new, new, source_profile=source["id"], kind=source["kind"],
                   classification=source["classification"], visibility=source["visibility"])
+    claims.review_again(conn, move["claims"])
     for pid in (source["id"], new):
         claims.recheck_profile(conn, user, pid, "part of a profile was split off")
     access.touched(conn, source["id"])

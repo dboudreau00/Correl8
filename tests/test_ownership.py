@@ -109,7 +109,7 @@ def test_naming_a_person_does_not_rest_on_a_wallet_of_somebody_else(tx):
         u, other = make.user(conn), make.user(conn, "REVIEWER")
         p = make.profile(conn, u)
         for n in range(2):
-            conn.execute("INSERT INTO hypothesis (profile_id, statement, created_by) VALUES (%s, %s, %s)", (p["id"], f"Explanation {n}", u.id))
+            make.hypothesis(conn, p, u, f"Explanation {n}")
         c = make.claim(conn, p, u, make.item(conn, p, u, "SEALED"), make.item(conn, p, u), section="IDENTITY", label="Real name")
     a = add(Browser(u), p["id"], "ETH_ADDR", wallets.eth(word()))
     with tx() as conn:

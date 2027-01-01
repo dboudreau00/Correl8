@@ -58,7 +58,7 @@ code, `POST /auth/confirm`, then repeat the request.
 | POST | `/profiles/{id}/forums` | `{forum, seen_at, precision?, uid?, handle?, url?, status?, rank?, posts?, joined_on?, key_fpr?, note?, classification?, item_id?, text?, relevance?, reason?}` | `ForumAccount`. At least one of `uid`, `handle` and `url`. `text` is kept as the item it rests on |
 | POST | `/forums/{id}/sightings` | the same without `forum` | `ForumAccount`. Nothing seen before is changed |
 | POST | `/forums/sightings/{id}/take-back` | `{reason}` | `ForumAccount`, or null when it was the last one |
-| POST | `/forums/{id}/links` | `{before, after, basis[], confidence, reason}` | `ForumAccount`. 409 for more than `LOW` when `basis` holds only what the forum controls |
+| POST | `/forums/{id}/links` | `{before, after, what?, basis[], confidence, reason, item_id?}` | `ForumAccount`. `what` names the fields meant. 409 for more than `LOW` when `basis` holds only what the forum controls, or without an accepted `item_id` |
 | DELETE | `/forums/links/{id}` | | `ForumAccount` |
 | POST, DELETE | `/forums/{id}/remarks`, `/forums/remarks/{id}` | `{reason, classification?}` | `ForumAccount`, 204 |
 | POST | `/items/{id}/checks` | `{result: THERE, CHANGED or GONE, note?}` | `LinkCheck[]`. What a person saw |

@@ -89,7 +89,11 @@ def _event_day(e: dict) -> str:
     said = {"YEAR": f"{first:%Y}", "MONTH": f"{first:%B %Y}"}.get(e["precision"], _when(e["starts_on"]))
     if e.get("starts_time"):        # a time of day, as it was entered and in UTC
         return when.event_times(e)
-    return f"{said} to {_when(e['ends_on'])}" if e["ends_on"] and e["ends_on"] != e["starts_on"] else said
+    if not e["ends_on"] or e["ends_on"] == e["starts_on"]:
+        return said
+    last = dt.date.fromisoformat(e["ends_on"])
+    until = {"YEAR": f"{last:%Y}", "MONTH": f"{last:%B %Y}"}.get(e["precision"], _when(e["ends_on"]))
+    return said if until == said else f"{said} to {until}"
 
 
 def _word(kind: str, code) -> str:

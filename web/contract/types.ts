@@ -145,13 +145,17 @@ export interface ForumSighting {
 }
 /** What differs between two sightings, and why somebody holds that it is still one account. */
 export interface ForumChange {
-  before: string; after: string; from: string; to: string; what: { name: string; was: string; now: string }[];
-  link: { id: string; basis: string[]; confidence: Confidence; reason: string; by: PersonRef; at: string } | null;
+  before: string; after: string; from: string; to: string; ordered: boolean;       // ordered: it is known which of the two came first
+  what: { name: string; was: string; now: string }[];
+  /** Why it is the same account, for these fields and no others. `given` is the grade its author gave, and `confidence` what it counts as: LOW without accepted evidence. */
+  link: { id: string; basis: string[]; confidence: Confidence; given: Confidence; reason: string; by: PersonRef; at: string;
+    item: { id: string; title: string; kind: ItemKind; state: ItemState } | null } | null;
 }
 /** One account on one forum, as far as a person here thinks that it is one. None of it says by itself whose it is. */
 export interface ForumAccount {
   id: string; forum: string; note: string; created_at: string;
   sightings: ForumSighting[]; changes: ForumChange[];       // newest first
+  earlier: number;                    // sightings there are beyond the newest 2,000
   doubts: string[];                   // its weak points, in words. A report prints them too
   remarks: { id: string; reason: string; classification: Tlp; by: PersonRef; at: string }[];       // what is known of this forum's staff
   possible: { profile: ProfileRef; what: string[]; seen_at: string }[];       // seen on the same forum with the same ID or name. A possible, and no more

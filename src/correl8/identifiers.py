@@ -153,9 +153,22 @@ def make(type_: str, value: str) -> Found | None:
     return Found(type_, value.strip(), norm, t.is_strong) if norm and _valid(type_, norm) else None
 
 
+_ADDRESS = re.compile(r"(?:([a-z][a-z0-9+.-]*)://)?(?:[^/@\s]*@)?(?:www\.)?((?:[\w-]+\.)*[\w-]+)\.?(?::(\d{1,5}))?(?:[/?#]\S*)?")
+
+
+def forum_key(name: str) -> str:
+    """A forum's name as compared: case, width and spacing folded. Of an address it is the host, with its port unless that is the usual one. The rest of the address is
+    passed over, since people paste a page of the forum: two boards under one host need names. `forum_key` in the database (0030) does the same."""
+    text = " ".join(unicodedata.normalize("NFKC", name or "").split()).lower()
+    m = _ADDRESS.fullmatch(text)
+    if m is None or not (m[1] or "." in m[2]):
+        return text
+    return m[2] + (f":{m[3]}" if m[3] not in (None, "80", "443") else "")
+
+
 def on_forum(found: Found, forum: str) -> Found:
-    """A forum's user ID as compared. 4242 on one forum is not 4242 on another, so the forum is part of it (0029 does the same)."""
-    name = " ".join((forum or "").split()).lower()
+    """A forum's user ID as compared. 4242 on one forum is not 4242 on another, so the forum is part of it (0029 and 0030 do the same)."""
+    name = forum_key(forum)
     return replace(found, norm=f"{name} {found.norm}") if found.type == "FORUM_UID" and name else found
 
 

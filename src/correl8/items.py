@@ -873,6 +873,7 @@ RESTED_ON = f"""({CITED}
     OR EXISTS (SELECT 1 FROM payment_item x JOIN payment y ON y.id = x.payment_id WHERE x.item_id = i.id AND y.removed_at IS NULL)
     OR EXISTS (SELECT 1 FROM account a WHERE a.item_id = i.id)
     OR EXISTS (SELECT 1 FROM forum_sighting s WHERE s.item_id = i.id AND s.removed_at IS NULL)
+    OR EXISTS (SELECT 1 FROM forum_link s WHERE s.item_id = i.id AND s.removed_at IS NULL)
     OR {_ADDED_FROM} i.id)
     OR EXISTS (SELECT 1 FROM import_batch b WHERE b.item_id = i.id AND b.state = 'REVIEW')
     OR EXISTS (SELECT 1 FROM profile p WHERE p.avatar_item_id = i.id))"""
@@ -1242,6 +1243,8 @@ def _need_rereadable(conn: Conn, user: User, item: dict) -> None:
           FROM t JOIN payment_item pi ON pi.item_id = t.id JOIN payment x ON x.id = pi.payment_id WHERE x.removed_at IS NULL
         UNION SELECT 'forum', a.forum, s.classification <= %(clearance)s::tlp
           FROM t JOIN forum_sighting s ON s.item_id = t.id JOIN forum_account a ON a.id = s.account_id WHERE s.removed_at IS NULL
+        UNION SELECT 'forum', a.forum, t.classification <= %(clearance)s::tlp
+          FROM t JOIN forum_link s ON s.item_id = t.id JOIN forum_account a ON a.id = s.account_id WHERE s.removed_at IS NULL
         UNION SELECT 'speaker', s.speaker, s.profile_id IS NULL OR EXISTS (SELECT 1 FROM profile p WHERE p.id = s.profile_id AND {access.VISIBLE})
           FROM chat_speaker s WHERE s.item_id = %(item)s AND (s.profile_id IS NOT NULL OR s.incidental)
         UNION SELECT 'account', a.value, t.classification <= %(clearance)s::tlp FROM t JOIN account a ON a.item_id = t.id WHERE t.id <> %(item)s
@@ -1508,6 +1511,8 @@ def held(conn: Conn, user: User, item: dict) -> list[dict]:
           FROM t JOIN payment_item pi ON pi.item_id = t.id JOIN payment x ON x.id = pi.payment_id WHERE x.removed_at IS NULL
         UNION SELECT 'forum', a.forum, s.classification <= %(clearance)s::tlp
           FROM t JOIN forum_sighting s ON s.item_id = t.id JOIN forum_account a ON a.id = s.account_id WHERE s.removed_at IS NULL
+        UNION SELECT 'forum', a.forum, t.classification <= %(clearance)s::tlp
+          FROM t JOIN forum_link s ON s.item_id = t.id JOIN forum_account a ON a.id = s.account_id WHERE s.removed_at IS NULL
         UNION {_UNDER_REVIEW}
         UNION SELECT 'taken', m.title, m.classification <= %(clearance)s::tlp FROM item m
                WHERE m.parent_id = %(item)s AND m.purged_at IS NULL AND m.state IN ('LINKED', 'SEALED')

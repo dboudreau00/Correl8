@@ -120,8 +120,8 @@ def add_indicator(conn: Conn, user: User, profile_id, *, dimension: str, stateme
     if len(counter_evidence.strip()) < 3:
         raise invalid("Say what speaks against it, or that you looked and found nothing.")
     no_diagnosis(statement, counter_evidence)
-    if len({(str(e["item_id"]), _fold(e["quote"])) for e in excerpts}) < claims.EXCERPTS:
-        raise invalid("An indicator needs at least three different dated excerpts. One remark does not show a habit.")
+    if len({(_fold(e["quote"]).lower(), e["said_at"]) for e in excerpts}) < claims.EXCERPTS:
+        raise invalid("An indicator needs at least three different dated excerpts. One remark does not show a habit, however often it was captured.")
     if any(e["said_at"] > dt.datetime.now(dt.UTC) + dt.timedelta(days=1) for e in excerpts):
         raise invalid("An excerpt is dated in the future. Check its date.")
     _check_quotes(conn, user, profile_id, [(e["item_id"], e["quote"]) for e in excerpts])

@@ -213,7 +213,7 @@ def test_an_indicator_holds_what_it_quotes(tx, desk):  # noqa: F811
         good(judge(b, i))
     good(b.post(f"/profiles/{p['id']}/indicators", json={
         "dimension": "TRUST", "statement": "Stresses that debts are paid.", "mode": "OBSERVED", "counter_evidence": "Looked, found none.",
-        "excerpts": [{"item_id": i["id"], "quote": "I never pay late", "said_at": "2026-03-01T00:00:00Z"} for i in posts]}))
+        "excerpts": [{"item_id": i["id"], "quote": "I never pay late", "said_at": f"2026-03-0{n}T00:00:00Z"} for n, i in enumerate(posts, 1)]}))
     at, body = f"/items/{posts[0]['id']}/move", {"profile_id": str(q["id"]), "reason": "Another actor."}
     assert "debts are paid" in error(b.post(at, json=body), 409)["reasons"][0]
     with tx() as conn:

@@ -639,10 +639,15 @@ def _events_moved(conn: Conn, pid: str, frozen: list[dict]) -> int:
     for r in all_rows(conn, "SELECT event_id, profile_id, name, part FROM event_participant WHERE event_id = ANY(%s::uuid[])", (ids,)):
         people[str(r["event_id"])].append((str(r["profile_id"]) if r["profile_id"] else None, r["name"], r["part"]))
 
+    rests: dict = {i: set() for i in ids}
+    for r in all_rows(conn, "SELECT event_id, item_id FROM event_item WHERE event_id = ANY(%s::uuid[])", (ids,)):
+        rests[str(r["event_id"])].add(str(r["item_id"]))
+
     def moved(e: dict) -> bool:
         live = now.get(e["id"])
         # A version from before times of day holds none, and says of them what an event without one says.
-        if live is None or live["removed_at"] or _lower(live, e) or any(plain(live[k]) != e.get(k) for k in _EVENT):
+        if live is None or live["removed_at"] or _lower(live, e) or any(plain(live[k]) != e.get(k) for k in _EVENT) \
+                or not set(e.get("items", [])) <= rests[e["id"]]:
             return True
         there = {(i, None if i else name, part) for i, name, part in people[e["id"]]}
         return not {(pid, None, e["part"])} | {(x["id"], None if x["id"] else x["name"], x["part"]) for x in e["others"] if "id" in x} <= there
@@ -701,10 +706,13 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
                                                (exhibits, pid, list(_ACCEPTED)))}
     gone = len(set(exhibits) - standing) + value(conn, "SELECT count(*) FROM item WHERE id = ANY(%s::uuid[]) AND id <> ALL(%s::uuid[]) AND state <> ALL(%s)",
                                                  (drawn, exhibits, list(_ACCEPTED)))
+    forum_of = {str(r["id"]): r["platform"] for r in all_rows(conn, "SELECT id, platform FROM account WHERE id = ANY(%s::uuid[]) AND type = 'FORUM_UID'",
+                                                              ([a["id"] for a in content["accounts"]],))}
     held = {str(r["id"]): r["control"] for r in all_rows(conn, "SELECT id, control FROM account WHERE id = ANY(%s::uuid[]) AND profile_id = %s",
                                                          ([a["id"] for a in content["accounts"]], pid))}
     whose = {str(r["id"]): (r["held_by"], r["holder"]) for r in all_rows(conn, "SELECT id, held_by, holder FROM account WHERE id = ANY(%s::uuid[])", (list(held),))}
     others = sum(a["id"] in whose and whose[a["id"]] != (a.get("held_by", "ACTOR"), a.get("holder", "")) for a in content["accounts"])
+    elsewhere = sum(a["id"] in forum_of and forum_of[a["id"]] != a.get("platform", forum_of[a["id"]]) for a in content["accounts"])
     names = {r["value"] for r in all_rows(conn, "SELECT value FROM alias WHERE profile_id = %s", (pid,))}
     lost = sum(a["id"] not in held or _CONTROL.index(held[a["id"]]) < _CONTROL.index(a["control"]) for a in content["accounts"]) \
         + len(set(content["aliases"]) - names)
@@ -724,8 +732,11 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
         (_events_moved(conn, pid, content["events"]), "events were changed, lowered or removed"),
         (lost, "accounts or aliases were removed, moved to another profile or given a weaker control"),
         (others, "identifiers turned out to belong to somebody else than it says"),
+        (elsewhere, "user IDs turned out to be from another forum than it says"),
         (payments.moved(conn, pid, paid), "payments were changed, removed or left without accepted evidence, or have another holder"),
-        (forums.moved(conn, one(conn, "SELECT * FROM profile WHERE id = %s", (pid,)), content.get("forums", [])),
+        (forums.moved(conn, one(conn, "SELECT * FROM profile WHERE id = %s", (pid,)), content.get("forums", []),
+                      # A working version holds what its author may see, and is not out of date for what they may not.
+                      value(conn, "SELECT clearance FROM app_user WHERE id = %s", (v["author_id"],)) if v["purpose"] == "WORKING" else "RED"),
          "forum accounts were seen again, changed, taken back or left without accepted evidence"),
         (raised, "parts were given a stricter label"),
         (closed, "related profiles were closed to most people")) if n] + [f"{what} since." for changed, what in (

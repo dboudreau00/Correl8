@@ -366,5 +366,5 @@ def test_hostile_ties_and_events_draw(tx):
                         SELECT id, %s, 'INCONSISTENT', %s FROM hypothesis WHERE profile_id = %s""", (sealed["id"], u.id, p["id"]))
     v = submit(u, p)
     said = text(fetch(u, order(u, v, include=["BEHAVIOUR", "IDEOLOGY"], include_reason="The unit asked for it.")))
-    assert "March 2026 to 1 Apr 2026" in said and "a buyer" in said and "5.0% of pairs, over 12 accounts" in said and "made-up writers" in said
+    assert "March 2026 to April 2026" in said and "a buyer" in said and "5.0% of pairs, over 12 accounts" in said and "made-up writers" in said
     assert "typist" in said and "rival_0" in said and "kept_quiet" not in said and "rival_2" not in said

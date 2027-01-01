@@ -21,7 +21,7 @@ function sighting(more: Partial<T.ForumSighting>, by: T.PersonRef): T.ForumSight
     uid: '',
     handle: '',
     url: '',
-    status: 'ACTIVE',
+    status: 'UNKNOWN',
     rank: '',
     posts: null,
     joined_on: null,
@@ -46,14 +46,14 @@ function settle(x: T.ForumAccount) {
       const was = rows[n],
         what = telling.filter(([k]) => s[k] && was[k] && s[k] !== was[k]).map(([k, name]) => ({ name, was: was[k], now: s[k] }))
       return what.length
-        ? [{ before: was.id, after: s.id, from: was.seen_at, to: s.seen_at, what, link: old.get(was.id + s.id) ?? null }]
+        ? [{ before: was.id, after: s.id, from: was.seen_at, to: s.seen_at, ordered: was.seen_at.slice(0, 10) !== s.seen_at.slice(0, 10), what, link: old.get(was.id + s.id) ?? null }]
         : []
     })
     .reverse()
-  const firm = x.changes.some((c) => c.link?.basis.some((b) => outside.includes(b)))
+  const firm = x.changes.length > 0 && x.changes.every((c) => c.link && c.link.confidence !== 'LOW' && c.link.basis.some((b) => outside.includes(b)))
   x.doubts = [
     x.changes.some((c) => !c.link && c.what.some((w) => w.name !== 'PGP key')) &&
-      'The user ID or name changed, and nothing on record says why this is still the same account.',
+      'The user ID changed, and nothing on record says why this is still the same account.',
     x.changes.some((c) => c.what.some((w) => w.name === 'PGP key')) && !firm && 'The PGP key changed. The account may have been sold or taken over.',
     x.remarks.length > 0 && 'Staff of this forum are on record for changing or selling accounts.',
     !firm && 'All of this is what the forum showed, and whoever runs it can change it.',
@@ -67,6 +67,7 @@ const account = (forum: string, first: T.ForumSighting): T.ForumAccount => ({
   created_at: time(-30),
   sightings: [first],
   changes: [],
+  earlier: 0,
   doubts: [],
   remarks: [],
   possible: [],
@@ -150,7 +151,10 @@ export function forums({ path, method, b, user }: Asked): Answer | undefined {
     if (!c) return no('Nothing changed between those two sightings now. Look at the account again.', 409)
     if (b.confidence !== 'LOW' && !basis.some((k) => outside.includes(k)))
       return no('Whoever runs the forum could have made all of that, so it carries a low grade at most.', 409)
-    c.link = { id: id(), basis, confidence: b.confidence as T.Confidence, reason: String(b.reason), by: person(user), at: time() }
+    const proof = hit.p.items.find((i) => i.id === b.item_id)
+    if (b.confidence !== 'LOW' && !(proof && ['LINKED', 'SEALED'].includes(proof.state)))
+      return no('Above low, it has to rest on accepted evidence. Choose the item that shows it, or keep the grade low.', 409)
+    c.link = { id: id(), basis, confidence: b.confidence as T.Confidence, given: b.confidence as T.Confidence, item: proof ? brief(proof) : null, reason: String(b.reason), by: person(user), at: time() }
   } else if (step === 'remarks')
     hit.x.remarks.push({ id: id(), reason: String(b.reason), classification: hit.p.profile.classification, by: person(user), at: time() })
   return { body: settle(hit.x) }
