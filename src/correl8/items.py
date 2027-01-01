@@ -845,16 +845,18 @@ _LOST_SOON = dt.timedelta(days=7)
 #: An item `i` that something rests on, for the jobs that delete by themselves. `held` says the same to a person, by name.
 _LIVE_VERSION = """v.purpose <> 'WORKING' AND coalesce((SELECT r.decision FROM review r WHERE r.version_id = v.id
                                                         ORDER BY r.created_at DESC, r.id LIMIT 1), '') <> 'RETURNED'"""
-RESTED_ON = f"""(EXISTS (SELECT 1 FROM claim_item x JOIN claim c ON c.id = x.claim_id WHERE x.item_id = i.id AND c.withdrawn_at IS NULL)
+CITED = f"""(EXISTS (SELECT 1 FROM claim_item x JOIN claim c ON c.id = x.claim_id WHERE x.item_id = i.id AND c.withdrawn_at IS NULL)
     OR EXISTS (SELECT 1 FROM event_item x JOIN event e ON e.id = x.event_id WHERE x.item_id = i.id AND e.removed_at IS NULL)
     OR EXISTS (SELECT 1 FROM hypothesis_item x JOIN hypothesis h ON h.id = x.hypothesis_id WHERE x.item_id = i.id AND h.removed_at IS NULL)
     OR EXISTS (SELECT 1 FROM indicator_excerpt x JOIN indicator d ON d.id = x.indicator_id WHERE x.item_id = i.id AND d.removed_at IS NULL)
+    OR EXISTS (SELECT 1 FROM report_holds h JOIN report r ON r.id = h.report_id WHERE h.object_id = i.id AND r.type <> 'WORKING')
+    OR EXISTS (SELECT 1 FROM version_holds h JOIN profile_version v ON v.id = h.version_id WHERE h.object_id = i.id AND {_LIVE_VERSION}))"""
+#: The same, and what else keeps an item: a payment, an identifier read from it, a group map under review, the profile's picture.
+RESTED_ON = f"""({CITED}
     OR EXISTS (SELECT 1 FROM payment_item x JOIN payment y ON y.id = x.payment_id WHERE x.item_id = i.id AND y.removed_at IS NULL)
     OR EXISTS (SELECT 1 FROM account a WHERE a.item_id = i.id)
     OR EXISTS (SELECT 1 FROM import_batch b WHERE b.item_id = i.id AND b.state = 'REVIEW')
-    OR EXISTS (SELECT 1 FROM profile p WHERE p.avatar_item_id = i.id)
-    OR EXISTS (SELECT 1 FROM report_holds h JOIN report r ON r.id = h.report_id WHERE h.object_id = i.id AND r.type <> 'WORKING')
-    OR EXISTS (SELECT 1 FROM version_holds h JOIN profile_version v ON v.id = h.version_id WHERE h.object_id = i.id AND {_LIVE_VERSION}))"""
+    OR EXISTS (SELECT 1 FROM profile p WHERE p.avatar_item_id = i.id))"""
 #: The original of an unsealed dump, or of what was linked as one, that is still there: what the clock may take.
 _ON_THE_CLOCK = """(i.kind = 'DUMP' OR i.state = 'LINKED') AND i.sealed_blob_id IS NULL AND i.purged_at IS NULL AND i.processing <> 'PENDING'
                    AND b.deleted_at IS NULL"""
@@ -1222,7 +1224,7 @@ def _need_rereadable(conn: Conn, user: User, item: dict) -> None:
         UNION SELECT 'match', t.title, t.classification <= %(clearance)s::tlp
           FROM t WHERE t.id <> %(item)s AND (t.state <> 'POSSIBLE' OR t.classification > %(clearance)s::tlp) AND t.purged_at IS NULL
         UNION SELECT 'cited', i.title, i.classification <= %(clearance)s::tlp
-          FROM item i WHERE i.parent_id = %(item)s AND i.state = 'POSSIBLE' AND i.purged_at IS NULL AND {RESTED_ON}
+          FROM item i WHERE i.parent_id = %(item)s AND i.state = 'POSSIBLE' AND i.purged_at IS NULL AND {CITED}
         UNION {_UNDER_REVIEW}
         ORDER BY what, name""", claims.readable_params(user, item=item["id"]))
     _refuse_while(rests, said, "The kind stays as it is, because something rests on how the file was read.")

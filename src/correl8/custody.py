@@ -98,8 +98,24 @@ def _plainly(said) -> str:
     return "nothing" if said is None else ("yes" if said else "no") if isinstance(said, bool) else str(said)
 
 
+_STAMP = re.compile(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(:\d{2}(\.\d+)?)?(Z|[+-]00:?00)$")
+
+
+def _shown(said) -> str:
+    """A value as a person writes it: a time without its seconds, nothing as the word."""
+    if said is None or said == "":
+        return "nothing"
+    found = _STAMP.match(said) if isinstance(said, str) else None
+    return f"{found[1]} {found[2]} UTC" if found else _plainly(said)
+
+
 def _said(row: dict) -> str:
-    return "; ".join(f"{k.replace('_', ' ')}: {_plainly(row['detail'][k])}" for k in _DETAIL if row["detail"].get(k) is not None)
+    detail, out = row["detail"], []
+    was, now = detail.get("was"), detail.get("now")
+    if isinstance(was, dict) and isinstance(now, dict):        # a change, said as one: what it was and what it is
+        out = [f"{k.replace('_', ' ')} changed from {_shown(was.get(k))} to {_shown(now.get(k))}" for k in now]
+    return "; ".join(out + [f"{k.replace('_', ' ')}: {_shown(detail[k])}" for k in _DETAIL
+                            if detail.get(k) is not None and not (out and k in ("was", "now"))])
 
 
 def _slug(text: str) -> str:
@@ -148,7 +164,7 @@ def schedule(conn: Conn, user: User, profile_id, fmt: str) -> tuple[bytes, str, 
     from correl8 import items, reports
     p = access.open_profile(conn, user, profile_id)
     rows = all_rows(conn, f"""SELECT i.*, u.name AS by_name, b.sha256, b.blake3, b.size, s.locked_until,
-                                     coalesce(s.deleted_at, b.deleted_at) IS NOT NULL AS original_deleted, {items.RESTED_ON} AS cited
+                                     coalesce(s.deleted_at, b.deleted_at) IS NOT NULL AS original_deleted, {items.CITED} AS cited
                                 FROM item i JOIN app_user u ON u.id = i.created_by JOIN blob b ON b.id = i.blob_id LEFT JOIN blob s ON s.id = i.sealed_blob_id
                                WHERE i.profile_id = %s AND i.classification <= %s::tlp ORDER BY i.created_at, i.id""", (p["id"], user.clearance))
 

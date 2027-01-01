@@ -768,7 +768,9 @@ def _timeline(conn: Conn, user: User, pid) -> list[dict]:
             "event", e["id"], e["confidence"])
     for i in _item_rows(conn, user, pid):
         if i["state"] != "RULED_OUT" and not i["purged_at"]:
-            add(i["occurred_at"] or i["captured_at"], "EVIDENCE", i["title"],
+            # Material with a date and no time of day is placed on its day: no hour is made up for it.
+            dated = i["occurred_at"].date() if i["occurred_at"] and i.get("occurred_offset") is None else i["occurred_at"]
+            add(dated or i["captured_at"], "EVIDENCE", i["title"],
                 f"{LABELS['branding'][i['branding']] if i['branding'] else LABELS['item_kind'][i['kind']]}, {LABELS['item_state'][i['state']].lower()}", "item", i["id"],
                 suggested=i["state"] == "POSSIBLE")
     rows = _account_rows(conn, user, pid)
