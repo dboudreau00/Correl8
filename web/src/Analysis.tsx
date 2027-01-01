@@ -630,27 +630,29 @@ function Cell({ h, i, write }: { h: T.Hypothesis; i: T.ItemCard; write: boolean 
   const { label } = useSession(),
     v = h.stances[i.id],
     a = useAction()
-  return write ? (
+  const sign = v ? { CONSISTENT: '✓', INCONSISTENT: '×', NOT_APPLICABLE: '−' }[v] : '?'
+  return (
     <>
-      <select
-        disabled={a.busy}
-        aria-label={h.statement + ' · ' + i.title}
-        value={v || ''}
-        onChange={(e) =>
-          a.run(() =>
-            request('/hypotheses/' + h.id + '/items/' + i.id, { stance: e.target.value || null }, 'PUT'),
-          )
-        }
-      >
-        <option value="">Not judged</option>
-        <Options group="judgement" />
-      </select>
+      <div className={'judgement ' + (v || 'unjudged')}>
+        <span aria-hidden="true">{sign}</span>
+        {write ? (
+          <select
+            disabled={a.busy}
+            aria-label={h.statement + ' · ' + i.title}
+            value={v || ''}
+            onChange={(e) =>
+              a.run(() =>
+                request('/hypotheses/' + h.id + '/items/' + i.id, { stance: e.target.value || null }, 'PUT'),
+              )
+            }
+          >
+            <option value="">Not judged</option>
+            <Options group="judgement" />
+          </select>
+        ) : v ? label('judgement', v) : 'Not judged'}
+      </div>
       {a.note}
     </>
-  ) : v ? (
-    label('judgement', v)
-  ) : (
-    'Not judged'
   )
 }
 function EditHypothesis({ h }: { h: T.Hypothesis }) {

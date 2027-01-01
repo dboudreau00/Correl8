@@ -535,6 +535,13 @@ export function EvidenceTab({ a }: { a: T.ProfilePage }) {
   )
 }
 // One line for each speaker. The control shows what has been said so far, and choosing saves.
+function SpeakerBadge({ speaker, subject }: { speaker: string; subject: boolean }) {
+  return (
+    <span aria-hidden="true" className={subject ? 'avatar subject' : 'avatar'}>
+      {Array.from(speaker).slice(0, 2).join('').toUpperCase()}
+    </span>
+  )
+}
 function SpeakerRow({ s, d }: { s: T.Speaker; d: T.ItemDetail }) {
   const act = useAction(),
     [other, choose] = useState(false),
@@ -546,7 +553,10 @@ function SpeakerRow({ s, d }: { s: T.Speaker; d: T.ItemDetail }) {
     })
   return (
     <li className="speaker">
-      <code title={s.name}>{s.name}</code>
+      <span className="row nowrap">
+        <SpeakerBadge speaker={s.name} subject={s.profile?.id === d.profile_id} />
+        <code title={s.name}>{s.name}</code>
+      </span>
       <small>{s.messages.toLocaleString('en-US')}</small>
       {d.can_write ? (
         <select
@@ -636,7 +646,8 @@ function Messages({ d }: { d: T.ItemDetail }) {
         offset: String(offset),
       }),
     r = useData<T.Page<T.ChatMessage>>(path(at), true, { keep: true }),
-    total = r.data?.total ?? 0
+    total = r.data?.total ?? 0,
+    subjects = new Set(d.chat!.speakers.filter(s => s.profile?.id === d.profile_id).map(s => s.key))
   // Messages come in order, so the day is found by halving instead of by reading everything before it.
   async function jump(day: string) {
     let low = 0,
@@ -698,12 +709,21 @@ function Messages({ d }: { d: T.ItemDetail }) {
       {r.isPending && <Loading />}
       <ProblemNote error={r.error} retry={() => void r.refetch()} />
       <div className={r.isPlaceholderData ? 'messages refreshing' : 'messages'}>
-        {r.data?.rows.map((m) => (
-          <blockquote key={m.seq} className={m.incidental ? 'muted' : ''}>
-            <code>{m.speaker}</code> <small>{m.at ? stamp(m.at) : 'No time'}</small>
-            <p className="pre">{m.body}</p>
-          </blockquote>
-        ))}
+        {r.data?.rows.map((m) => {
+          const subject = subjects.has(m.speaker_key)
+          return (
+            <blockquote key={m.seq} className={subject ? 'from-subject' : ''}>
+              <SpeakerBadge speaker={m.speaker} subject={subject} />
+              <div className={m.incidental ? 'muted' : ''}>
+                <div className="row">
+                  <code>{m.speaker}</code>
+                  <small>{m.at ? stamp(m.at) : 'No time'}</small>
+                </div>
+                <p className="pre">{m.body}</p>
+              </div>
+            </blockquote>
+          )
+        })}
       </div>
       {r.data && !total && <Empty>No messages</Empty>}
       {total > page && (
