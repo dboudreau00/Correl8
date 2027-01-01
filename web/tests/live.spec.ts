@@ -605,7 +605,8 @@ test('the ledger checks out, and an account is made and shown once', async ({ br
   await expect(p.locator('tbody tr').first()).toContainText('Item sealed')
   await p.goto('/users')
   await btn(p, 'Add user').click()
-  await p.getByLabel('Name', { exact: true }).fill('Fern Hollow')
+  // A name is one person's, so each run has its own.
+  await p.getByLabel('Name', { exact: true }).fill('Fern Hollow ' + run)
   await p.getByLabel('Email').fill('fern.' + run + '@example.test')
   await dialog(p).getByRole('button', { name: 'Add user' }).click()
   await confirmed(p, 'lead', () => expect(p.getByText('This will not be shown again')).toBeVisible())
@@ -615,7 +616,7 @@ test('the ledger checks out, and an account is made and shown once', async ({ br
   await expect(p.getByText('fern.' + run)).toBeVisible()
   for (const tab of ['policy', 'health', 'calibration']) {
     await p.goto('/settings?tab=' + tab)
-    await expect(p.locator('main .panel')).toBeVisible()
+    await expect(p.locator('main .panel').first()).toBeVisible()
     await expect(p.getByRole('alert')).toHaveCount(0)
   }
 })
