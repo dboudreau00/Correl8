@@ -74,12 +74,14 @@ export interface User {
   sections: RestrictedSection[];      // restricted sections this person may open
   must_change_password: boolean;
   fresh: boolean;                     // a code was entered in the last 15 minutes
+  master: boolean;                    // the master administrator: reads the whole ledger. Set from the command line only
 }
 
 /** GET /auth/me. Refresh after each change that could move a badge. */
 export interface Me {
   user: User;
   counts: { alerts: number; possibles: number; reviews: number; tasks: number };
+  notices?: { ledger_broken?: boolean };   // for administrators and reviewers: the last check of the ledger found changes
 }
 
 /** GET /meta. Labels for every code above, so the UI never invents wording. */
@@ -483,17 +485,45 @@ export interface SavedView { id: string; name: string; kind: ProfileKind; params
 
 // ------------------------------------------------------------------ administration
 
-export interface UserRow { id: string; name: string; email: string; role: Role; clearance: Tlp; sections: RestrictedSection[]; is_active: boolean; last_sign_in: string | null; created_at: string }
+export interface UserRow {
+  id: string; name: string; email: string; role: Role; clearance: Tlp; sections: RestrictedSection[]; is_active: boolean; last_sign_in: string | null; created_at: string;
+  is_master: boolean;
+  last_address: string | null;        // where the last sign-in came from
+  failed_day: number;                 // wrong sign-ins in the last 24 hours
+  locked_until: string | null;        // sign-in is locked until then, for somebody at least; POST /users/{id}/unlock ends it
+}
 /** Shown once, straight after an account is created or reset. It cannot be fetched again. */
 export interface NewCredentials { id: string; password: string; otpauth: string; qr_svg: string; recovery_codes: string[] }
 
-export interface LedgerRow { seq: number; at: string; actor: string; action: string; label: string; object_type: string | null; object_id: string | null; profile: ProfileRef | null; detail: Record<string, unknown> }
-export interface LedgerVerdict { rows: number; anchors: number; intact: boolean; problems: string[]; checked_at: string }
+/** One row of the ledger, as far as this reader may know it. A master administrator gets every field of every row from GET /ledger. */
+export interface LedgerRow {
+  seq: number; at: string; actor: string; action: string; label: string; object_type: string | null; object_id: string | null; profile: ProfileRef | null; detail: Record<string, unknown>;
+  actor_id: string | null;            // null for the product itself, the command line and somebody not signed in
+  actor_email: string | null;         // for administrators and reviewers
+  object: { type: string | null; id: string | null; label: string | null } | null;   // the label only where the reader may open it
+  address: string | null;             // where the request came from, for administrators and reviewers
+  session: string | null;             // the sign-in session that wrote it, for administrators and reviewers
+}
+/** `unanchored` rows lie after the newest copy in locked storage: cut or rewritten, they would pass the check. */
+export interface LedgerVerdict { rows: number; anchors: number; intact: boolean; problems: string[]; checked_at: string; unanchored: number; unanchored_since: string | null }
+/** GET /ledger/state. `intact` is what the last check said, null when there was none. */
+export interface LedgerState { rows: number; unanchored: number; unanchored_since: string | null; anchor: number | null; anchored_at: string | null; checked_at: string | null; intact: boolean | null }
+/** A ledger export that was made. The file is not kept: compare the one somebody holds by its SHA-256. */
+export interface LedgerExport {
+  id: string; by: { id: string | null; name: string }; at: string; filters: Record<string, unknown>;
+  first_seq: number | null; last_seq: number | null; rows: number;
+  complete: boolean;                  // an unbroken run of rows, which alone shows that none is missing
+  filename: string; sha256: string; size: number; fingerprint: string;
+}
+export interface SigningKey { fingerprint: string; created_at: string; retired_at: string | null }
+/** A profile whose owner's account is switched off. For a master administrator. */
+export interface OwnerlessProfile { id: string; kind: ProfileKind; display_name: string; classification: Tlp; visibility: "TEAM" | "RESTRICTED"; owner_id: string; owner_name: string; listed: number }
 
 export interface Settings {
   policy: { version: string; activated_at: string; text: string };
   declarations: { key: "PROHIBITED_CONTENT_POLICY" | "RESPONSIBLE_PERSON" | "LAWFUL_BASIS"; label: string; help: string; value: string | null; by: PersonRef | null; at: string | null }[];
   health: { key: string; label: string; ok: boolean; detail: string }[];
   calibrations: Calibration[];
-  sessions: { id: string; created_at: string; last_seen_at: string; current: boolean }[];     // this user's own
+  signing_keys: SigningKey[];         // the key that signs packs and ledger exports first, then the retired ones
+  sessions: { id: string; created_at: string; last_seen_at: string; current: boolean; address: string | null }[];     // this user's own
 }

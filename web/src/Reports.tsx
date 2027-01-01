@@ -31,6 +31,7 @@ import {
   type Values,
 } from './core'
 import { ClaimRow } from './Claims'
+import { ActivityLink, FileHash } from './Audit'
 import { bad } from './Items'
 import { sealCited, SealCited } from './Kept'
 import { CustomReport, WorkingCopy } from './ReportBuilder'
@@ -402,6 +403,8 @@ function Files({ rows, off = false }: { rows: T.ReportRow[]; off?: boolean }) {
         <small>
           Version {r.version}, {date(r.created_at)}
         </small>
+        <FileHash value={r.sha256} />
+        <ActivityLink id={r.id} />
         {!off && (
           <Download path={'/reports/' + r.id + '/download'} filename={r.filename}>
             Download

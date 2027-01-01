@@ -171,12 +171,18 @@ def work(stop: threading.Event) -> None:
     from correl8 import backup
     _load()
     sweep_at, began = 0.0, time.monotonic()
+    watch_at = 0.0
     while not stop.is_set():
         try:
             if time.monotonic() >= sweep_at:
                 sweep_at = time.monotonic() + 3600
                 store.sweep()
                 backup.watch(time.monotonic() - began)
+            if time.monotonic() >= watch_at:       # the head of the ledger to locked storage when it is due, and alerts from new rows
+                from correl8 import audit, ledger
+                watch_at = time.monotonic() + 20
+                ledger.protect_quietly()
+                audit.watch_quietly()
             _daily()
             Path(tempfile.gettempdir(), "correl8-worker.alive").touch()      # the container's health check: it runs, and the database answers
             busy = run_one()

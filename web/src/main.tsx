@@ -52,6 +52,7 @@ import { ReportBuilder } from './ReportBuilder'
 import { ImportPage } from './Groups'
 import { ComparePage } from './Analysis'
 import { Users, Activity, Settings } from './Admin'
+import { AlertLink, LedgerNotice } from './Audit'
 import { Password, Theme } from './Account'
 import { FirstSteps, useFirstSteps, useLanding } from './FirstSteps'
 import { Help } from './Help'
@@ -635,6 +636,7 @@ function Home() {
         Home
       </Heading>
       {!meta.files_accepted && write && <Closed />}
+      <LedgerNotice />
       {steps && (
         <div className="before">
           <FirstSteps steps={steps} />
@@ -797,6 +799,7 @@ function Alerts() {
                         Open evidence
                       </Link>
                     )}
+                    <AlertLink a={a} />
                   </span>
                   <small>
                     {!a.read && 'Unread · '}

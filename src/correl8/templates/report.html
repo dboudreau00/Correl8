@@ -29,6 +29,8 @@
     <dt>Why this is a subject</dt><dd class="pre">{{ p.subject_basis }}</dd>
     {% if include_reason %}<dt>Restricted sections</dt><dd>Included, because: {{ include_reason }}</dd>{% endif %}
     <dt>Version hash</dt><dd class="mono">{{ v.content_sha256 }}</dd>
+    {% if v.seal is defined %}<dt>Signing key</dt><dd class="mono">{{ v.seal.fingerprint }}</dd>
+    {% if v.seal.ledger_head %}<dt>Ledger head</dt><dd class="mono">row {{ v.seal.ledger_head.seq }}, {{ v.seal.ledger_head.hash }}</dd>{% endif %}{% endif %}
   </dl>
   <p class="note">Links and domains are written so that they do not open. Hidden characters in a name are written out as [U+...].</p>
 </section>

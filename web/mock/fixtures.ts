@@ -30,6 +30,11 @@ export const users: T.UserRow[] = roles.map((role, i) => ({
   is_active: true,
   last_sign_in: time(-1),
   created_at: time(-90),
+  // The first account is the master administrator, as on a real installation.
+  is_master: i === 0,
+  last_address: '192.0.2.' + (10 + i),
+  failed_day: i === 3 ? 5 : 0,
+  locked_until: i === 3 ? time(0.01) : null,
 }))
 /** For these two nobody has declared anything yet, and the last one is the first ever to sign in. */
 export const undeclared = (u: { email: string }) => /^(intake|first)@/.test(u.email)
@@ -258,11 +263,16 @@ export const ledger: T.LedgerRow[] = [
     seq: i + 1,
     at: time(i - 5),
     actor: dana.name,
+    actor_id: dana.id,
+    actor_email: users[0].email,
     action: action as string,
     label: label as string,
     profile: ref(forge.profile),
     object_type: 'profile',
     object_id: forge.profile.id,
+    object: { type: 'profile', id: forge.profile.id, label: forge.profile.display_name },
+    address: '192.0.2.10',
+    session: null,
     detail: detail as Record<string, unknown>,
   }))
   .reverse()

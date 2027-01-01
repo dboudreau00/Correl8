@@ -30,6 +30,8 @@ import { comparison, style, calibration } from './style.ts'
 import { customReports } from './custom-report.ts'
 import { digits, hint, marked, money, paidEdges, paidEntries, paymentsOf, settle } from './money.ts'
 import { firstSteps, putAway } from './first-steps.ts'
+import { audit, notices, signingKeys } from './audit.ts'
+import { actions } from './actions.ts'
 
 // What was uploaded, kept so that a file can be recognised, and read again as another kind.
 const files = new Map<string, { bytes: Buffer; type: string }>()
@@ -220,9 +222,10 @@ const settings: T.Settings = {
     },
   ],
   calibrations: [calibration],
+  signing_keys: signingKeys,
   sessions: [
-    { id: id(), created_at: time(), last_seen_at: time(), current: true },
-    { id: id(), created_at: time(-3), last_seen_at: time(-2), current: false },
+    { id: id(), created_at: time(), last_seen_at: time(), current: true, address: '192.0.2.10' },
+    { id: id(), created_at: time(-3), last_seen_at: time(-2), current: false, address: '198.51.100.4' },
   ],
 }
 // For two of the accounts nobody else has declared anything.
@@ -470,6 +473,7 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         ...row,
         must_change_password: b.email === 'change@example.test',
         fresh: !b.email.startsWith('intake'),
+        master: row.is_master,
       }
       const t = id()
       sessions.set(t, u)
@@ -524,6 +528,7 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
     if (['auth/sign-in', 'auth/me'].includes(path))
       return send({
         user,
+        notices: notices(user),
         counts: {
           alerts: alerts.filter((a) => !a.read).length,
           possibles: possible.length,
@@ -535,7 +540,20 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
     const accepted =
       meta.files_accepted &&
       (!undeclared(user) || settings.declarations.some((d) => d.by?.id === user.id))
-    if (path === 'meta') return send({ ...meta, files_accepted: accepted })
+    if (path === 'meta')
+      return send({ ...meta, labels: { ...meta.labels, action: actions }, files_accepted: accepted })
+    // The audit log, the master administrator's steps and the ledger export.
+    const audited = audit({ path, method, b, query: url.searchParams, user })
+    if (audited?.file) {
+      res.writeHead(200, {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': 'attachment; filename=' + audited.file.name,
+        'X-Correl8-SHA256': audited.file.sha256,
+      })
+      res.end(audited.file.text)
+      return
+    }
+    if (audited) return send(audited.body, audited.status)
     const cards = pages.map((a) => a.profile)
     if (path === 'people') return send(users.map(person))
     if (path === 'first-steps') {
@@ -1822,7 +1840,17 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
     if (area === 'users') {
       if (get) return send(users)
       if (!key) {
-        const row: T.UserRow = { ...b, id: id(), is_active: true, created_at: time(), last_sign_in: null }
+        const row: T.UserRow = {
+          ...b,
+          id: id(),
+          is_active: true,
+          created_at: time(),
+          last_sign_in: null,
+          is_master: false,
+          last_address: null,
+          failed_day: 0,
+          locked_until: null,
+        }
         users.push(row)
         return send(credentials(row.id))
       }
@@ -1832,25 +1860,6 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       Object.assign(row, b)
       return send(row)
     }
-    if (path === 'ledger')
-      return page(
-        ledger.filter(
-          (l) =>
-            (!q.actor || has(l.actor, q.actor)) &&
-            (!q.action || l.action === q.action) &&
-            (!q.profile_id || l.profile?.id === q.profile_id) &&
-            (!q.from || l.at >= q.from) &&
-            (!q.to || l.at.slice(0, 10) <= q.to),
-        ),
-      )
-    if (path === 'ledger/verify')
-      return send({
-        rows: ledger.length,
-        anchors: 1,
-        intact: true,
-        problems: [],
-        checked_at: time(),
-      } satisfies T.LedgerVerdict)
     if (path === 'auth/recovery-codes') return send({ codes: recovery })
     if (key === 'sessions' && area === 'auth') {
       settings.sessions = settings.sessions.filter((s) => s.id !== sub)

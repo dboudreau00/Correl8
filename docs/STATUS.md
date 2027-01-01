@@ -52,6 +52,16 @@ Optional: `CORREL8_KEK_ID`, `CORREL8_KEK_RETIRED`, `CORREL8_S3_SECURE`, `CORREL8
 
 ## Decisions already made
 
+- **The master administrator** (migration `0023`, `docs/design/audit.md`). A flag on an administrator's account, set by `correl8 create-user --master`
+  or `correl8 master --email ... [--remove]` with the owner's database password (with Docker: `docker compose run --rm migrate correl8 master ...`).
+  The first administrator of an installation is one. The master reads the whole ledger, exports it, and gives a profile whose owner has left to
+  somebody else. Only a master or the command line demotes, lowers, switches off or resets an administrator. `correl8 reset-user` is the way back in
+  for a master who has lost everything.
+- **Where a request came from** is in every ledger row's detail as `address` and `session`, search words as `q`. A refusal is a row
+  `ACCESS_REFUSED` that keeps what was asked for in its detail, not as its object, so it is no part of an exhibit's custody.
+- **Signed hand-over.** Evidence packs and `correl8 ledger export` carry `manifest.json`, `manifest.sig` and `signing-key.pub`; `verify.py` in each
+  checks them with no library. The key is in `signing_key`, its private half under the key-encryption key, and `rotate-keys` moves it.
+
 Things the code or the contract assumes that the project map does not spell out.
 
 - **Events** (migration `0006`). `event(id, title, kind, starts_on, ends_on, precision, summary, location, classification, confidence, reliability, credibility, rationale, created_by, created_at, updated_at, removed_at)`, `event_participant(event_id, profile_id null, name, part)` and `event_item(event_id, item_id)`. A graded event needs a reason and one accepted item, as a claim does.

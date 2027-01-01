@@ -48,6 +48,7 @@ import {
   urlFor,
   Why,
 } from './core'
+import { ActivityLink } from './Audit'
 import { Browse, useIntake } from './Intake'
 import { Custody, DeleteItem, GoingSoon, moment, occurred, Receipt, Repair, TimeFields, Trash } from './Kept'
 import { CreateProfile } from './Registry'
@@ -1554,6 +1555,7 @@ function Content({ d, keys, judged }: { d: T.ItemDetail; keys: boolean; judged?:
         </>
       )}
       <Custody d={d} />
+      <ActivityLink id={d.id} />
     </>
   )
 }

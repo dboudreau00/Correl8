@@ -354,7 +354,8 @@ def test_listing_evidence_is_one_row_each_time(tx, desk):
     assert b.get("/items", params={"q": "secret words", "profile_id": str(p["id"]), "limit": 2}).json()["total"] == 3
     with tx() as conn:
         (row,) = rows()
-    assert row["detail"] == {"shown": 2, "total": 3} and row["profile_id"] == p["id"]
+    # Where from, which session and the words searched for are on every such row now; what it found is unchanged.
+    assert {k: row["detail"][k] for k in ("shown", "total", "q")} == {"shown": 2, "total": 3, "q": "secret words"} and row["profile_id"] == p["id"]
 
 
 def test_an_item_that_moved_while_somebody_waited_is_not_changed_through_its_old_profile(tx, desk):

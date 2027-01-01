@@ -165,13 +165,19 @@ def evidence_pack(conn: Conn, version: dict, content: dict, readme: str) -> tupl
                                            "Sealed", "Bytes", "SHA-256", "BLAKE3", "Exhibit reference", "Date of the material", "Note",
                                            "Case reference", "Officer in the case"], register))
             add("custody.csv", csv_bytes(["Ledger row", "Time", "Exhibit", "By", "Action", "Detail", "Row hash"], custody(conn, exhibits)))
-            add("manifest.json", json.dumps(json.loads(dumps({
+            add("README.txt", readme.encode())
+            add("verify.py", (files("correl8") / "templates" / "verify_pack.py").read_bytes())
+            # The manifest comes last and is signed: it names the hash of every other file, so one signature covers the pack.
+            from correl8 import signing
+            manifest = json.dumps(json.loads(dumps({
                 "made_by": "Correl8", "profile": content["profile"]["id"], "version": version["number"], "version_id": version["id"],
                 "case": {k: case.get(k) or "" for k in ("case_reference", "legal_basis", "officer_in_case")},
                 "version_sha256": version["content_sha256"], "policy": content["policy"], "classification": content["classification"],
-                "exhibits": entries})), indent=2, ensure_ascii=True).encode())
-            add("README.txt", readme.encode())
-            add("verify.py", (files("correl8") / "templates" / "verify_pack.py").read_bytes())
+                "exhibits": entries, **{k: version["seal"][k] for k in ("ledger_head",) if version.get("seal")},
+                "signed_by": signing.current(conn).fingerprint, "files": dict(sorted(sums.items()))})), indent=2, ensure_ascii=True).encode()
+            add("manifest.json", manifest)
+            for name, data in signing.envelope(conn, manifest)[1].items():
+                add(name, data)
             add("SHA256SUMS", "".join(f"{sums[n]}  {n}\n" for n in sorted(sums)).encode())
         with open(path, "rb") as f:
             return store.receive(f, PACK_LIMIT), ours

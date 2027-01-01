@@ -19,6 +19,7 @@ from correl8 import (
     access,
     accounts,
     alerts,
+    audit,
     backup,
     claims,
     events,
@@ -296,7 +297,13 @@ def _anchored(conn: Conn) -> tuple[bool, str]:
                          FROM ledger_anchor a ORDER BY a.seq DESC LIMIT 1""")
     if row is None:
         return False, "No copy of the ledger's head is in locked storage yet. Run `correl8 ledger anchor`."
-    return row["recent"] or row["at_head"], f"Row {row['seq']} was anchored on {row['created_at']:%Y-%m-%d at %H:%M} UTC."
+    # How much is not under a locked copy yet, in numbers. A cut or a rewrite of those rows would pass the check.
+    open_ = ledger.unprotected(conn)
+    waiting = bool(open_["rows"]) and value(conn, "SELECT %s < now() - interval '1 hour'", (open_["since"],))
+    return not waiting, (f"Row {row['seq']} was anchored on {row['created_at']:%Y-%m-%d at %H:%M} UTC. " + (
+        "Every row is under a locked copy." if not open_["rows"] else
+        f"{open_['rows']} {'row' if open_['rows'] == 1 else 'rows'} since then {'is' if open_['rows'] == 1 else 'are'} not yet protected, "
+        f"the oldest from {open_['since']:%Y-%m-%d %H:%M} UTC.") + (" Start `correl8 worker`, or anchor now on Activity." if waiting else ""))
 
 
 def _verified(conn: Conn) -> tuple[bool, str]:
@@ -338,6 +345,7 @@ CHECKS = (("database", "Database", _database), ("storage", "Storage and object l
           ("sandbox", "File reader is offline", _sandbox), ("worker", "Worker", _worker),
           ("anchor", "Last ledger anchor", _anchored), ("ledger", "Last ledger check", _verified),
           ("backup", "Last backup", backup.health_last), ("backup_check", "Last backup check", backup.health_check),
+          ("addresses", "Where people sign in from", audit.health_addresses), ("signing", "Signing key", audit.health_signing),
           ("keys", "Encryption keys", _keys), ("https", "Encrypted connection", _https))
 
 

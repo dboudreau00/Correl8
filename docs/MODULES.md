@@ -43,7 +43,12 @@ Shared shapes are in `views.py`, the words for codes in `vocab.py`.
 | `backup.py`, `backup_set.py`, `restore.py` | `backup.run(folder=None, *, reread=False) -> dict`, `backup.verify(folder=None) -> Checked`, `backup.serve()` (the service), `backup.watch(up_for)` for the worker, `backup.health_last(conn)` and `health_check(conn)`. `restore.restore(folder, *, keep_storage=False) -> dict`, into an empty installation only. Every table is in a backup without being named anywhere, if the application's role may read it, and so is every file a `blob` row names. Anything kept **only** in storage has to be added to `backup._catalogue` and `restore._anchors`. [Why it is so](design/backup.md) |
 | `claims.py` | `supersede(conn, actor, *, claim_ids, item_ids, event_ids, profile_id, why)` marks every report whose version holds any of these. `other_ids` are payments and identifiers. `lock_reach(...)` takes the locks that needs, before the first ledger row |
 | `alerts.py` | `shared_identifier(conn, profile_id, type_, norm, label, classification, *, item_id=None, imported=False)`; alerts are worded again at each reading, for that reader, and `shared_words` and `branding_words` give `{message, other, item_id}` |
-| `access.py` | `VISIBLE`, `ACCOUNT_SEEN`: the SQL conditions for a profile and for an identifier |
+| `access.py` | `VISIBLE`, `ACCOUNT_SEEN`: the SQL conditions for a profile and for an identifier. `need_master(user)`, `need_auditor(user)` |
+| `accounts.py` | `User.master`: the master administrator, a flag that only the owner of the tables sets (`set_master`, for the command line). `update` and `reset` hold the rule that only a master or the command line demotes, lowers, switches off or resets an administrator |
+| `ledger.py` | `record(...)` as before. `begin(**stamp)` and `origin()`: every row of a request carries its address and session, every row of a command its operator. `MATTERS`: the actions after which the head is anchored at once; add a new action that changes who may do what, or destroys or sends out something. `protect()`, `unprotected(conn)`, `Verdict.unanchored` |
+| `audit.py` | `refused(...)` (called by `api/core.py` for every refusal), `after(conn, user, request)` (the row for a read that wrote none: add a GET route that shows case material to `_READS`), `first_in` and `count_in` (limits), `whole(conn, rows)` (the master's unredacted rows, for the log only), `dressed(...)` (what `views.ledger_rows` adds for everybody else), `where(...)` and `VIEWS` (filters), `watch()` (alerts drawn from new rows, whoever wrote them), `take_over`, `seal(conn)` |
+| `signing.py` | `current(conn) -> Key` (made on first use), `envelope(conn, manifest) -> (Key, {"manifest.sig": ..., "signing-key.pub": ...})`, `every(conn)`, `rewrap(conn)` |
+| `handover.py` | `export(conn, actor, where, params, filters) -> dict` with the path of a ZIP of ledger rows that checks itself offline, `listing(conn)` |
 
 ## Locks
 
@@ -60,6 +65,9 @@ Profiles by id, then items, then claims, then the ledger last. Nothing slow (sto
   404 covers "gone" and "not yours" alike.
 - Restricted sections (`BEHAVIOUR`, `IDEOLOGY`, `IDENTITY`) are checked with `user.sections` wherever a claim, excerpt, report or export could carry them.
 - Files are opened only in `correl8.sandbox`.
+- A refused request, and a GET that shows case material without writing a row, are recorded by `api/core.py` through `audit.py`. A route needs to
+  do nothing for the first. For the second, name it in `audit._READS`.
+- A manifest that leaves Correl8 is signed: put the hash of every file into it, then add what `signing.envelope` returns.
 
 ## Migrations
 
