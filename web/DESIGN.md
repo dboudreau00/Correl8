@@ -61,7 +61,8 @@ which the backend serves at `/`. The contract is shared with the backend: change
 - From two characters, wait 200 ms, then open a panel grouped Actors, Groups, Events, Evidence, with "See all 34" links to `/search?q=`. Show `match` as the reason for each hit.
 - If the text holds identifiers, or several lines are pasted, put **Identifiers** first: each one normalised, marked strong or weak, with the profiles that already hold it, or "Not on any profile" with Create actor and Add to an existing profile. One that a profile marks as somebody else's says whose it is, and one that can be several things says "Could be this".
 - Up and Down move, Enter opens, Escape closes and returns focus. Use the ARIA combobox pattern.
-- **New** offers Actor, Group, Event, and Evidence on the open profile. **Bell** opens the alerts panel. **User menu**: name, role, clearance, theme, change password, sign out.
+- **New** offers Actor, Group, Event, and Evidence on the open profile. **Bell** opens the alerts panel. **User menu**: name, role, clearance, theme, help, change password, sign out.
+- `?` opens Help from any page, unless somebody is typing or a dialog is open.
 
 ## 4. Look
 
@@ -98,6 +99,7 @@ Toasts are only for success that is otherwise invisible ("Copied"). Never for er
 Email, password and code on one form. One failure message, whatever was wrong. If `must_change_password`, go to a "Choose a new password" step first (12 characters or more). Offer "Use a recovery code".
 
 ### Home, `/`
+While an installation is new, **First steps** come first: `GET /first-steps`, in order, the next one marked, ticked from real data, each a link to the exact place. It can be put away, and Help brings it back.
 What needs me today, in this order; hide a block that is empty: Reopened profiles, Reviews waiting for me, My tasks, Possibles (oldest first), Due for deletion within 14 days, Recent events, Recently updated profiles.
 
 ### Actors, `/actors`, and Groups, `/groups`
@@ -109,6 +111,7 @@ One screen, two kinds. Table by default, cards as an option, both remembered.
 
 ### New actor or group (dialog)
 Name, then "Why is this a subject?" (required, at least 10 characters, with the help text "One line. Nobody is profiled without a reason."), classification, aliases, and a box to paste identifiers. Call `/profiles/similar` while the name is typed and list matches inline. A 409 `duplicate` shows `similar` with "Open" on each and "Create anyway".
+A post or a list is read as it is pasted. "Keep this text as evidence" is ticked unless a single handle was typed. What was recognised can be unticked: a post also names other people. A single word is asked about, a sentence is left out, and "Leave all out" settles the rest. Why it was refused stays in view above the button.
 
 ### Profile, `/actors/:id` and `/groups/:id`
 The heart of the product.
@@ -133,6 +136,7 @@ The heart of the product.
 - **Possibles tray**, 300 px, on every tab. Accepts files, pasted text and URLs anywhere on it. Each card: kind, title, excerpt, age, days until deletion once under 14, and three actions: **Link**, **Seal**, **Rule out**. Link and Seal ask "Is this about this actor?" (confidence) and "Why?" (one line). Rule out asks why. Collapses to a tab under 1100 px.
 - **To complete bar**, pinned to the bottom: gates with `ok: false`. Each one jumps to its `tab`. Expands to the full list. Where `or_reason` applies, offer "Not assessed, because...". When all pass it reads "Ready to submit".
 - The header stays visible, shrunk to one line, on scroll.
+- A claim that is still to be graded is graded on the overview, and a tie on its own line too.
 - If `lowered_from` is set on any claim, or the profile is `REOPENED`, say so in a banner under the header with the reason.
 
 | Tab | Content |
@@ -172,6 +176,7 @@ State and actions at the top; the question "Is this about this actor?" with its 
 - **Sealed:** a clear "Sealed, locked until 9 Dec 2027". Seal is the one action to slow down for: say that nobody, administrators included, can undo it or shorten the lock.
 
 ### Import review, `/imports/:id`
+The dialog guesses the source from the text and shows an example of each. On an actor's page a list takes a group name, which is matched or made without another question. Lines nobody was read from stand on top, each with a name and a role to fill in, or to be left out. The text itself can be linked here, so that its ties can be graded at once.
 Parties on top, ties below. For each party: **New profile**, **Match** (with the suggested profile and why), **Name only** (stays as a name on the group), **Ignore**. Default to Match when a strong identifier matches, otherwise to Name only, never to New. Bulk actions on selected rows. Apply is disabled until everything is decided, and then says what it will do: "Create 3 profiles, match 5, add 14 ties".
 
 ### Compare, `/compare?a=&b=`
@@ -181,13 +186,14 @@ Two columns with what they share in the middle: identifiers, aliases, sources, g
 Things that happened, across all profiles: attacks, leaks, disputes, arrests, takedowns, rebrands. List and timeline views, filters by kind, date and participant. The drawer or page `/events/:id` shows participants with their part, evidence, confidence. A participant may be a plain name with no profile.
 
 ### Evidence, `/evidence`
-Two tabs. **To judge**: possibles across profiles, oldest first, quick to work through by keyboard (J/K to move, L link, S seal, R rule out). **All**: searchable list. A filter for "Due for deletion" with a reviewed, bulk delete that lists what will go.
+Two tabs. **To judge**: possibles across profiles, oldest first, quick to work through by keyboard (J/K to move, X tick, L link, S seal, R rule out). What is ticked is linked or ruled out with one confidence and one reason. Sealing is always one at a time. **All**: searchable list. A filter for "Due for deletion" with a reviewed, bulk delete that lists what will go.
 
 ### Reports, `/reports`
 Every report I may open, and a "To review" tab. The review page `/versions/:id` shows the frozen version, not the live profile: claims, gates, overrides with reasons, then Approve or Return with a note. `review.why` explains when the button is not available.
+**Not covered by approval** lists the graded claims only their author has looked at, those that name somebody first, each with "Mark as reviewed" or why this reader cannot. Requirements that were signed past are listed once, under Overrides.
 
-**Submit dialog:** choose Actor profile or Attribution report; whether to include the identity section (with the warning that a named person needs an independent reviewer); then the gates. Failing gates marked `can_override` take a written reason, which is printed in the report.
-**Report dialog:** type, whether to include behaviour and ideology and why (off by default), and the classification it will carry.
+**Submit dialog:** choose Actor profile or Attribution report; whether to include the identity section (with the warning that a named person needs an independent reviewer); then the gates. Failing gates marked `can_override` take a written reason, which is printed in the report. What was not assessed can share one reason; a requirement that is not met never does. "Ask for a second reviewer" is offered where the rules do not ask for one, and remembered in this browser.
+**Report dialog:** which reports, several at once, those that cannot be made with the reason; whether to include behaviour and ideology and why (off by default), and the classification it will carry.
 
 ### Users, `/users` (admin)
 Table; add and edit in a drawer. After create or reset, show `NewCredentials` once: password, QR code, recovery codes, with copy and print, and "This will not be shown again".
@@ -197,6 +203,10 @@ The ledger, newest first, with filters. A "Check integrity" button that shows th
 
 ### Settings, `/settings`
 **My account** (password, recovery codes, sessions, theme), then for admins **Policy** (the current file as text, with an editor and each problem listed on failure), **Declarations** (what must be stated before files are accepted, and by whom), **Health**, **Calibration**.
+What is not declared yet is a field and a button. What is declared shows its words, and Change says whose it replaces.
+
+### Help, `/help`
+The work in six steps, the product's words, and every keyboard shortcut. Explanations live here and in the first steps, never on a working screen. A new shortcut is added to this page in the same change.
 
 ## 7. States every screen needs
 
@@ -239,7 +249,7 @@ WCAG 2.2 AA. Everything works by keyboard, focus is always visible (2 px `--acce
 ## 11. Taking evidence in
 
 One dialog, reached from everywhere: the button, the Possibles tray, a drop or paste anywhere on a profile, Home, the Evidence page, the New menu and a claim. One row for each
-thing, with its kind guessed and open to change. A row that fails stays with its reason and never stops the others. Without an open profile it asks whose it is first.
+thing, with its kind guessed and open to change. Link gives one box that takes many addresses, one on each line. A row that fails stays with its reason and never stops the others. Without an open profile it asks whose it is first.
 A file dropped on a claim asks the two questions every piece of evidence has to answer, and is attached when they are answered. The confidence is never preset.
 
 ## 12. Branding
@@ -250,4 +260,4 @@ profile says so, dashed and marked Suggested.
 ## 13. Custom report
 
 A page of its own beside the standard reports. What a standard report holds is ticked, everything else is not. Pictures, chats (whole, a stretch, or some speakers), texts and dump
-matches become appendices in the order chosen. An outline shows what will be printed, and what will be printed as left out.
+matches become appendices in the order chosen. "Court bundle" and "SOC handover" are starting points: they tick parts, and the first attaches everything the claims rest on. Neither ticks a restricted section. An outline shows what will be printed, and what will be printed as left out.

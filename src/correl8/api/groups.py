@@ -38,6 +38,13 @@ class NewImport(Body):
     item_id: UUID | None = None
     text: str | None = Field(None, max_length=5_000_000)
     person: str | None = Field(None, max_length=200)
+    group: str | None = Field(None, max_length=200)
+
+
+class Line(Body):
+    line: str = Field(min_length=1, max_length=300)
+    name: str | None = Field(None, max_length=200)
+    role: str = Field("", max_length=80)
 
 
 class PartyDecision(Body):
@@ -91,6 +98,11 @@ def read_import(ctx: Signed, id: UUID):
 @router.put("/imports/{id}/decisions")
 def decide(ctx: Signed, id: UUID, body: Decisions):
     return ok(imports.decide(ctx.conn, ctx.user, id, [p.model_dump() for p in body.parties or []], [t.model_dump() for t in body.ties or []]))
+
+
+@router.post("/imports/{id}/lines")
+def settle_line(ctx: Signed, id: UUID, body: Line):
+    return ok(imports.settle_line(ctx.conn, ctx.user, id, **body.model_dump()))
 
 
 @router.post("/imports/{id}/apply")

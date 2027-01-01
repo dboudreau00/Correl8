@@ -363,8 +363,12 @@ def _not_one(type_: str, text: str) -> str:
 
 def create(conn: Conn, user: User, *, kind: str, display_name: str, subject_basis: str, classification: str = "AMBER",
            visibility: str = "TEAM", aliases=(), roles=(), languages=(), tags=(), identifiers=(), force: bool = False,
-           case_reference: str = "", legal_basis: str = "", officer_in_case: str = "") -> dict:
+           case_reference: str = "", legal_basis: str = "", officer_in_case: str = "",
+           text: str | None = None, source_url: str | None = None, written_by_subject: bool = False) -> dict:
+    """`text` is what the identifiers were read from. It is kept as a possible, and those that are in it rest on it."""
+    from correl8 import items
     access.need_writer(user)
+    pasted = (text or "").replace("\x00", "").strip()
     if kind not in KINDS:
         raise invalid("Say whether this is an actor or a group.")
     if visibility not in VISIBILITY:
@@ -393,6 +397,7 @@ def create(conn: Conn, user: User, *, kind: str, display_name: str, subject_basi
                           [f"{c['display_name']}: {c['match']}." for c in others], code="duplicate")
         refused.more = {"similar": others}
         raise refused
+    kept = items.ready_text(conn, user, pasted, source_url) if pasted else None         # before the first ledger row: storage is slow
     row = one(conn, """INSERT INTO profile (kind, display_name, subject_basis, classification, visibility, roles, languages, tags,
                                             owner_id, created_by, case_reference, legal_basis, officer_in_case)
                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
@@ -402,9 +407,12 @@ def create(conn: Conn, user: User, *, kind: str, display_name: str, subject_basi
                   visibility=visibility, despite_similar=force)
     for norm, text in names.items():
         _insert_alias(conn, user, row["id"], text, norm, "")
-    for f in found:
+    item = items.add_text(conn, user, row["id"], body=pasted, source_url=source_url, written_by_subject=written_by_subject, ready=kept) if kept else None
+    said = {(x.type, x.norm) for x in kept[0].found} if kept else set()
+    for f in found:         # by what the reader found, and the others word for word
+        inside = item is not None and ((f.type, f.norm) in said or re.search(rf"(?i)(?<!\w){re.escape(f.value)}(?!\w)", pasted) is not None)
         held_by, holder = whose.get((f.type, f.norm), (ownership.OWN, ""))
-        _insert_account(conn, user, row["id"], f, held_by=held_by, holder=holder)
+        _insert_account(conn, user, row["id"], f, item_id=item["id"] if inside else None, held_by=held_by, holder=holder)
     return {"id": row["id"]}
 
 

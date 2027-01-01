@@ -41,7 +41,7 @@ import { useIntake } from './Intake'
 import { bad, branded, EvidenceTab, excerpt, hashError, Tray } from './Items'
 import { BrandingCard, BrandingTab } from './Branding'
 import { Claims } from './Claims'
-import { Gates, later, notAssessed, ReportActions, ProfileReports, Submit } from './Reports'
+import { Gates, later, notAssessed, ReportActions, ProfileReports, Submit, tabOf } from './Reports'
 import { Groups } from './Groups'
 import { Writing, Behaviour, Ideology, Attribution } from './Analysis'
 import { AccountTools, Money, typed, Whose } from './Money'
@@ -772,7 +772,7 @@ function Completion({ a }: Props) {
   function jump(g: T.Gate) {
     change({
       ...left,
-      tab: g.tab,
+      tab: tabOf(g),
       tray: '',
       state: g.key === 'sealed_exhibit' ? 'LINKED' : g.key === 'exhibits_verified' ? 'ALL' : '',
     })

@@ -26,6 +26,7 @@ code, `POST /auth/confirm`, then repeat the request.
 | DELETE | `/auth/sessions/{id}` | | 204 |
 | GET | `/meta` | | `Meta` |
 | GET | `/home` | | `Home` |
+| GET, PUT | `/first-steps` | `{hidden}` | `FirstSteps` |
 | GET | `/people` | | `PersonRef[]`, for owner and assignee pickers |
 
 ## Profiles
@@ -35,7 +36,7 @@ code, `POST /auth/confirm`, then repeat the request.
 | GET | `/profiles` | `kind, q, status, work_state, role, language, tag, platform, motivation, group, owner, confidence` (at or above), `min_completeness, active_since, sort` (`updated`, `name`, `last_seen`, `completeness`; prefix `-` to reverse). Sorting or filtering by completeness is refused above 10,000 matches | `Page<ProfileCard>` |
 | GET | `/profiles.csv` | the same filters | CSV |
 | GET | `/profiles/similar` | `name, kind` | `ProfileCard[]`, for the check while typing a new name |
-| POST | `/profiles` | `{kind, display_name, subject_basis, classification, visibility?, aliases?, roles?, languages?, identifiers?: {type, value, held_by?, holder?}[], force?, case_reference?, legal_basis?, officer_in_case?}` | `{id}`. 409 `duplicate` unless `force` |
+| POST | `/profiles` | `{kind, display_name, subject_basis, classification, visibility?, aliases?, roles?, languages?, identifiers?: {type, value, held_by?, holder?}[], text?, source_url?, written_by_subject?, force?, case_reference?, legal_basis?, officer_in_case?}` | `{id}`. 409 `duplicate` unless `force`. `text` is kept as a possible, and the identifiers in it rest on it |
 | GET | `/profiles/{id}` | | `ProfilePage` |
 | PATCH | `/profiles/{id}` | any of `display_name, summary, subject_basis, status, roles, languages, tags, classification, visibility, owner_id, avatar_item_id, first_seen, last_seen, case_reference, legal_basis, officer_in_case` | 204 |
 | GET | `/profiles/{id}/avatar` | | image |
@@ -113,9 +114,10 @@ code, `POST /auth/confirm`, then repeat the request.
 | POST | `/claims/{id}/withdraw` | `{reason}` | 204 |
 | POST | `/profiles/{id}/relationships` | `{type, direction, other_id?, other_name?, role?, valid_from?, valid_to?, item_ids?}` | `Relationship` with its own ungraded claim |
 | PATCH, DELETE | `/relationships/{id}` | `{role?, valid_from?, valid_to?, suggested?: false, other_id?}` | `suggested: false` accepts a suggestion. `other_id` joins an end that is only a name to its profile |
-| POST | `/profiles/{id}/imports` | `{source, item_id?, text?, person?}` | `ImportBatch` |
+| POST | `/profiles/{id}/imports` | `{source, item_id?, text?, person?, group?}` | `ImportBatch`. `group`: whose list it is, on an actor's page |
 | GET | `/imports/{id}` | | `ImportBatch` |
 | PUT | `/imports/{id}/decisions` | `{parties?: {id, decision, profile_id?}[], ties?: {id, decision}[]}` | `ImportBatch` |
+| POST | `/imports/{id}/lines` | `{line, name: string \| null, role?}` | `ImportBatch`. One of `unread`, as a name with its tie, or left out |
 | POST | `/imports/{id}/apply`, `/imports/{id}/discard` | | `{created: number, matched: number, ties: number}`. 409 while anything is undecided |
 
 ## Events
@@ -149,7 +151,7 @@ code, `POST /auth/confirm`, then repeat the request.
 | Method | Path | Body or query | Returns |
 |---|---|---|---|
 | GET | `/profiles/{id}/gates` | `purpose` (`ACTOR, ATTRIBUTION, STIX, WORKING`), `include_identity` | `Gate[]` |
-| POST | `/profiles/{id}/versions` | `{purpose, include_identity, overrides: {gate, reason}[]}` | `Version`. 409 with what is missing |
+| POST | `/profiles/{id}/versions` | `{purpose, include_identity, overrides: {gate, reason}[], request_review?}` | `Version`. 409 with what is missing |
 | GET | `/versions/{id}` | | `VersionDetail` |
 | POST | `/versions/{id}/review` ⟲ | `{decision, note}` | `Version` |
 | POST | `/versions/{id}/reports` | `{type, include: ("BEHAVIOUR" \| "IDEOLOGY")[], include_reason?}` | `ReportRow` |
@@ -172,4 +174,4 @@ code, `POST /auth/confirm`, then repeat the request.
 | POST | `/ledger/verify` | | `LedgerVerdict` |
 | GET | `/settings` | | `Settings`. `health` is for administrators, and has a line each for `backup` and `backup_check`: when they were and how they went. Backups are made, listed and restored on the command line only |
 | POST | `/settings/policy` ⟲ | `{text}` | `Settings`. 400 with each problem |
-| POST | `/settings/declarations` ⟲ | `{key, value}` | `Settings` |
+| POST | `/settings/declarations` ⟲ | `{key, value, replaces?}` | `Settings`. 409 when there is one already, unless `replaces` is its `at` |

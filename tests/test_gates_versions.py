@@ -192,7 +192,7 @@ def test_an_actor_profile_is_frozen_and_complete(tx):
         claims.edit(conn, u, c["id"], value_="Ransomware operator")
     d = Browser(u).get(f"/versions/{v['id']}").json()
     assert d["claims"][0]["value"] == "Initial access broker" and d["withheld"] == [] and d["can_report"] == []
-    assert set(d) - set(v) == {"claims", "gates", "sections", "withheld", "can_report"}
+    assert set(d) - set(v) == {"claims", "gates", "sections", "withheld", "can_report", "cannot_report", "unreviewed"}
     with tx() as conn:
         row = one(conn, "SELECT content, content_sha256 FROM profile_version WHERE id = %s", (v["id"],))
         from correl8.jsonutil import digest

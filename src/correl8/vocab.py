@@ -111,7 +111,8 @@ ACTIONS: dict[str, str] = {
     "BACKUP_MADE": "Backup made", "BACKUP_FAILED": "Backup failed", "BACKUP_VERIFIED": "Backup checked", "BACKUPS_REMOVED": "Old backups removed",
     "BACKUP_SETTINGS": "Backup schedule set", "LEDGER_RESTORED": "Restored from a backup", "FILE_RESTORED": "File put back from a backup",
     # profiles
-    "HOME_OPENED": "Home page opened", "PROFILE_CREATED": "Profile created", "PROFILE_OPENED": "Profile opened",
+    "HOME_OPENED": "Home page opened", "FIRST_STEPS_HIDDEN": "First steps put away", "FIRST_STEPS_SHOWN": "First steps brought back",
+    "PROFILE_CREATED": "Profile created", "PROFILE_OPENED": "Profile opened",
     "PROFILE_CHANGED": "Profile changed", "ACCESS_CHANGED": "Access changed", "PROFILE_MERGED": "Profiles merged",
     "MERGE_UNDONE": "Merge undone", "PROFILE_SPLIT": "Profile split", "PROFILE_REOPENED": "Profile reopened",
     "PROFILE_EXPORTED": "Table exported", "PROFILES_EXPORTED": "Profile list exported", "PROFILES_COMPARED": "Profiles compared",
@@ -144,7 +145,7 @@ ACTIONS: dict[str, str] = {
     "RELATIONSHIP_ADDED": "Relationship added", "RELATIONSHIP_SUGGESTED": "Relationship suggested",
     "RELATIONSHIP_ACCEPTED": "Suggestion accepted", "RELATIONSHIP_CHANGED": "Relationship changed",
     "RELATIONSHIP_REMOVED": "Relationship removed", "NETWORK_VIEWED": "Network viewed", "IMPORT_STARTED": "Group map import started",
-    "IMPORT_VIEWED": "Group map import opened", "IMPORT_DECIDED": "Group map reviewed", "IMPORT_APPLIED": "Group map applied",
+    "IMPORT_VIEWED": "Group map import opened", "IMPORT_DECIDED": "Group map reviewed", "IMPORT_LINE_SETTLED": "Line of a group map corrected", "IMPORT_APPLIED": "Group map applied",
     "IMPORT_DISCARDED": "Group map discarded",
     # analysis
     "STYLE_VIEWED": "Typing signature opened", "STYLE_FINGERPRINTED": "Typing signature run", "STYLE_COMPARED": "Writing compared",

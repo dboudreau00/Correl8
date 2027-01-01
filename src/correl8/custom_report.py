@@ -169,7 +169,7 @@ def make(conn: Conn, user: User, version_id, *, title: str, recipient: str = "",
                      + " are included. The reason is printed and recorded.")
     if wrong:
         raise invalid("This report cannot be made as it was put together.", wrong)
-    part = _selected(content, parts)
+    part = _selected(versions.with_reviews(conn, content), parts)
     chats, withheld = _transcripts(conn, asked, names), _withheld(conn, names, asked)
     room = max(_SHORT, min(_TEXT, _WORDS // max(1, len(asked) - len(chats))))
     part["appendices"] = [_appendix(conn, n, a, chats.get(n), "IMAGE_DETAILS" in parts, room) for n, a in enumerate(asked)]

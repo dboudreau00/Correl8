@@ -48,6 +48,9 @@ class NewProfile(Body):
     case_reference: str = Field("", max_length=200)
     legal_basis: str = Field("", max_length=2000)
     officer_in_case: str = Field("", max_length=200)
+    text: str | None = Field(None, max_length=items.MAX_TEXT)
+    source_url: str | None = Field(None, max_length=2000)
+    written_by_subject: bool = False
 
 
 class Changes(Body):

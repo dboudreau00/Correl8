@@ -299,7 +299,7 @@ test('without a finished version it is a working copy, and says so', async ({ pa
   // The Report button has the standard ones and this one.
   await open(p, 'ridge_ferry')
   await btn(p, 'Report').click()
-  await expect(reader(p).getByLabel('Type')).toBeVisible()
+  await expect(reader(p).getByText('Which reports?')).toBeVisible()
   await expect(reader(p).getByRole('link', { name: 'Custom report' })).toHaveAttribute(
     'href',
     /\/versions\/.+\/report$/,

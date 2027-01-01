@@ -342,6 +342,7 @@ export type ImportSource = "ROSTER" | "STAFF_LIST" | "CHAT" | "CONTACT_BLOCK" | 
 export interface ImportBatch {
   id: string; profile: ProfileRef; source: ImportSource; state: "REVIEW" | "APPLIED" | "DISCARDED"; item_id: string;
   created_by: PersonRef; created_at: string; notes: string[];
+  unread: string[];                   // lines no person was read from. POST /imports/{id}/lines puts one right, or leaves it out
   parties: { id: string; name: string; kind: ProfileKind; identifiers: FoundIdentifier[]; evidence: string;
              match: ProfileRef | null; match_reason: string | null;
              decision: "NEW" | "MATCH" | "NAME_ONLY" | "IGNORE" | null; decided: ProfileRef | null }[];
@@ -397,7 +398,11 @@ export interface Version {
   /** What this reader may do. `why` says what stands in the way, e.g. "You can self-review after 14:05 tomorrow." */
   review: { allowed: "INDEPENDENT" | "SELF" | null; why: string };
 }
-export interface VersionDetail extends Version { claims: Claim[]; gates: Gate[]; sections: string[]; withheld: string[]; can_report: ReportType[] }
+export interface VersionDetail extends Version { claims: Claim[]; gates: Gate[]; sections: string[]; withheld: string[]; can_report: ReportType[];
+  cannot_report: { type: ReportType; why: string }[];   // what is missing for a report that the others can be made without
+  /** Graded claims in it that nobody but their author has looked at, those that name somebody first. Approving the version does not review
+   *  them: POST /claims/{id}/review does. `why` says what stands in the way of this reader. */
+  unreviewed: { id: string; label: string; value: string; section: ClaimSection; allowed: boolean; why: string }[] }
 export interface ReportRow {
   id: string; profile: ProfileRef; version: number; type: ReportType; sections: string[]; classification: Tlp;
   sha256: string; size: number; filename: string; locked_until: string; superseded_at: string | null; superseded_reason: string | null;
@@ -468,6 +473,11 @@ export interface Home {
   possibles: { total: number; oldest: ItemCard[] };
   expiring: { total: number; rows: ItemCard[] };              // possibles due for deletion within 14 days
   events: EventCard[]; totals: { actors: number; groups: number; sealed: number; reports: number };
+}
+/** GET /first-steps. What a new installation still has to do, in order. Administrators get the security steps first. Empty for a viewer. */
+export interface FirstSteps {
+  hidden: boolean;                    // this person put the list away. PUT /first-steps {hidden}
+  steps: { key: string; label: string; detail: string; done: boolean; to: string }[];   // `to`: a page of the portal. "#step-x" is the control marked data-step="x"
 }
 export interface SavedView { id: string; name: string; kind: ProfileKind; params: Record<string, string>; shared: boolean; mine: boolean }
 

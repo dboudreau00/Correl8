@@ -112,7 +112,7 @@ def test_settings(aside):
     assert plain["health"] == [] and [s["current"] for s in plain["sessions"]] == [True]
     assert plain["policy"]["text"] == policy.default_text()
     health = {h["key"]: h for h in admin.get("/settings").json()["health"]}
-    assert set(health) == {"database", "storage", "sandbox", "worker", "anchor", "ledger", "backup", "backup_check", "keys"}
+    assert set(health) == {"database", "storage", "sandbox", "worker", "anchor", "ledger", "backup", "backup_check", "keys", "https"}
     for key in ("database", "storage", "sandbox", "keys"):
         assert health[key]["ok"], health[key]
     assert not health["worker"]["ok"] and not health["anchor"]["ok"], "nothing has run in this database yet"

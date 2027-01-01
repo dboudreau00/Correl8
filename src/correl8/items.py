@@ -315,23 +315,31 @@ def _first_line(text: str) -> str:
 def add_text(conn: Conn, user: User, profile_id, *, title: str | None = None, body: str, occurred_at: dt.datetime | None = None,
              written_by_subject: bool = False, provenance_class: str | None = None, authority: str | None = None,
              classification: str | None = None, source_url: str | None = None, description: str = "", kind: str = "TEXT", imported: bool = False,
-             occurred_offset: int | None = None, exhibit_ref: str = "") -> dict:
+             occurred_offset: int | None = None, exhibit_ref: str = "", ready: tuple[Digest, dict] | None = None) -> dict:
     """Pasted text, kept as a file like everything else. Nothing has to be opened, so it is read at once. Without a title it
-    goes by its first line. `imported` says that it was pasted to start an import."""
+    goes by its first line. `imported` says that it was pasted to start an import, and `ready` is what `ready_text` gave for it."""
     body = body.replace("\x00", "")
     if not body.strip():
         raise invalid("There is no text in it.")
     may_add(conn, user, profile_id, file=False)
-    found = _digest(body)
+    found, blob = ready or (_digest(body), None)
     with _bytes(body.encode("utf-8", "replace")) as received:
         row = _take(conn, user, profile_id, received, kind=kind, title=title or _first_line(body), media_type="text/plain", acquisition="PASTED",
                     occurred_at=_utc(occurred_at), written_by_subject=written_by_subject, provenance_class=provenance_class,
-                    authority=authority, classification=classification, source_url=source_url, description=description,
+                    authority=authority, classification=classification, source_url=source_url, description=description, blob=blob,
                     **_with_time(occurred_at, occurred_offset), **({"exhibit_ref": exhibit_ref.strip()} if exhibit_ref else {}))
     _keep_reading(conn, row, found, imported=imported)
     _join_copies(conn, user, row, found)
     _join_page(conn, user, row["id"])
     return _row(conn, row["id"])
+
+
+def ready_text(conn: Conn, user: User, body: str, source_url: str | None = None) -> tuple[Digest, dict]:
+    """The slow part of `add_text`, for somebody who writes to the ledger before it: the text read, and stored."""
+    if source_url:
+        _link(source_url)           # refused before anything is stored
+    with _bytes(body.encode("utf-8", "replace")) as received:
+        return _digest(body), store.put(conn, received, where=store.POSSIBLES, media_type="text/plain", filename=None, created_by=user.id)
 
 
 def add_link(conn: Conn, user: User, profile_id, *, url: str, title: str | None = None, note: str = "", force: bool = False) -> dict:
