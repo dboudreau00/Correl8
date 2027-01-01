@@ -38,14 +38,14 @@ code, `POST /auth/confirm`, then repeat the request.
 | GET | `/profiles/similar` | `name, kind` | `ProfileCard[]`, for the check while typing a new name |
 | POST | `/profiles` | `{kind, display_name, subject_basis, classification, visibility?, aliases?, roles?, languages?, identifiers?: {type, value, held_by?, holder?}[], text?, source_url?, written_by_subject?, force?, case_reference?, legal_basis?, officer_in_case?}` | `{id}`. 409 `duplicate` unless `force`. `text` is kept as a possible, and the identifiers in it rest on it |
 | GET | `/profiles/{id}` | | `ProfilePage` |
-| PATCH | `/profiles/{id}` | any of `display_name, summary, subject_basis, status, roles, languages, tags, classification, visibility, owner_id, avatar_item_id, first_seen, last_seen, case_reference, legal_basis, officer_in_case` | 204 |
+| PATCH | `/profiles/{id}` | any of `display_name, summary, subject_basis, status, roles, languages, tags, classification, visibility, owner_id, avatar_item_id, first_seen, last_seen, case_reference, legal_basis, officer_in_case` | 204. ⟲ for another owner, a looser label, or from `RESTRICTED` to `TEAM` |
 | GET | `/profiles/{id}/avatar` | | image |
 | GET | `/profiles/{id}/branding` | | `Branding`: avatars, logos, banners, thread designs, advertisements and sites, with look-alikes |
 | GET | `/profiles/{id}/timeline` | | `TimelineEntry[]`, newest first |
 | GET | `/profiles/{id}/network` | `depth` 1 or 2 | `Network` |
 | GET | `/profiles/{id}/history` | `limit, offset` | `Page<LedgerRow>` |
 | GET | `/profiles/{id}/export.csv` | `table`: `identifiers, claims, evidence, timeline, relationships, payments, forums, indicators` (what a detection tool can match on, each row with a defanged value and its TLP label) | CSV |
-| GET, PUT | `/profiles/{id}/access` | `{people: {user_id, can_write}[]}` | `{people: (PersonRef & {can_write})[]}` |
+| GET, PUT | `/profiles/{id}/access` (PUT ⟲) | `{people: {user_id, can_write}[]}` | `{people: (PersonRef & {can_write})[]}` |
 | POST, DELETE | `/profiles/{id}/aliases`, `/aliases/{id}` | `{value, note?}` | `Alias` |
 | POST | `/profiles/{id}/accounts` | `{type, value, platform?, control?, first_seen?, last_seen?, note?, item_id?, held_by?, holder?, cluster?}` | `Account`. 400 when the value cannot be that type, or its checksum is wrong. 409 when it is there as somebody else's than `held_by` says. A `WALLET` has its chain in front: `Cardano:addr1...` |
 | POST | `/profiles/{id}/accounts/paste` | `{text, accounts: {type, value, held_by?, holder?}[], cluster?, relevance?, reason?}` | `{item: {id, title, state}, added, changed, unchanged}`. Keeps the text as an item they rest on, and accepts it when `relevance` and `reason` are given. All of them or none |

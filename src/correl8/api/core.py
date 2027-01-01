@@ -63,7 +63,11 @@ class Body(BaseModel):
     @classmethod
     def _storable(cls, data):
         """Postgres text cannot hold these, so they are refused here in words."""
-        if _unstorable(data):
+        try:
+            odd = _unstorable(data)
+        except RecursionError:
+            raise ValueError("The form holds lists in lists, too deep to be read.") from None
+        if odd:
             raise ValueError("The text holds a character that cannot be stored (a NUL, or half of an emoji). Remove it and try again.")
         return data
 
@@ -96,10 +100,8 @@ def csrf_for(token: str) -> str:
 
 def _who(request: Request) -> User:
     """The session is read and touched in its own short transaction: held for the whole request, it would make one
-    person's requests wait for each other. For a change `Guard` has asked already, before it read the body."""
-    known = request.scope.get("correl8.user")
-    if known is not None:
-        return known
+    person's requests wait for each other. For a change `Guard` has asked before it read the body, and it is asked again here: a body can
+    take hours to arrive, and the account may be off by then."""
     token = request.cookies.get(SESSION, "")
     user = None
     if token:
@@ -178,7 +180,7 @@ def moment(text: str, *, end: bool) -> dt.datetime:
 def client_ip(request: Request) -> str:
     from correl8.config import settings
     hops = settings().trusted_proxies
-    chain = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+    chain = [p.strip() for p in ",".join(request.headers.getlist("x-forwarded-for")).split(",") if p.strip()]
     if hops and len(chain) >= hops:
         try:
             return str(ipaddress.ip_address(chain[-hops]))
@@ -326,7 +328,9 @@ class Guard:
                         over = True
                         raise _TooLarge
                 elif path.startswith("/api/") and scope["method"] not in SAFE and path != _SIGN_IN:
-                    scope["correl8.user"] = await run_in_threadpool(_who, Request(scope))
+                    who = await run_in_threadpool(_who, Request(scope))
+                    if uploading and not who.can_write:
+                        access.need_writer(who)
                 with outside.watching() as done_outside:
                     try:
                         await self.app(dict(scope), receiving, sending)

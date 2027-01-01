@@ -200,8 +200,9 @@ def serve(args) -> int:
     _need_right_key()
     # X-Forwarded-For is read by Correl8, and only as far as CORREL8_TRUSTED_PROXIES says. No log of addresses: what people
     # search for is in them, and a log has no clearance. There are no web sockets, whose refusals would be logged too.
+    # h11, because the faster reader has no limit on a header and copies all of it again with each piece that arrives.
     uvicorn.run("correl8.api:create_app", factory=True, host=args.host, port=args.port, proxy_headers=False,
-                server_header=False, access_log=False, ws="none")
+                server_header=False, access_log=False, ws="none", http="h11")
     return 0
 
 

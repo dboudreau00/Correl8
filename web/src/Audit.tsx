@@ -155,6 +155,7 @@ const about: Record<string, string> = {
   SIGN_IN_LOCKED: 'view=signins',
   ACCOUNT_UNLOCKED: 'view=signins',
   ADMIN_CHANGED: 'view=accounts',
+  ACCOUNT_MADE: 'view=accounts',
   OWNER_LEFT: 'view=accounts',
   OWNER_TAKEN: 'view=accounts',
   LEDGER_BROKEN: 'view=integrity',

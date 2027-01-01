@@ -20,7 +20,9 @@ redacted view they had.
    neither removed nor switched off, by anybody.
 2. **Changes to an administrator.** Only a master or the command line can demote, lower, switch off or reset an
    administrator. Nobody raises their own clearance or sections. Every change to an administrator, and every new one,
-   alerts all active administrators.
+   alerts all active administrators. **Nobody hands out more than they hold:** an administrator who is not the master cannot give an
+   account, or reset one that has, more clearance or sections than their own, because signing in as a second account would get round
+   the rule. Every other new account and every reset alerts the administrators too, and a reset alerts the person it was done to.
 3. **The master reads the whole log.** `GET /ledger` gives a master every row unredacted: actor (id, name, email), time,
    action, object with a label, profile name, address, session and detail, also for restricted profiles and profiles
    above their clearance. This is a deliberate exception to "what a reader may not open is absent", and it is for the log

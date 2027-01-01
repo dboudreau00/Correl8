@@ -1089,6 +1089,8 @@ def change(conn: Conn, user: User, profile_id, changes: dict) -> None:
     lowers = "classification" in new and TLP.index(new["classification"]) < TLP.index(p["classification"])
     if lowers or "visibility" in new or "owner_id" in new:
         _need_manage(user, p)
+    if lowers or "owner_id" in new or new.get("visibility") == "TEAM":
+        access.need_fresh(user)             # more people may open it afterwards, so it is not done by whoever passes an open screen
     if new.get("visibility") == "RESTRICTED" and new.get("owner_id", p["owner_id"]) != user.id and value(
             conn, "SELECT 1 FROM profile_access WHERE profile_id = %s AND user_id = %s", (p["id"], user.id)) is None:
         raise conflict("You would lock yourself out: only its owner and the people on its access list can open a restricted profile.",
