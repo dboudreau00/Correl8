@@ -87,6 +87,7 @@ const screens = {
   network: ['/groups/' + G + '?tab=groups'],
   timeline: [a + '?tab=timeline'],
   accounts: [a + '?tab=accounts'],
+  forums: [a + '?tab=accounts', async () => p.locator('.forum').first().waitFor(), { width: 1440, height: 1100 }],
   money: [a + '?tab=money'],
   writing: [a + '?tab=writing'],
   behaviour: [a + '?tab=behaviour'],
