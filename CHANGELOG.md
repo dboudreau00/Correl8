@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Sharing with other firms
+- **Off until your firm allows it.** Only the master administrator can turn sharing on, with a fresh code, and a new connection starts with nothing allowed to
+  leave. While it is off there is no address to call, no call is made, and the menu does not show it. The database holds both rules.
+- **API access console.** Connect another firm's Correl8 directly, with no server in the middle: an invitation with an access token, a separate shared secret, both
+  shown once, and a key fingerprint that two people compare before anything flows. Pause, renew, end, and a limit by TLP for each firm.
+- **Side by side.** One column for each firm on one subject. Add an entry of theirs, deny it with a reason, offer your own, and see what they added or denied.
+  What they share that looks like a profile of yours is flagged, and they never learn whether it matched.
+- **Your copy is yours.** Nothing a partner sends changes a profile: the database refuses it. If they call your profile not adequate, you read why, keep yours, and
+  they are told.
+- **Nothing leaves by itself.** A person chooses the entries, sees word for word what will be sent, and releases it. TLP:AMBER+STRICT, TLP:RED, behaviour, ideology,
+  attribution, identity, evidence, notes and the names of your people never leave.
+- **One origin counts once.** What began with one firm is one source here, whoever passed it on. What you take comes in without a grade and rests on a text that says who told you.
+- Each statement is signed, numbered and kept with its hash. Activity has a ready-made view for partners.
+
 ## 0.2.0, 1 January 2027
 
 Built from a round of testing by people doing three jobs with it: a threat intelligence analyst, a police investigator and a blockchain investigator.

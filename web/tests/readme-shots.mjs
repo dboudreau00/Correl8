@@ -49,6 +49,7 @@ const page = await api('/profiles/' + A)
 const item = (title) => page.items.find((i) => i.title === title).id
 const version = page.versions.find((v) => v.purpose === 'ACTOR').id
 const a = '/actors/' + A
+const shared = (await api('/sharing?which=all')).rows.find((t) => t.profile?.id === A && t.started_by_us)?.id
 const button = (name) => p.getByRole('button', { name }).first()
 // A picture to drop, and the same conversation each time.
 const listing = await (await p.request.get('/api/v1/items/' + item('Screenshot of the listing') + '/image')).body()
@@ -108,6 +109,9 @@ const screens = {
         .getByRole('combobox', { name: 'Search' })
         .fill('Seen today: vexmarrow@jabber.example.test paying bc1q6k3ac2llejfx0dd4fk7lpjg7rszdefws62ja02'),
   ],
+  sharing: ['/sharing/' + shared + '?show=differ', async () => p.locator('.board').first().waitFor(), { width: 1440, height: 1420 }],
+  'sharing-send': ['/sharing/' + shared, async () => button('Review and send').click()],
+  partners: ['/sharing?tab=access'],
   activity: ['/activity', async () => button(/integrity/i).click()],
   health: ['/settings?tab=health'],
   help: ['/help'],
@@ -148,7 +152,7 @@ for (const [name, screen] of Object.entries(screens)) {
       await other.screenshot({ path: out + '/sign-in.png' })
       continue
     }
-    await shoot(name, screen, '', 'light', wide)
+    await shoot(name, screen, '', 'light', screen[2] ?? wide) // a taller one where the point is further down
     if (['overview', 'branding', 'network'].includes(name)) await shoot(name, screen, '-dark', 'dark', wide)
     if (['overview', 'branding', 'chat', 'queue'].includes(name))
       await shoot(name, screen, '-phone', 'light', { width: 390, height: 844 })

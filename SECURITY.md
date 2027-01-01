@@ -15,6 +15,8 @@ vulnerability". If that button is missing, open an issue that says only that you
   an altered pack or ledger export that still passes its `verify.py` with the same key fingerprint.
 - A file, name or message that runs code, reaches the network, reads another job, or stops the service.
 - Sign-in, sessions, the confirmation code, secrets in logs or answers.
+- Anything a partner firm sends that changes a profile, reaches another firm's share, or is accepted without the secret and the compared key. Anything that
+  leaves for a partner above the label set for it, from a restricted section, before a person released it, or while sharing is off.
 
 ## What is known
 
@@ -35,6 +37,10 @@ vulnerability". If that button is missing, open an issue that says only that you
   evidence, and each reading is itself a row.
 - Behind Docker's port mapping, or a proxy that `CORREL8_TRUSTED_PROXIES` does not count, every request carries the same address. Settings,
   Health says so. The ledger then records that one address for everybody.
+- **Sharing with other firms** is off until a master administrator allows it, and then opens one address to the outside, `/api/partner/v1/`. A call without a
+  known token is refused before its body is read. What was sent to a partner is theirs: withdrawing tells them, and deletes nothing there. A partner whose server is
+  broken into can read what you sent it and send you false statements, which change nothing until somebody here adds them. Pause or end the connection.
+- The two firms of a connection each see that the other exists, when it calls, and what it releases. A firm never learns whether what it shared matched something here.
 - **Pillow.** GHSA-rr9w-vmjp-9cg9 (a division in `ImageMath` can stop the process) has no fixed release yet. Correl8 never calls `ImageMath`, and
   pictures are opened only in the parser container. The dependency audit lists it as a reviewed exception.
 - **MinIO.** The release in the compose files has known holes: CVE-2026-41145 and CVE-2026-40344 (objects written without the secret key) and
