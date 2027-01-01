@@ -50,15 +50,16 @@ def create_app() -> FastAPI:
 
 
 def _serve_ui(app: FastAPI) -> None:
-    """The built portal, when there is one. Any path that is not a file is a page of the single-page app."""
+    """The built portal, when there is one. Any path that is not a file is a page of the single-page app. Only what was there at the start is
+    given out, found by its name in a list: no path is made from what was asked."""
     root = Path(str(files("correl8"))) / "static"
+    there = {f.relative_to(root).as_posix(): f for f in root.rglob("*") if f.is_file()}
 
     @app.get("/{path:path}", include_in_schema=False)
     def page(path: str):
-        if path.startswith("api/") or not (root / "index.html").is_file():
+        if path.startswith("api/") or "index.html" not in there:
             raise HTTPException(404)
-        wanted = (root / path).resolve()
-        if path and wanted.is_relative_to(root.resolve()) and wanted.is_file():
+        if path in there:
             forever = path.startswith("assets/")      # Vite names these after their content
-            return FileResponse(wanted, headers={"cache-control": "public, max-age=31536000, immutable" if forever else "no-cache"})
-        return FileResponse(root / "index.html", headers={"cache-control": "no-cache"})
+            return FileResponse(there[path], headers={"cache-control": "public, max-age=31536000, immutable" if forever else "no-cache"})
+        return FileResponse(there["index.html"], headers={"cache-control": "no-cache"})

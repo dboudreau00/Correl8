@@ -22,7 +22,7 @@ from correl8.errors import conflict
 from correl8.jsonutil import dumps
 
 #: A cell that begins like this, after any space, is a formula to a spreadsheet. The wide forms count too.
-_FORMULA = re.compile("^[\\s\x00-\x20]*[=+\\-@\uff1d\uff0b\uff0d\uff20]|^[\t\r\n]")
+_FORMULA = re.compile("^[\\s\x00-\x08\x0e-\x1b]*[=+\\-@\uff1d\uff0b\uff0d\uff20]|^[\t\r\n]")
 
 
 def cell(v) -> str:
