@@ -1,0 +1,43 @@
+"""JSON for database values, and the one canonical form used wherever JSON is hashed."""
+from __future__ import annotations
+
+import datetime as dt
+import decimal
+import hashlib
+import json
+import uuid
+
+
+def _default(v):
+    if isinstance(v, dt.datetime):
+        if v.tzinfo is not None:
+            v = v.astimezone(dt.UTC)
+        return v.isoformat().replace("+00:00", "Z")
+    if isinstance(v, dt.date):
+        return v.isoformat()
+    if isinstance(v, uuid.UUID):
+        return str(v)
+    if isinstance(v, bytes | memoryview):
+        return bytes(v).hex()
+    if isinstance(v, decimal.Decimal):
+        return float(v)
+    if isinstance(v, set | frozenset):
+        return sorted(v)
+    raise TypeError(f"{type(v).__name__} is not JSON serialisable")
+
+
+def dumps(value) -> str:
+    return json.dumps(value, default=_default, ensure_ascii=False)
+
+
+def canonical(value) -> bytes:
+    return json.dumps(value, default=_default, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+
+
+def digest(value) -> bytes:
+    return hashlib.sha256(canonical(value)).digest()
+
+
+def plain(value):
+    """A copy holding only JSON types."""
+    return json.loads(dumps(value))

@@ -1,0 +1,52 @@
+# The rules reports are held to. Every version and report records which edition of this file it was built under.
+# Copy it, change the version, and load it with `correl8 policy load FILE` or on the Admin page.
+# These numbers are working defaults chosen for this project. They are not a published standard.
+
+version = "2027.1"
+
+[retention]
+possible_days = 90          # then listed for deletion, which a person confirms
+sealed_days = 365           # a lock can be lengthened and never shortened
+report_days = 1825
+stale_claim_days = 180
+
+[review]
+self_review_after_hours = 24     # applies only when no real person is named
+
+[caps]
+no_independent_sources = 2       # independent sources needed for HIGH
+self_claim = "LOW"               # the actor's own word about themselves
+one_source = "MODERATE"
+all_unsealed = "MODERATE"
+open_contradiction = "MODERATE"
+style_only = "LOW"
+inference = "MODERATE"           # behaviour and ideology when inferred
+
+[style]
+minimum_words = 1000             # below this it declines
+sufficient_words = 5000          # below this the result is marked provisional
+minimum_background = 5           # unrelated writers needed before any comparison
+
+# gate = [working, actor, attribution, stix]
+#   "required"      must pass
+#   "or_reason"     passes when assessed, or when "not assessed, because..." is recorded
+#   "off"           not asked
+[gates]
+subject_basis        = ["required", "required", "required", "required"]
+classification       = ["required", "required", "required", "required"]
+primary_identifier   = ["required", "required", "required", "required"]
+claims_graded        = ["off", "required", "required", "required"]
+sealed_exhibit       = ["off", "required", "required", "off"]
+accounts_reviewed    = ["off", "required", "required", "required"]
+groups               = ["off", "or_reason", "or_reason", "off"]
+typing_signature     = ["off", "or_reason", "or_reason", "off"]
+behaviour            = ["off", "or_reason", "off", "off"]
+ideology             = ["off", "or_reason", "off", "off"]
+hypotheses           = ["off", "off", "required", "off"]
+contradictions       = ["off", "required", "required", "required"]
+exhibits_verified    = ["off", "required", "required", "off"]
+reviewed             = ["off", "off", "required", "off"]
+
+[gate_rules]
+# Nobody can sign past these.
+never_overridden = ["subject_basis", "classification", "exhibits_verified"]

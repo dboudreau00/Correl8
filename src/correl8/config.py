@@ -1,0 +1,100 @@
+"""Settings, read from the environment once. `.env` in the working directory fills what is unset."""
+from __future__ import annotations
+
+import base64
+import os
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+
+class ConfigError(RuntimeError):
+    pass
+
+
+def load_env_file(path: Path = Path(".env")) -> None:
+    if not path.is_file():
+        return
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip())
+
+
+def _need(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise ConfigError(f"{name} is not set. Run `correl8 setup` to create a .env file")
+    return value
+
+
+def _flag(name: str, default: bool = False) -> bool:
+    return os.environ.get(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _key_ring() -> tuple[str, dict[str, bytes]]:
+    """The active key-encryption key, and retired ones that may still open older files."""
+    active = os.environ.get("CORREL8_KEK_ID", "k1").strip()
+    ring = {active: _need("CORREL8_KEK")}
+    for pair in filter(None, os.environ.get("CORREL8_KEK_RETIRED", "").split(",")):
+        kid, _, value = pair.partition("=")
+        ring[kid.strip()] = value.strip()
+    out = {}
+    for kid, value in ring.items():
+        raw = base64.b64decode(value, validate=True)
+        if len(raw) != 32:
+            raise ConfigError(f"key {kid} is {len(raw)} bytes, expected 32")
+        out[kid] = raw
+    return active, out
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str
+    s3_endpoint: str
+    s3_access_key: str
+    s3_secret_key: str
+    s3_secure: bool
+    bucket_prefix: str
+    kek_id: str
+    keks: dict[str, bytes]
+    base_url: str
+    max_upload_bytes: int
+    sandbox: str            # "process" or "spool"
+    spool_dir: Path
+    inline_worker: bool
+    capture_proxy: str
+    trusted_proxies: int
+
+    def __repr__(self) -> str:      # never print keys
+        return f"Settings(base_url={self.base_url!r})"
+
+
+@lru_cache
+def settings() -> Settings:
+    load_env_file()
+    kek_id, keks = _key_ring()
+    return Settings(
+        database_url=_need("CORREL8_DATABASE_URL"),
+        s3_endpoint=_need("CORREL8_S3_ENDPOINT"),
+        s3_access_key=_need("CORREL8_S3_ACCESS_KEY"),
+        s3_secret_key=_need("CORREL8_S3_SECRET_KEY"),
+        s3_secure=_flag("CORREL8_S3_SECURE"),
+        bucket_prefix=os.environ.get("CORREL8_BUCKET_PREFIX", "correl8"),
+        kek_id=kek_id,
+        keks=keks,
+        base_url=os.environ.get("CORREL8_BASE_URL", "http://localhost:8080").rstrip("/"),
+        max_upload_bytes=int(os.environ.get("CORREL8_MAX_UPLOAD_MB", "512")) * 1024 * 1024,
+        sandbox=os.environ.get("CORREL8_SANDBOX", "process"),
+        spool_dir=Path(os.environ.get("CORREL8_SPOOL_DIR", "spool")),
+        inline_worker=_flag("CORREL8_INLINE_WORKER", True),
+        capture_proxy=os.environ.get("CORREL8_CAPTURE_PROXY", "").strip(),
+        trusted_proxies=int(os.environ.get("CORREL8_TRUSTED_PROXIES", "0")),
+    )
+
+
+def owner_database_url() -> str:
+    """The role that owns the schema. Only `correl8 migrate` uses it."""
+    load_env_file()
+    return _need("CORREL8_OWNER_DATABASE_URL")

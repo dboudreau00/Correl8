@@ -1,0 +1,150 @@
+# API endpoints
+
+Base path `/api/v1`. Shapes are in `types.ts`. The backend and the UI are both built to these two files.
+
+**Session.** Sign-in sets two cookies: `__Host-c8` (the session, unreadable by script) and `__Host-c8-csrf` (readable). Send the
+second one's value as `X-CSRF-Token` on every POST, PUT, PATCH and DELETE. Browsers accept these cookies on
+`http://localhost`, so proxy `/api` through the dev server and do not call another origin.
+
+**Failures** are always `ApiError`. **Lists** take `limit` (default 50, at most 200) and `offset`, and return `Page<T>`.
+**A change returns** the object it changed unless noted. After changing anything on a profile, fetch `ProfilePage` again: one
+edit can lower a grade, reopen the profile and move a gate.
+
+**`confirm`.** Requests marked ⟲ need a code entered in the last 15 minutes. Without one they answer 403 `confirm`: ask for a
+code, `POST /auth/confirm`, then repeat the request.
+
+## Session and vocabulary
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| POST | `/auth/sign-in` | `{email, password, code}` (a 6-digit code or a recovery code) | `Me`. 401 never says which part was wrong |
+| POST | `/auth/sign-out` | | 204 |
+| GET | `/auth/me` | | `Me` |
+| POST | `/auth/confirm` | `{code}` | 204 |
+| POST | `/auth/password` | `{current, new}` | 204 |
+| POST | `/auth/recovery-codes` ⟲ | | `{codes: string[]}`, shown once |
+| DELETE | `/auth/sessions/{id}` | | 204 |
+| GET | `/meta` | | `Meta` |
+| GET | `/home` | | `Home` |
+| GET | `/people` | | `PersonRef[]`, for owner and assignee pickers |
+
+## Profiles
+
+| Method | Path | Body or query | Returns |
+|---|---|---|---|
+| GET | `/profiles` | `kind, q, status, work_state, role, language, tag, platform, motivation, group, owner, confidence` (at or above), `min_completeness, active_since, sort` (`updated`, `name`, `last_seen`, `completeness`; prefix `-` to reverse) | `Page<ProfileCard>` |
+| GET | `/profiles.csv` | the same filters | CSV |
+| GET | `/profiles/similar` | `name, kind` | `ProfileCard[]`, for the check while typing a new name |
+| POST | `/profiles` | `{kind, display_name, subject_basis, classification, visibility?, aliases?, roles?, languages?, identifiers?: {type, value}[], force?}` | `{id}`. 409 `duplicate` unless `force` |
+| GET | `/profiles/{id}` | | `ProfilePage` |
+| PATCH | `/profiles/{id}` | any of `display_name, summary, subject_basis, status, roles, languages, tags, classification, visibility, owner_id, avatar_item_id, first_seen, last_seen` | 204 |
+| GET | `/profiles/{id}/avatar` | | image |
+| GET | `/profiles/{id}/timeline` | | `TimelineEntry[]`, newest first |
+| GET | `/profiles/{id}/network` | `depth` 1 or 2 | `Network` |
+| GET | `/profiles/{id}/history` | `limit, offset` | `Page<LedgerRow>` |
+| GET | `/profiles/{id}/export.csv` | `table`: `identifiers, claims, evidence, timeline, relationships` | CSV |
+| GET, PUT | `/profiles/{id}/access` | `{people: {user_id, can_write}[]}` | `{people: (PersonRef & {can_write})[]}` |
+| POST, DELETE | `/profiles/{id}/aliases`, `/aliases/{id}` | `{value, note?}` | `Alias` |
+| POST | `/profiles/{id}/accounts` | `{type, value, platform?, control?, first_seen?, last_seen?, note?, item_id?}` | `Account`. 400 when the value cannot be that type |
+| PATCH, DELETE | `/accounts/{id}` | `{platform?, control?, first_seen?, last_seen?, note?}` | |
+| POST | `/profiles/{id}/accounts/reviewed` | | 204 |
+| POST, DELETE | `/profiles/{id}/notes`, `/notes/{id}` | `{body}` | `Note` |
+| POST | `/profiles/{id}/tasks` | `{title, due?, assignee_id?}` | `Task` |
+| PATCH | `/tasks/{id}` | `{title?, due?, assignee_id?, done?}` | `Task` |
+| GET | `/tasks` | `mine, done` | `Task[]` |
+| GET | `/compare` | `a, b` | `Compare` |
+| POST | `/profiles/{id}/merge` ⟲ | `{loser_id, reason}` | 204. The other profile becomes a pointer to this one |
+| POST | `/merges/{id}/undo` ⟲ | | 204 |
+| POST | `/profiles/{id}/split` ⟲ | `{display_name, subject_basis, alias_ids, account_ids, item_ids, claim_ids}` | `{id}` of the new profile |
+| GET, POST | `/views` | `{name, kind, params, shared}` | `SavedView[]`, `SavedView` |
+| DELETE | `/views/{id}` | | 204 |
+
+## Evidence
+
+| Method | Path | Body or query | Returns |
+|---|---|---|---|
+| GET | `/items` | `state, kind, profile_id, q, mine, expiring` | `Page<ItemCard & {profile}>` |
+| POST | `/profiles/{id}/items/upload` | multipart: `file, kind` (`IMAGE, CHAT, DUMP, FILE`)`, title?, description?, occurred_at?, source_url?, classification?, provenance_class?, authority?, password?` | `ItemCard`, `processing: "PENDING"`. 451 `declaration_needed`. 409 when the profile already has the file |
+| POST | `/profiles/{id}/items/text` | `{title, body, occurred_at?, written_by_subject?, provenance_class?}` | `ItemCard` |
+| POST | `/profiles/{id}/items/link` | `{url, title?, note?}` | `ItemCard` |
+| GET | `/items/{id}` | | `ItemDetail`. Poll every 2 s while `processing` is `PENDING` |
+| PATCH | `/items/{id}` | `{title?, description?, pinned?, occurred_at?, classification?, written_by_subject?}` | sealed items accept `pinned` only |
+| POST | `/items/{id}/state` | `{state: "LINKED" \| "RULED_OUT" \| "POSSIBLE", relevance?, reason}` | `{item: ItemCard, lowered: string[]}`: labels of claims that dropped |
+| POST | `/items/{id}/seal` | `{days?, relevance?, reason?, accept_third_party_data?}` | `ItemCard`. A dump needs the last flag |
+| POST | `/items/{id}/retention` | `{until, reason}` | |
+| POST | `/items/purge` ⟲ | `{ids, reason}` | `{purged: number, refused: {id, why}[]}` |
+| POST | `/items/{id}/verify` | | `{matches: boolean}` |
+| GET | `/items/{id}/image` | | re-encoded WebP, safe to show |
+| GET | `/items/{id}/download` | | the original, always as an attachment. Recorded in the ledger |
+| GET | `/items/{id}/messages` | `speaker, q, limit, offset` | `Page<ChatMessage>` |
+| PUT | `/items/{id}/speakers` | `{key, profile_id: string \| null, incidental}` | `Speaker` |
+| POST | `/items/{id}/search-again` | `{password?}` | 202. Dumps only, after identifiers were added |
+| POST | `/items/{id}/same-source-as` | `{item_id: string \| null}` | null makes it its own source again |
+
+## Claims and relationships
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| POST | `/profiles/{id}/claims` | `{section, label, value, stance?, key_judgement?, valid_from?, valid_to?, item_ids?}` | `Claim`, ungraded |
+| PATCH | `/claims/{id}` | `{label?, value?, stance?, key_judgement?, contradiction_note?}` | rewording clears the grade |
+| POST | `/claims/{id}/grade` | `{confidence, reliability, credibility, basis, rationale}` | `Claim`. 409 above the cap, with reasons |
+| PUT, DELETE | `/claims/{id}/items/{item_id}` | `{role, note?}` | `Claim` |
+| POST | `/claims/{id}/review` | | `Claim`. By a reviewer who did not grade it |
+| POST | `/claims/{id}/current` | | `Claim`. Clears `stale` |
+| POST | `/claims/{id}/withdraw` | `{reason}` | 204 |
+| POST | `/profiles/{id}/relationships` | `{type, direction, other_id?, other_name?, role?, valid_from?, valid_to?, item_ids?}` | `Relationship` with its own ungraded claim |
+| PATCH, DELETE | `/relationships/{id}` | `{role?, valid_from?, valid_to?, suggested?: false}` | `suggested: false` accepts a suggestion |
+| POST | `/profiles/{id}/imports` | `{source, item_id?, text?, person?}` | `ImportBatch` |
+| GET | `/imports/{id}` | | `ImportBatch` |
+| PUT | `/imports/{id}/decisions` | `{parties?: {id, decision, profile_id?}[], ties?: {id, decision}[]}` | `ImportBatch` |
+| POST | `/imports/{id}/apply`, `/imports/{id}/discard` | | `{created: number, matched: number, ties: number}`. 409 while anything is undecided |
+
+## Events
+
+| Method | Path | Body or query | Returns |
+|---|---|---|---|
+| GET | `/events` | `from, to, kind, profile_id, q, sort` | `Page<EventCard>` |
+| POST | `/events` | `{title, kind, starts_on, ends_on?, precision, summary?, location?, classification, participants: {profile_id?, name?, part}[], item_ids?}` | `EventDetail` |
+| GET, PATCH, DELETE | `/events/{id}` | as above | `EventDetail` |
+| POST | `/events/{id}/grade` | `{confidence, reliability, credibility, rationale}` | `EventDetail` |
+
+## Analysis
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| PUT | `/profiles/{id}/assessments/{section}` | `{assessed, reason}` | "Not assessed, because..." |
+| GET | `/profiles/{id}/style` | | `StyleReport` |
+| POST | `/profiles/{id}/style/fingerprint` | | `StyleReport` |
+| POST | `/profiles/{id}/style/compare` | `{other_id}` | `StyleComparison` |
+| POST | `/style/comparisons/{id}/save` | | `ItemCard`, usable as support, capped at LOW alone |
+| POST | `/style/calibrations` | `{language}` | `Calibration`. Admin |
+| POST, DELETE | `/profiles/{id}/indicators`, `/indicators/{id}` | `{dimension, statement, mode, counter_evidence, excerpts: {item_id, quote, said_at}[]}` | `Indicator`. Three excerpts at least; a quote must be in the item |
+| POST, DELETE | `/profiles/{id}/motivations`, `/motivations/{id}` | `{value, rank, stance, quote?, item_ids?}` | `Motivation` |
+| POST | `/profiles/{id}/hypotheses` | `{statement, names_person?}` | `Hypothesis` |
+| PATCH, DELETE | `/hypotheses/{id}` | `{statement?, status?, reason?}` | rejecting needs a reason |
+| PUT | `/hypotheses/{id}/items/{item_id}` | `{stance}`, null clears | `Hypothesis` |
+
+## Versions, reports, search, administration
+
+| Method | Path | Body or query | Returns |
+|---|---|---|---|
+| GET | `/profiles/{id}/gates` | `purpose` (`ACTOR, ATTRIBUTION, STIX, WORKING`), `include_identity` | `Gate[]` |
+| POST | `/profiles/{id}/versions` | `{purpose, include_identity, overrides: {gate, reason}[]}` | `Version`. 409 with what is missing |
+| GET | `/versions/{id}` | | `VersionDetail` |
+| POST | `/versions/{id}/review` ⟲ | `{decision, note}` | `Version` |
+| POST | `/versions/{id}/reports` | `{type, include: ("BEHAVIOUR" \| "IDEOLOGY")[], include_reason?}` | `ReportRow` |
+| POST | `/profiles/{id}/reports/working` | | `ReportRow`, watermarked |
+| GET | `/reports` | `profile_id, type, superseded, q` | `Page<ReportRow>` |
+| GET | `/reports/{id}/download` | | the file |
+| GET | `/search` | `q` | `SearchHits` |
+| POST | `/search/identifiers` | `{text}` | `IdentifierHit[]` |
+| GET | `/alerts` | `limit, offset` | `Page<Alert>` |
+| POST | `/alerts/read` | `{ids}` or `{all: true}` | 204 |
+| GET, POST | `/users` | `{name, email, role, clearance, sections}` ⟲ | `UserRow[]`, `NewCredentials`. Admin |
+| PATCH | `/users/{id}` ⟲ | `{role?, clearance?, sections?, is_active?}` | `UserRow` |
+| POST | `/users/{id}/reset` ⟲ | | `NewCredentials` |
+| GET | `/ledger` | `action, actor, profile_id, from, to` | `Page<LedgerRow>`. Admin and reviewer |
+| POST | `/ledger/verify` | | `LedgerVerdict` |
+| GET | `/settings` | | `Settings` |
+| POST | `/settings/policy` ⟲ | `{text}` | `Settings`. 400 with each problem |
+| POST | `/settings/declarations` ⟲ | `{key, value}` | `Settings` |

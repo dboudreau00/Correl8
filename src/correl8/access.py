@@ -1,0 +1,69 @@
+"""Who may open what. Every read and write of a profile passes through here."""
+from __future__ import annotations
+
+from correl8.accounts import TLP, User
+from correl8.db import Conn, one, value
+from correl8.errors import Refused, conflict, not_found
+
+RESTRICTED = ("BEHAVIOUR", "IDEOLOGY", "IDENTITY")
+
+#: Rows of `profile p` this user may see. Somebody who may not is never told the profile exists.
+VISIBLE = """(p.classification <= %(clearance)s::tlp AND (p.visibility = 'TEAM' OR p.owner_id = %(uid)s
+              OR EXISTS (SELECT 1 FROM profile_access pa WHERE pa.profile_id = p.id AND pa.user_id = %(uid)s)))"""
+
+
+def params(user: User, **more) -> dict:
+    return {"clearance": user.clearance, "uid": user.id, "sections": sorted(user.sections), **more}
+
+
+def open_profile(conn: Conn, user: User, profile_id, *, write: bool = False) -> dict:
+    row = one(conn, f"SELECT p.* FROM profile p WHERE p.id = %(id)s AND {VISIBLE}" + (" FOR UPDATE" if write else ""),
+              params(user, id=profile_id))
+    if row is None:
+        raise not_found("That profile")
+    if write:
+        need_writer(user)
+        if row["merged_into_id"]:
+            raise conflict("This profile was merged into another one. Work on that one, or undo the merge.")
+        if row["visibility"] == "RESTRICTED" and row["owner_id"] != user.id and not value(
+                conn, "SELECT can_write FROM profile_access WHERE profile_id = %s AND user_id = %s", (profile_id, user.id)):
+            raise Refused(403, "You can read this profile but not change it. Ask its owner for write access.")
+    return row
+
+
+def need_writer(user: User) -> None:
+    if not user.can_write:
+        raise Refused(403, "Your account can read but not change anything.")
+
+
+def need_admin(user: User) -> None:
+    if not user.is_admin:
+        raise Refused(403, "Only an administrator can do that.")
+
+
+def need_fresh(user: User) -> None:
+    if not user.fresh:
+        raise Refused(403, "Enter a new authenticator code to continue.", code="confirm")
+
+
+def need_section(user: User, section: str) -> None:
+    if section in RESTRICTED and section not in user.sections:
+        raise Refused(403, f"The {section.lower()} section is restricted, and your account is not cleared for it.")
+
+
+def need_clearance(user: User, classification: str) -> None:
+    if classification not in TLP:
+        raise Refused(400, "That is not a TLP label.")
+    if TLP.index(classification) > TLP.index(user.clearance):
+        raise Refused(403, f"You cannot label something {classification}: you would not be able to open it yourself.")
+
+
+def strictest(*labels: str) -> str:
+    return max(labels, key=TLP.index)
+
+
+def touched(conn: Conn, profile_id) -> None:
+    """The live page moved on. A completed version stays as it was; the page itself is work in progress again."""
+    conn.execute("""UPDATE profile SET updated_at = now(),
+                           work_state = CASE WHEN work_state IN ('DRAFT', 'COMPLETE') THEN 'WORKING' ELSE work_state END
+                     WHERE id = %s""", (profile_id,))

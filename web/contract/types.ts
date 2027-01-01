@@ -1,0 +1,364 @@
+/**
+ * Correl8 API contract, version 1. The backend is built to this file, and so is the UI.
+ * Owner: backend. Propose a change in a pull request; do not edit it to make a screen easier.
+ *
+ * Every id is a UUID string. Every time is ISO 8601 in UTC ("2026-12-09T14:05:00Z"). Every day is "2026-12-09".
+ * null means "not known" or "not set". It never means zero or false.
+ */
+
+// ------------------------------------------------------------------ vocabulary
+
+export type Tlp = "CLEAR" | "GREEN" | "AMBER" | "AMBER_STRICT" | "RED"; // lowest to highest
+export type Confidence = "LOW" | "MODERATE" | "HIGH";
+export type Reliability = "A" | "B" | "C" | "D" | "E" | "F"; // the source
+export type Credibility = "1" | "2" | "3" | "4" | "5" | "6"; // the information
+export type Role = "VIEWER" | "ANALYST" | "REVIEWER" | "ADMIN";
+export type RestrictedSection = "BEHAVIOUR" | "IDEOLOGY" | "IDENTITY";
+
+export type ProfileKind = "INDIVIDUAL" | "GROUP"; // "Actors" and "Groups" in the menu
+export type ProfileStatus = "ACTIVE" | "DORMANT" | "ARRESTED" | "RETIRED" | "UNKNOWN";
+export type WorkState = "DRAFT" | "WORKING" | "IN_REVIEW" | "COMPLETE" | "REOPENED";
+
+export type ItemKind = "IMAGE" | "LINK" | "CHAT" | "DUMP" | "DUMP_MATCH" | "FILE" | "TEXT" | "ANALYSIS";
+export type ItemState = "POSSIBLE" | "LINKED" | "SEALED" | "RULED_OUT";
+/** On what footing a chat was obtained. Required for every chat. SEIZED and DISCLOSED also need `authority`. */
+export type ProvenanceClass = "PARTY" | "OPEN_GROUP" | "SEIZED" | "DISCLOSED" | "LEAKED" | "THIRD_PARTY" | "UNKNOWN";
+
+export type ClaimSection =
+  | "OVERVIEW" | "ACTIVITY" | "CAPABILITY" | "GROUPS" | "STYLE"
+  | "BEHAVIOUR" | "IDEOLOGY" | "ATTRIBUTION" | "IDENTITY";
+export type Stance = "STATED" | "OBSERVED" | "INFERRED";
+export type Basis = "DIRECT_OBSERVATION" | "THIRD_PARTY_REPORT" | "ANALYST_INFERENCE" | "SELF_CLAIM" | "LEGAL_PROCESS";
+
+export type EventKind =
+  | "ATTACK" | "LEAK" | "SALE" | "DISPUTE" | "BAN" | "ARREST" | "TAKEDOWN" | "REBRAND" | "SPLIT" | "RECRUITMENT"
+  | "MEETING" | "OTHER";
+
+export type Purpose = "ACTOR" | "ATTRIBUTION"; // what a version is submitted as
+export type ReportType = "WORKING" | "ONE_PAGE" | "ACTOR" | "ATTRIBUTION" | "STIX" | "EVIDENCE_PACK";
+export type StyleBand =
+  | "INSUFFICIENT_TEXT" | "NO_BACKGROUND" | "INCONSISTENT" | "INCONCLUSIVE" | "CONSISTENT" | "STRONGLY_CONSISTENT";
+
+// ------------------------------------------------------------------ envelope
+
+/** Every failure, whatever the status. `message` and `reasons` are written for the person: show them as they are. */
+export interface ApiError {
+  error: {
+    code:
+      | "unauthenticated"      // 401  go to sign-in
+      | "password_change"      // 403  the account must choose a new password first
+      | "confirm"              // 403  ask for a fresh code, POST /auth/confirm, then repeat the request
+      | "bad_code"             // 403  the code was wrong
+      | "refused" | "invalid" | "conflict" | "not_found"
+      | "duplicate"            // 409  creating a profile that may already exist; see `similar`
+      | "declaration_needed"   // 451  an administrator must declare the content policy before files are accepted
+      | "too_many" | "server";
+    message: string;
+    reasons: string[];
+    similar?: ProfileCard[];
+  };
+}
+
+export interface Page<T> { rows: T[]; total: number }
+export interface PersonRef { id: string; name: string }
+export interface ProfileRef { id: string; kind: ProfileKind; display_name: string; classification: Tlp }
+
+// ------------------------------------------------------------------ session
+
+export interface User {
+  id: string; name: string; email: string; role: Role; clearance: Tlp;
+  sections: RestrictedSection[];      // restricted sections this person may open
+  must_change_password: boolean;
+  fresh: boolean;                     // a code was entered in the last 15 minutes
+}
+
+/** GET /auth/me. Refresh after each change that could move a badge. */
+export interface Me {
+  user: User;
+  counts: { alerts: number; possibles: number; reviews: number; tasks: number };
+}
+
+/** GET /meta. Labels for every code above, so the UI never invents wording. */
+export interface Meta {
+  version: string;
+  labels: Record<string, Record<string, string>>;     // labels.status.ACTIVE -> "Active"
+  identifier_types: { key: string; label: string; strong: boolean }[];
+  relationship_types: { key: string; label: string; inverse: string; sign: -1 | 0 | 1; from: ProfileKind[]; to: ProfileKind[] }[];
+  behaviour_dimensions: { key: string; label: string; examples: string }[];
+  motivations: { key: string; label: string }[];
+  policy: { version: string; possible_days: number; sealed_days: number; stale_claim_days: number; minimum_words: number; sufficient_words: number };
+  max_upload_bytes: number;
+  files_accepted: boolean;            // false until the declarations are made
+  link_capture: boolean;              // false: a link is stored as a reference only
+}
+
+// ------------------------------------------------------------------ profiles
+
+export interface ProfileCard extends ProfileRef {
+  status: ProfileStatus; work_state: WorkState;
+  aliases: string[];                  // the first five
+  alias_count: number;
+  roles: string[]; languages: string[]; tags: string[];
+  groups: { id: string | null; name: string; role: string }[];   // for a group: its parent or brand ties
+  member_count: number | null;        // groups only
+  owner: PersonRef;
+  completeness: number;               // 0 to 100
+  attribution: Confidence | null;     // the weakest mandatory attribution claim, null when nothing is graded
+  possibles: number;
+  first_seen: string | null; last_seen: string | null; updated_at: string;
+  avatar: boolean;                    // GET /profiles/{id}/avatar when true
+  match?: string;                     // in search results: why it matched, e.g. "alias forge.b1"
+}
+
+export interface Alias { id: string; value: string; note: string }
+
+export interface Account {
+  id: string; type: string; type_label: string; platform: string;
+  value: string;                      // as observed
+  norm: string;                       // as compared
+  strong: boolean;
+  control: "CLAIMED" | "OBSERVED" | "CONFIRMED";
+  first_seen: string | null; last_seen: string | null; note: string; item_id: string | null;
+  shared_with: ProfileRef[];          // other profiles holding the same identifier
+}
+
+export interface ItemCard {
+  id: string; profile_id: string; parent_id: string | null; kind: ItemKind; state: ItemState;
+  title: string; excerpt: string; source_url: string | null;
+  relevance: Confidence | null; relevance_reason: string;    // "Is this item about this actor?"
+  classification: Tlp; pinned: boolean;
+  processing: "PENDING" | "DONE" | "FAILED"; processing_note: string;
+  has_image: boolean;                 // GET /items/{id}/image
+  children: number;                   // dump matches under a dump
+  identifiers: number;
+  sources_shared_with: number;        // other items counted as the same source
+  captured_at: string; occurred_at: string | null; sealed_at: string | null;
+  retention_until: string | null;     // possibles and ruled-out items only
+  purged_at: string | null; integrity_failed: boolean;
+  created_by: PersonRef; created_at: string;
+}
+
+export interface FoundIdentifier { type: string; type_label: string; value: string; norm: string; strong: boolean; on_profile: boolean; also_on: ProfileRef[] }
+
+export interface Speaker { key: string; name: string; messages: number; first_at: string | null; last_at: string | null; incidental: boolean; profile: ProfileRef | null }
+
+export interface ItemDetail extends ItemCard {
+  profile: ProfileRef;
+  description: string; text: string; text_truncated: boolean;
+  sha256: string; blake3: string; size: number; media_type: string; filename: string | null;
+  acquisition: string; provenance_class: ProvenanceClass | null; authority: string | null;
+  written_by_subject: boolean;
+  sealed_by: PersonRef | null; locked_until: string | null;
+  found: FoundIdentifier[];
+  image: { width: number; height: number; format: string; exif: Record<string, string>; ocr_state: "done" | "unavailable" | "failed" } | null;
+  chat: { kind: string; messages: number; notes: string[]; speakers: Speaker[] } | null;
+  dump: { files: { path: string; lines: number | null; matches: number | null; note: string }[]; lines: number; matched: number;
+          needles: string[]; skipped: string[]; truncated: boolean; original_deleted: boolean } | null;
+  used_by: { claim_id: string; label: string; section: ClaimSection; role: "SUPPORTS" | "CONTRADICTS" }[];
+  events: { id: string; title: string }[];
+  custody: LedgerRow[];
+}
+
+export interface ChatMessage { seq: number; speaker_key: string; speaker: string; at: string | null; body: string; reply_to: number | null; incidental: boolean }
+
+export interface ClaimItem { id: string; title: string; kind: ItemKind; state: ItemState; role: "SUPPORTS" | "CONTRADICTS"; note: string }
+
+export interface Claim {
+  id: string; section: ClaimSection; label: string; value: string; stance: Stance | null; key_judgement: boolean;
+  /** null: ungraded. Then reliability, credibility and basis are null too. */
+  confidence: Confidence | null; reliability: Reliability | null; credibility: Credibility | null; basis: Basis | null;
+  rationale: string;
+  graded_by: PersonRef | null; graded_at: string | null;
+  second_review: PersonRef | null;
+  /** The highest grade the support allows now, why it stops there, and what would lift it. null: cannot be graded yet. */
+  cap: Confidence | null; cap_reasons: string[]; to_raise: string[];
+  may_raise: boolean;                 // the support now allows more than the grade given. Suggest it, never do it
+  lowered_from: Confidence | null; lowered_reason: string | null;
+  has_open_contradiction: boolean; contradiction_note: string | null;
+  stale: boolean; last_reviewed_at: string;
+  observed_at: string | null; valid_from: string | null; valid_to: string | null; classification: Tlp;
+  items: ClaimItem[]; hidden_items: number;   // items above this reader's clearance: show the number only
+  created_at: string;
+}
+
+export interface Relationship {
+  id: string; type: string; label: string;                    // label already reads from this profile's side
+  direction: "OUT" | "IN" | "BOTH";
+  other: { id: string | null; name: string; kind: ProfileKind | null };  // id null: a name nobody has profiled
+  role: string; sign: -1 | 0 | 1;
+  valid_from: string | null; valid_to: string | null;
+  suggested: boolean; explanation: string;                    // found by a machine: draw it dashed, offer accept or remove
+  claim: { id: string; confidence: Confidence | null } | null;
+}
+
+export interface Note { id: string; body: string; by: PersonRef; at: string }
+export interface Task { id: string; profile: ProfileRef; title: string; due: string | null; assignee: PersonRef | null; done_at: string | null }
+
+export interface Gate {
+  key: string; label: string; requirement: "required" | "or_reason"; ok: boolean;
+  detail: string;                     // what is missing, in words
+  tab: ProfileTab; can_override: boolean;
+}
+export type ProfileTab =
+  | "overview" | "timeline" | "evidence" | "accounts" | "groups" | "writing" | "behaviour" | "ideology"
+  | "attribution" | "reports" | "history";
+
+export interface Assessment { section: "GROUPS" | "STYLE" | "BEHAVIOUR" | "IDEOLOGY"; assessed: boolean; reason: string; by: PersonRef; at: string }
+
+/** GET /profiles/{id}. Everything the page needs except timeline, network, history, style and compare. */
+export interface ProfilePage {
+  profile: ProfileCard & {
+    summary: string; subject_basis: string; visibility: "TEAM" | "RESTRICTED"; created_at: string; created_by: PersonRef;
+    accounts_reviewed_at: string | null; merged_into: ProfileRef | null; merges: Merge[];
+    can_write: boolean; can_manage: boolean;      // manage: change owner, visibility and access, merge
+  };
+  aliases: Alias[]; accounts: Account[]; items: ItemCard[]; claims: Claim[]; relationships: Relationship[];
+  notes: Note[]; tasks: Task[]; assessments: Assessment[];
+  gates: Gate[];                      // for an actor profile report. The "To complete" bar is the ones with ok=false
+  versions: Version[]; reports: ReportRow[]; imports: { id: string; source: ImportSource; created_at: string }[];
+  /** null: this reader may not open the section. Show the locked state, not an empty one. */
+  behaviour: Indicator[] | null;
+  ideology: { motivations: Motivation[] } | null;
+  attribution: { hypotheses: Hypothesis[]; identity_locked: boolean };
+}
+export interface Merge { id: string; loser: ProfileRef; reason: string; by: PersonRef; at: string; reversed: boolean }
+
+export interface TimelineEntry {
+  at: string; precision: "time" | "day";
+  kind: "EVENT" | "EVIDENCE" | "ACCOUNT" | "RELATIONSHIP" | "CLAIM" | "NOTE";
+  title: string; detail: string; confidence: Confidence | null; suggested: boolean;
+  ref: { type: "event" | "item" | "claim" | "relationship" | "account" | "note"; id: string };
+}
+
+export interface Network {
+  nodes: { id: string; name: string; kind: ProfileKind | null; profiled: boolean; centre: boolean }[];
+  edges: { id: string; source: string; target: string; label: string; sign: -1 | 0 | 1; suggested: boolean;
+           confidence: Confidence | null; from: string | null; to: string | null }[];
+  clusters: { ids: string[]; explanation: string }[];         // found by algorithm. Always labelled as a suggestion
+}
+
+export interface Compare {
+  a: ProfileCard; b: ProfileCard;
+  shared_accounts: Account[]; shared_aliases: string[];
+  similar_aliases: { a: string; b: string }[];
+  shared_sources: { a: ItemCard; b: ItemCard }[]; shared_groups: { name: string; id: string | null }[];
+  style: StyleComparison | null; previous_merge: Merge | null;
+}
+
+// ------------------------------------------------------------------ events
+
+export interface EventCard {
+  id: string; title: string; kind: EventKind; starts_on: string; ends_on: string | null; precision: "DAY" | "MONTH" | "YEAR";
+  summary: string; location: string; classification: Tlp;
+  confidence: Confidence | null; items: number;
+  participants: { profile: ProfileRef | null; name: string; part: string }[];   // part: "attacker", "victim", "witness", ...
+  created_by: PersonRef; updated_at: string;
+}
+export interface EventDetail extends EventCard { evidence: ItemCard[]; rationale: string; reliability: Reliability | null; credibility: Credibility | null; can_write: boolean }
+
+// ------------------------------------------------------------------ group-map import
+
+export type ImportSource = "ROSTER" | "STAFF_LIST" | "CHAT" | "CONTACT_BLOCK" | "STIX";
+export interface ImportBatch {
+  id: string; profile: ProfileRef; source: ImportSource; state: "REVIEW" | "APPLIED" | "DISCARDED"; item_id: string;
+  created_by: PersonRef; created_at: string; notes: string[];
+  parties: { id: string; name: string; kind: ProfileKind; identifiers: FoundIdentifier[]; evidence: string;
+             match: ProfileRef | null; match_reason: string | null;
+             decision: "NEW" | "MATCH" | "NAME_ONLY" | "IGNORE" | null; decided: ProfileRef | null }[];
+  ties: { id: string; source_name: string; target_name: string; type: string; label: string; role: string;
+          valid_from: string | null; valid_to: string | null; evidence: string; decision: "ACCEPT" | "IGNORE" | null }[];
+}
+
+// ------------------------------------------------------------------ analysis
+
+export interface StyleReport {
+  fingerprints: { id: string; language: string; words: number; messages: number; sufficiency: "INSUFFICIENT" | "PROVISIONAL" | "SUFFICIENT";
+                  habits: { label: string; value: string; example: string | null }[];
+                  rhythm: { timed: number; hours_utc: number[]; median_words: number; burst_share: number | null; quiet_hours: string | null } ;
+                  created_at: string }[];
+  comparisons: StyleComparison[];
+  sources: { items: number; words: number };
+  calibration: Calibration | null;
+}
+export interface StyleComparison {
+  id: string; other: ProfileRef; language: string; words: number; other_words: number; background: number;
+  band: StyleBand; provisional: boolean;
+  reasons: { label: string; this_profile: string; other_profile: string; typical: string }[];
+  calibration: Calibration | null; saved_item_id: string | null; created_at: string;
+}
+/** How often the method was wrong when the right answer was known. Always shown beside a result. */
+export interface Calibration {
+  id: string; language: string; accounts: number; different_pairs: number; same_pairs: number;
+  false_match: { CONSISTENT: number; STRONGLY_CONSISTENT: number };      // 0 to 1
+  missed_match: { CONSISTENT: number; STRONGLY_CONSISTENT: number };
+  synthetic: boolean; created_at: string;
+}
+
+export interface Indicator {
+  id: string; dimension: string; statement: string; mode: "OBSERVED" | "INFERRED"; counter_evidence: string;
+  excerpts: { item_id: string; item_title: string; quote: string; said_at: string }[];   // always three or more
+  claim: Claim;
+}
+export interface Motivation { id: string; value: string; label: string; rank: "PRIMARY" | "SECONDARY" | "PERSONAL"; claim: Claim }
+export interface Hypothesis {
+  id: string; statement: string; names_person: boolean; status: "OPEN" | "LEADING" | "REJECTED"; reason: string;
+  stances: Record<string, "CONSISTENT" | "INCONSISTENT" | "NOT_APPLICABLE">;            // by item id
+  inconsistent: number; unanswered: number;       // ranked by fewest inconsistent, not most consistent
+}
+
+// ------------------------------------------------------------------ versions and reports
+
+export interface Version {
+  id: string; profile: ProfileRef; number: number; purpose: "WORKING" | Purpose;
+  state: "IN_REVIEW" | "RETURNED" | "COMPLETE" | "WORKING"; names_person: boolean; author: PersonRef; created_at: string;
+  policy_version: string; content_sha256: string; classification: Tlp;
+  overrides: { gate: string; label: string; reason: string; by: PersonRef }[];
+  reviews: { kind: "INDEPENDENT" | "SELF"; decision: "APPROVED" | "RETURNED"; note: string; by: PersonRef; at: string }[];
+  /** What this reader may do. `why` says what stands in the way, e.g. "You can self-review after 14:05 tomorrow." */
+  review: { allowed: "INDEPENDENT" | "SELF" | null; why: string };
+}
+export interface VersionDetail extends Version { claims: Claim[]; gates: Gate[]; sections: string[]; withheld: string[]; can_report: ReportType[] }
+export interface ReportRow {
+  id: string; profile: ProfileRef; version: number; type: ReportType; sections: string[]; classification: Tlp;
+  sha256: string; size: number; filename: string; locked_until: string; superseded_at: string | null; superseded_reason: string | null;
+  created_by: PersonRef; created_at: string;
+}
+
+// ------------------------------------------------------------------ search, home, alerts
+
+/** GET /search?q= for the top bar. At most five of each. */
+export interface SearchHits {
+  profiles: ProfileCard[];            // both kinds
+  events: EventCard[]; items: (ItemCard & { profile: ProfileRef })[];
+  identifiers: IdentifierHit[];       // filled when the text holds any
+  totals: { profiles: number; events: number; items: number };
+}
+/** POST /search/identifiers for pasted text of any length. */
+export interface IdentifierHit { type: string; type_label: string; value: string; norm: string; strong: boolean; profiles: ProfileRef[]; items: number }
+
+export interface Alert { id: string; kind: string; message: string; profile: ProfileRef | null; at: string; read: boolean }
+
+export interface Home {
+  tasks: Task[]; reviews: Version[]; reopened: ProfileCard[]; recent: ProfileCard[];
+  possibles: { total: number; oldest: ItemCard[] };
+  expiring: { total: number; rows: ItemCard[] };              // possibles due for deletion within 14 days
+  events: EventCard[]; totals: { actors: number; groups: number; sealed: number; reports: number };
+}
+export interface SavedView { id: string; name: string; kind: ProfileKind; params: Record<string, string>; shared: boolean; mine: boolean }
+
+// ------------------------------------------------------------------ administration
+
+export interface UserRow { id: string; name: string; email: string; role: Role; clearance: Tlp; sections: RestrictedSection[]; is_active: boolean; last_sign_in: string | null; created_at: string }
+/** Shown once, straight after an account is created or reset. It cannot be fetched again. */
+export interface NewCredentials { id: string; password: string; otpauth: string; qr_svg: string; recovery_codes: string[] }
+
+export interface LedgerRow { seq: number; at: string; actor: string; action: string; label: string; object_type: string | null; object_id: string | null; profile: ProfileRef | null; detail: Record<string, unknown> }
+export interface LedgerVerdict { rows: number; anchors: number; intact: boolean; problems: string[]; checked_at: string }
+
+export interface Settings {
+  policy: { version: string; activated_at: string; text: string };
+  declarations: { key: "PROHIBITED_CONTENT_POLICY" | "RESPONSIBLE_PERSON" | "LAWFUL_BASIS"; label: string; help: string; value: string | null; by: PersonRef | null; at: string | null }[];
+  health: { key: string; label: string; ok: boolean; detail: string }[];
+  calibrations: Calibration[];
+  sessions: { id: string; created_at: string; last_seen_at: string; current: boolean }[];     // this user's own
+}

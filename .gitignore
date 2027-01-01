@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.egg-info/
+.venv/
+node_modules/
+web/dist/
+src/correl8/static/
+.pytest_cache/
+.ruff_cache/
+/spool/
+/data/
+*.log
