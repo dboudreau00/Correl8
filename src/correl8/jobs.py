@@ -7,8 +7,10 @@ import threading
 import time
 from collections.abc import Callable
 
+import psycopg
+
 from correl8 import sandbox, store
-from correl8.db import Conn, Jsonb, all_rows, one, transaction, value
+from correl8.db import Conn, Jsonb, all_rows, transaction, value
 
 log = logging.getLogger("correl8.jobs")
 ATTEMPTS, STUCK = 3, "30 minutes"
@@ -16,17 +18,41 @@ ATTEMPTS, STUCK = 3, "30 minutes"
 PAUSES = (15, 30, 60, 120, 240, 480) + (900,) * 6
 #: Modules whose import registers handlers.
 MODULES = ("correl8.items", "correl8.capture", "correl8.upkeep")
+#: A job that has run this long is said on the Health page: nothing reads a file for ten minutes.
+LONG = "10 minutes"
+#: What a running job holds for as long as its worker lives: a lock on this number, made from the job's id.
+_HELD = "('x' || substr(md5(id::text), 1, 16))::bit(64)::bigint"
 _handlers: dict[str, tuple[Callable[[dict], None], Callable[[dict, str], None] | None]] = {}
+_restarted: dict[str, Callable[[dict], None]] = {}
+_local = threading.local()
 
 
-def handler(kind: str, failed: Callable[[dict, str], None] | None = None):
+def handler(kind: str, failed: Callable[[dict, str], None] | None = None, restarted: Callable[[dict], None] | None = None):
     """Register `fn(payload)`. It opens its own transactions, so nothing is held open while a file is read, and it must
     be safe to run twice. `failed(payload, message)` is told when the last attempt fails. A job that raises `store.Away` or
-    `sandbox.Unavailable` is not at fault: it is put back to run later, and the attempt is not counted."""
+    `sandbox.Unavailable` is not at fault: it is put back to run later, and the attempt is not counted. `restarted(payload)`
+    is told when the worker that ran it died and it was put back in the queue."""
     def keep(fn):
         _handlers[kind] = (fn, failed)
+        if restarted:
+            _restarted[kind] = restarted
         return fn
     return keep
+
+
+def _holder() -> psycopg.Connection:
+    """This worker's own connection, kept for as long as it lives. A job is taken on it and a lock on the job is held by it, so
+    when the worker dies, or the database drops the connection, the lock goes with it and the next worker sees at once that
+    nobody is running the job any more."""
+    from correl8 import db
+    pool, (had, conn) = db.pool(), getattr(_local, "held", (None, None))
+    if conn is None or had is not pool or conn.closed or conn.broken:
+        if conn is not None and not conn.closed:
+            conn.close()                # of a pool that is no more
+        conn = pool.getconn()
+        conn.autocommit = True
+        _local.held = (pool, conn)
+    return conn
 
 
 def enqueue(conn: Conn, kind: str, payload: dict, *, user=None, profile_id=None) -> str:
@@ -44,18 +70,47 @@ def _load() -> None:
                 raise
 
 
+def _recover(conn: psycopg.Connection) -> list[dict]:
+    """Put back what nobody is running: a job marked as running whose lock is free lost its worker, and one that ran for
+    `STUCK` is given up on even if its worker still holds on. Gives the jobs that moved."""
+    moved = []
+    with conn.transaction():
+        for job in conn.execute(f"""SELECT id, {_HELD} AS held, started_at < now() - interval '{STUCK}' AS stuck FROM job
+                                    WHERE state = 'RUNNING' ORDER BY started_at FOR UPDATE SKIP LOCKED""").fetchall():
+            free = conn.execute("SELECT pg_try_advisory_xact_lock(%s) AS free", (job["held"],)).fetchone()["free"]
+            if free or job["stuck"]:
+                moved += conn.execute(f"""UPDATE job SET state = CASE WHEN attempts >= {ATTEMPTS} THEN 'FAILED' ELSE 'QUEUED' END,
+                                                 error = 'The worker stopped before it finished.', not_before = now(),
+                                                 finished_at = CASE WHEN attempts >= {ATTEMPTS} THEN now() END
+                                           WHERE id = %s RETURNING kind, payload, state""", (job["id"],)).fetchall()
+    return moved
+
+
 def _take() -> dict | None:
-    with transaction() as conn:
-        stuck = all_rows(conn, f"""UPDATE job SET state = CASE WHEN attempts >= {ATTEMPTS} THEN 'FAILED' ELSE 'QUEUED' END,
-                                error = 'The worker stopped before it finished.'
-                          WHERE state = 'RUNNING' AND started_at < now() - interval '{STUCK}' RETURNING kind, payload, state""")
-    for job in stuck:
-        if job["state"] == "FAILED" and (told := _handlers.get(job["kind"], (None, None))[1]):
-            told(job["payload"], "Reading it did not finish after several tries. Ask an administrator to look at the worker's log.")
-    with transaction() as conn:
-        return one(conn, """UPDATE job SET state = 'RUNNING', started_at = now(), attempts = attempts + 1
-                             WHERE id = (SELECT id FROM job WHERE state = 'QUEUED' AND not_before <= now() ORDER BY created_at
-                                         FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *""")
+    conn = _holder()
+    for job in _recover(conn):
+        if job["state"] == "FAILED":
+            if told := _handlers.get(job["kind"], (None, None))[1]:
+                told(job["payload"], "Reading it did not finish after several tries. Ask an administrator to look at the worker's log.")
+        elif job["kind"] in _restarted:
+            _restarted[job["kind"]](job["payload"])
+    # The lock is taken while the row is still held, so nobody can find the job running and not yet locked.
+    with conn.transaction():
+        job = conn.execute("""SELECT * FROM job WHERE state = 'QUEUED' AND not_before <= now() ORDER BY created_at
+                              FOR UPDATE SKIP LOCKED LIMIT 1""").fetchone()
+        if job is None:
+            return None
+        conn.execute(f"SELECT pg_advisory_lock({_HELD}) FROM job WHERE id = %s", (job["id"],))
+        return conn.execute("UPDATE job SET state = 'RUNNING', started_at = now(), attempts = attempts + 1 WHERE id = %s RETURNING *",
+                            (job["id"],)).fetchone()
+
+
+def _let_go(job: dict) -> None:
+    """After the job's last state is on record. A connection that broke has let go already."""
+    try:
+        _holder().execute(f"SELECT pg_advisory_unlock({_HELD}) FROM job WHERE id = %s", (job["id"],))
+    except psycopg.Error:
+        log.warning("the lock on job %s was gone with its connection", job["id"])
 
 
 def run_one() -> bool:
@@ -64,6 +119,13 @@ def run_one() -> bool:
     job = _take()
     if job is None:
         return False
+    try:
+        return _run(job)
+    finally:
+        _let_go(job)
+
+
+def _run(job: dict) -> bool:
     fn, failed = _handlers.get(job["kind"], (None, None))
     try:
         if fn is None:

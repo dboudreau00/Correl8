@@ -44,6 +44,7 @@ def now(tx, p, r):
 
 
 CHANGED = ("REOPENED", "A claim in this version changed.")
+RULED_OUT = ("REOPENED", "An exhibit this version cites was ruled out.")
 
 
 def test_neither_report_nor_alert_nor_ledger_quotes_the_claim(tx):
@@ -65,7 +66,7 @@ def test_evidence_lost_under_a_grade_that_holds(tx):
         r = finish(conn, u, p)
     with tx() as conn:
         assert items.set_state(conn, u, sealed["id"], "RULED_OUT", reason="It is another person.")["lowered"] == []
-    assert now(tx, p, r) == CHANGED
+    assert now(tx, p, r) == RULED_OUT, "the report says why, and names nothing"
 
     u, p, (sealed, linked), c = desk(tx)
     with tx() as conn:
@@ -114,7 +115,7 @@ def test_a_claim_that_moved_still_reaches_the_reports_it_left_behind(tx):
         conn.execute("UPDATE profile SET merged_into_id = %s WHERE id = %s", (winner["id"], p["id"]))
     with tx() as conn:
         items.set_state(conn, u, linked["id"], "RULED_OUT", reason="Another person.")
-    assert now(tx, p, r) == CHANGED
+    assert now(tx, p, r) == RULED_OUT
 
 
 def test_a_tie_recorded_from_the_other_side(tx):

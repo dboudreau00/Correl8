@@ -43,6 +43,11 @@ def _database():
     from correl8.migrate import migrate
     _admin("CREATE DATABASE {}", RUN)
     migrate()
+    from correl8 import keys
+    # As the first start of a new install does: the key is put on record while nothing is stored. On a connection of its own,
+    # closed again, so that the copy made next finds nobody in this database.
+    with psycopg.connect(os.environ["CORREL8_DATABASE_URL"], row_factory=dict_row) as conn:
+        keys.check(conn)
     _admin("CREATE DATABASE {} TEMPLATE {}", f"{RUN}_blank", RUN)
     store.ensure_buckets()
     yield

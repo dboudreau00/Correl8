@@ -92,7 +92,8 @@ def snapshot(conn: Conn, user: User, p: dict, purpose: str, *, include_identity:
         "format": 1, "purpose": purpose, "include_identity": include_identity and not working,
         "policy": {"version": edition["version"], "sha256": edition["sha256"]},
         "profile": {**{k: p[k] for k in ("id", "kind", "display_name", "classification", "status", "summary", "subject_basis", "roles",
-                                         "languages", "tags", "first_seen", "last_seen", "created_at", "accounts_reviewed_at")},
+                                         "languages", "tags", "first_seen", "last_seen", "created_at", "accounts_reviewed_at",
+                                         "case_reference", "legal_basis", "officer_in_case")},
                     "owner": value(conn, "SELECT name FROM app_user WHERE id = %s", (p["owner_id"],)),
                     "name_shared": value(conn, f"SELECT {_SHARED} FROM profile p WHERE p.id = %(id)s", access.params(user, id=pid))},
         "aliases": [r["value"] for r in all_rows(conn, "SELECT value FROM alias WHERE profile_id = %s ORDER BY created_at, value", (pid,))],
@@ -198,7 +199,7 @@ def _events(conn: Conn, user: User, pid, top: str, wanted: set) -> list[dict]:
         items.setdefault(r["event_id"], []).append(r["id"])
     wanted |= {i for found in items.values() for i in found}
     return [{**{k: e[k] for k in ("id", "title", "kind", "starts_on", "ends_on", "precision", "summary", "location", "classification",
-                                  "confidence", "reliability", "credibility", "rationale")},
+                                  "confidence", "reliability", "credibility", "rationale", "starts_time", "ends_time", "utc_offset")},
              "items": items.get(e["id"], []),
              "others": [{"id": None, "name": x["name"], "part": x["part"]} if x["profile_id"] is None else
                         {"id": x["profile_id"], "name": known[x["profile_id"]]["display_name"], "part": x["part"],
@@ -254,6 +255,7 @@ def _exhibit_rows(conn: Conn, pid, top: str, where: str, params: tuple, more: st
     """Accepted items of a profile as a register lists them."""
     return all_rows(conn, f"""SELECT i.id, i.title, i.kind, i.state, i.source_url, i.acquisition, i.provenance_class, i.authority, i.captured_at,
                                     i.occurred_at, i.sealed_at, i.relevance, i.relevance_reason, i.origin, i.classification, u.name AS sealed_by,
+                                    i.exhibit_ref, i.occurred_offset, (i.derived->>'page_captured') = 'false' AS address_only,
                                     s.locked_until, b.sha256, b.blake3, b.size, b.media_type, b.filename,
                                     coalesce(s.deleted_at, b.deleted_at) IS NOT NULL AS deleted {more}
                                FROM item i JOIN blob b ON b.id = i.blob_id LEFT JOIN blob s ON s.id = i.sealed_blob_id
@@ -544,7 +546,7 @@ def open_version(conn: Conn, user: User, version_id) -> dict:
     return v
 
 
-_EVENT = ("title", "kind", "starts_on", "ends_on", "precision", "summary", "location")
+_EVENT = ("title", "kind", "starts_on", "ends_on", "precision", "summary", "location", "starts_time", "ends_time", "utc_offset")
 _TIE = ("type", "role", "sign", "valid_from", "valid_to")
 
 
@@ -616,7 +618,8 @@ def _events_moved(conn: Conn, pid: str, frozen: list[dict]) -> int:
 
     def moved(e: dict) -> bool:
         live = now.get(e["id"])
-        if live is None or live["removed_at"] or _lower(live, e) or any(plain(live[k]) != e[k] for k in _EVENT):
+        # A version from before times of day holds none, and says of them what an event without one says.
+        if live is None or live["removed_at"] or _lower(live, e) or any(plain(live[k]) != e.get(k) for k in _EVENT):
             return True
         there = {(i, None if i else name, part) for i, name, part in people[e["id"]]}
         return not {(pid, None, e["part"])} | {(x["id"], None if x["id"] else x["name"], x["part"]) for x in e["others"] if "id" in x} <= there

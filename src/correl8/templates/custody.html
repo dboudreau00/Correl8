@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Custody record: {{ i.title }}</title><meta name="generator" content="Correl8">
+<style>{% include "report.css" %}
+@page { size: A4 landscape; margin: 18mm 14mm 16mm; }</style></head>
+<body class="short">
+<div class="tlp {{ i.classification }}">{{ word("tlp", i.classification) }}</div>
+<p class="kind">Custody record of one exhibit</p>
+<h1>{{ i.title }}</h1>
+<dl class="facts">
+  {% if i.exhibit_ref %}<dt>Exhibit reference</dt><dd>{{ i.exhibit_ref }}</dd>{% endif %}
+  <dt>Profile</dt><dd>{{ p.display_name }}</dd>
+  {% if p.case_reference %}<dt>Case reference</dt><dd>{{ p.case_reference }}</dd>{% endif %}
+  {% if p.officer_in_case %}<dt>Officer in the case</dt><dd>{{ p.officer_in_case }}</dd>{% endif %}
+  {% if p.legal_basis %}<dt>Legal basis</dt><dd class="pre">{{ p.legal_basis }}</dd>{% endif %}
+  <dt>Kind and state</dt><dd>{{ word("item_kind", i.kind) }}, {{ "deleted " ~ (i.purged_at | day) if i.purged_at else word("item_state", i.state) | lower }}</dd>
+  {% if name_received or blob.filename %}<dt>Name as received</dt><dd class="mono">{{ name_received or blob.filename }}</dd>{% endif %}
+  {% if when %}<dt>Date of the material</dt><dd>{{ when }}</dd>{% endif %}
+  <dt>Size</dt><dd>{{ blob.size }} bytes</dd>
+  <dt>SHA-256</dt><dd class="mono">{{ blob.sha256.hex() }}</dd>
+  <dt>BLAKE3</dt><dd class="mono">{{ blob.blake3.hex() }}</dd>
+  {% if locked %}<dt>Sealed</dt><dd>{{ i.sealed_at | time }}, locked until {{ locked.locked_until | day }}</dd>{% endif %}
+  {% if blob.deleted_at %}<dt>File</dt><dd>{{ "Deleted. The title, the hash and this history are kept." if i.purged_at else "The original was deleted when its time was up. The hash, the listing and what matched are kept." }}</dd>{% endif %}
+</dl>
+<h2>What was done with it</h2>
+<table>
+  <thead><tr><th style="width:13mm">Row</th><th style="width:34mm">Time (UTC)</th><th style="width:34mm">By</th><th style="width:52mm">What</th><th>Detail</th><th style="width:74mm">Row hash</th></tr></thead>
+  {% for r in rows %}<tr><td>{{ r.seq }}</td><td class="nowrap">{{ r.at | time }}</td><td>{{ r.actor }}</td><td>{{ r.label }}</td><td>{{ r.said }}</td><td class="mono">{{ r.hash }}</td></tr>{% endfor %}
+</table>
+<p class="note">{{ total }} rows, taken from the ledger of this Correl8. Each row's hash covers the row before it, so a row cannot be changed or taken out without the ones after it
+failing to match.{% if head %} The ledger stood at row {{ head.seq }}, hash <span class="mono">{{ head.hash.hex() }}</span>, when this record was made.{% endif %}{% if anchor %} Row {{ anchor.seq }}
+was copied to locked storage on {{ anchor.created_at | time }}.{% endif %}</p>
+<p class="note">Made {{ now | time }} by {{ by }}. It lists what its maker may open: a report or a pack closed to them is not in it. Links and domains are written so that they do not open.</p>
+</body>
+</html>

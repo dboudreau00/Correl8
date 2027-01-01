@@ -22,6 +22,9 @@
     <dt>Policy</dt><dd>{{ v.policy_version }}</dd>
     <dt>Author</dt><dd>{{ v.author.name }}</dd>
     <dt>Profile owner</dt><dd>{{ p.owner }}</dd>
+    {% if p.get("case_reference") %}<dt>Case reference</dt><dd>{{ p.case_reference }}</dd>{% endif %}
+    {% if p.get("officer_in_case") %}<dt>Officer in the case</dt><dd>{{ p.officer_in_case }}</dd>{% endif %}
+    {% if p.get("legal_basis") %}<dt>Legal basis</dt><dd class="pre">{{ p.legal_basis }}</dd>{% endif %}
     <dt>Review</dt><dd>{{ part.review_line(v, approved, working) }}</dd>
     <dt>Why this is a subject</dt><dd class="pre">{{ p.subject_basis }}</dd>
     {% if include_reason %}<dt>Restricted sections</dt><dd>Included, because: {{ include_reason }}</dd>{% endif %}

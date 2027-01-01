@@ -11,7 +11,7 @@ from fastapi import APIRouter, Form, Query, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import Field, StringConstraints
 
-from correl8 import crypto, exports, items, store, views
+from correl8 import access, crypto, custody, exports, items, keys, store, views
 from correl8.api.core import Body, Fresh, Paged, Signed, Who, moment, ok
 from correl8.db import transaction
 from correl8.errors import Refused, conflict
@@ -42,6 +42,9 @@ class Upload(Body):
     authority: str | None = Field(None, max_length=500)
     password: Password | None = None
     branding: Branding | None = None
+    occurred_offset: int | None = Field(None, ge=-840, le=840)
+    exhibit_ref: str = Field("", max_length=100)
+    allow_empty: bool = False
 
 
 class Text(Body):
@@ -51,6 +54,8 @@ class Text(Body):
     written_by_subject: bool = False
     provenance_class: Provenance | None = None
     source_url: str | None = Field(None, max_length=2000)
+    occurred_offset: int | None = Field(None, ge=-840, le=840)
+    exhibit_ref: str = Field("", max_length=100)
 
 
 class Link(Body):
@@ -72,6 +77,8 @@ class Edit(Body):
     provenance_class: Provenance | None = None
     authority: str | None = Field(None, max_length=500)
     source_url: str | None = Field(None, max_length=2000)
+    occurred_offset: int | None = Field(None, ge=-840, le=840)
+    exhibit_ref: str | None = Field(None, max_length=100)
 
 
 class Move(Body):
@@ -100,6 +107,14 @@ class Retention(Body):
 class Purge(Body):
     ids: list[UUID] = Field(min_length=1, max_length=200)
     reason: str = Field(max_length=2000)
+
+
+class Restore(Body):
+    ids: list[UUID] = Field(min_length=1, max_length=200)
+
+
+class Repair(Body):
+    file: UploadFile
 
 
 class Speaker(Body):
@@ -159,10 +174,10 @@ def listing(ctx: Signed, page: Paged, state: State | None = None, kind: Kind | N
 @router.post("/profiles/{id}/items/upload")
 def upload(ctx: Signed, id: UUID, body: Annotated[Upload, Form()]):
     items.may_add(ctx.conn, ctx.user, id)
-    received = store.receive(body.file.file)
+    received = store.receive(body.file.file, empty=body.allow_empty)
     try:
         row = items.add_file(ctx.conn, ctx.user, id, received, media_type=body.file.content_type or "", filename=body.file.filename,
-                             **body.model_dump(exclude={"file"}))
+                             **body.model_dump(exclude={"file", "allow_empty"}))
     finally:
         os.unlink(received.path)
     return _card(ctx, row)
@@ -178,9 +193,53 @@ def link(ctx: Signed, id: UUID, body: Link):
     return _card(ctx, items.add_link(ctx.conn, ctx.user, id, **body.model_dump()))
 
 
+@router.post("/items/trash")
+def trash(ctx: Signed, body: Purge):
+    """Deleting: out of sight at once, restorable until it is purged."""
+    return ok(items.trash(ctx.conn, ctx.user, body.ids, body.reason))
+
+
+@router.get("/items/trash")
+def trash_list(ctx: Signed, page: Paged, profile_id: UUID | None = None):
+    return ok(items.trash_list(ctx.conn, ctx.user, page, profile_id=profile_id))
+
+
+@router.post("/items/restore")
+def restore(ctx: Signed, body: Restore):
+    return ok(items.restore(ctx.conn, ctx.user, body.ids))
+
+
 @router.post("/items/purge")
 def purge(ctx: Fresh, body: Purge):
+    """Purge now, from the trash. Who may is decided in `items.may_purge_now`."""
     return ok(items.purge(ctx.conn, ctx.user, body.ids, body.reason))
+
+
+@router.get("/evidence/check")
+def last_check(ctx: Signed):
+    return ok(items.last_check(ctx.conn, ctx.user))
+
+
+@router.post("/evidence/check")
+def check_everything(ctx: Fresh):
+    return ok(items.ask_verify_all(ctx.conn, ctx.user), 202)
+
+
+@router.get("/evidence/keys")
+def key_list(ctx: Signed):
+    access.need_admin(ctx.user)
+    return ok(keys.listing(ctx.conn))
+
+
+@router.get("/profiles/{id}/disclosure.{fmt}")
+def disclosure(ctx: Signed, id: UUID, fmt: Literal["csv", "pdf"]):
+    body, name, media = custody.schedule(ctx.conn, ctx.user, id, fmt)
+    return Response(body, media_type=media, headers=exports.attachment(name))
+
+
+@router.post("/versions/{id}/seal-cited")
+def seal_cited(user: Who, id: UUID):
+    return ok(items.seal_cited(user, id))
 
 
 @router.get("/items/{id}")
@@ -191,6 +250,26 @@ def detail(ctx: Signed, id: UUID):
 @router.patch("/items/{id}")
 def edit(ctx: Signed, id: UUID, body: Edit):
     return ok(items.edit(ctx.conn, ctx.user, id, body.model_dump(exclude_unset=True)))
+
+
+@router.get("/items/{id}/custody")
+def custody_page(ctx: Signed, page: Paged, id: UUID):
+    return ok(custody.page(ctx.conn, ctx.user, items.open_item(ctx.conn, ctx.user, id), limit=page.limit, offset=page.offset))
+
+
+@router.get("/items/{id}/custody.{fmt}")
+def custody_record(ctx: Signed, id: UUID, fmt: Literal["csv", "pdf"]):
+    body, name, media = custody.record(ctx.conn, ctx.user, items.open_item(ctx.conn, ctx.user, id), fmt)
+    return Response(body, media_type=media, headers=exports.attachment(name))
+
+
+@router.post("/items/{id}/repair")
+def repair(ctx: Fresh, id: UUID, body: Annotated[Repair, Form()]):
+    received = store.receive(body.file.file, empty=True)
+    try:
+        return ok(items.repair(ctx.conn, ctx.user, id, received))
+    finally:
+        os.unlink(received.path)
 
 
 @router.get("/items/{id}/processing")

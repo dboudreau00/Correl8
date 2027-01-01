@@ -35,6 +35,9 @@ class New(Body):
     classification: Tlp
     participants: list[Participant] = Field(max_length=200)
     item_ids: list[UUID] = Field([], max_length=200)
+    starts_time: dt.time | None = None
+    ends_time: dt.time | None = None
+    utc_offset: int | None = Field(None, ge=-840, le=840)       # minutes east of UTC, where the times were read
 
 
 class Change(Body):
@@ -48,6 +51,9 @@ class Change(Body):
     classification: Tlp | None = None
     participants: list[Participant] | None = Field(None, max_length=200)
     item_ids: list[UUID] | None = Field(None, max_length=200)
+    starts_time: dt.time | None = None
+    ends_time: dt.time | None = None
+    utc_offset: int | None = Field(None, ge=-840, le=840)
 
 
 class Grade(Body):

@@ -142,7 +142,26 @@ export interface ItemCard {
   retention_until: string | null;     // possibles, ruled-out items, and the original of what was linked as a dump
   purged_at: string | null; integrity_failed: boolean;
   created_by: PersonRef; created_at: string;
+  exhibit_ref: string;                // the force's own number for it, "" when it has none
+  occurred_offset: number | null;     // minutes east of UTC that occurred_at's time of day was read at. null: only the day is known
+  original_deleted: boolean;          // the clock took the file. The hash, the listing and what matched are what is left
 }
+
+/** One row of an exhibit's history: its own ledger rows, and those of the reports and packs that carry it. */
+export interface CustodyRow extends LedgerRow {
+  hash: string;                       // of the ledger row
+  report: { id: string; type: ReportType; version: number } | null;     // set on "Included in" and "Downloaded" rows
+}
+
+/** What is in the trash: deleted, out of sight everywhere else, and purged on `purge_after` unless it is restored. */
+export interface TrashRow extends ItemCard {
+  profile: ProfileRef;
+  trashed_at: string; trashed_by: PersonRef; trash_reason: string; purge_after: string;
+}
+export interface TrashPage { rows: TrashRow[]; total: number; days: number; can_purge_now: boolean }
+
+export interface KeyInfo { id: string; active: boolean; present: boolean; files: number; check: string | null; matches: boolean | null }
+export interface EvidenceCheck { running: boolean; last: { at: string; by: string; files: number; matched: number; failed: number; unreachable: number } | null }
 
 export interface FoundIdentifier { type: string; type_label: string; value: string; norm: string; strong: boolean; on_profile: boolean; also_on: ProfileRef[] }
 
@@ -152,6 +171,8 @@ export interface ItemDetail extends ItemCard {
   profile: ProfileRef;
   description: string; text: string; text_truncated: boolean;
   sha256: string; blake3: string; size: number; media_type: string; filename: string | null;
+  name_received: string | null;       // the name it came under, when that is not the cleaned `filename`. Hidden characters are written out
+  receipt: string;                    // plain text to hand to whoever brought it: name, size, hashes, time, ledger row and its hash
   acquisition: string; provenance_class: ProvenanceClass | null; authority: string | null;
   written_by_subject: boolean;
   can_write: boolean;                 // this reader may judge, edit and seal it
@@ -163,12 +184,15 @@ export interface ItemDetail extends ItemCard {
           needles: string[]; skipped: string[]; truncated: boolean; original_deleted: boolean } | null;
   used_by: { claim_id: string; label: string; section: ClaimSection; role: "SUPPORTS" | "CONTRADICTS" }[];
   events: { id: string; title: string }[];
-  custody: LedgerRow[];
+  custody: CustodyRow[];              // the newest 100, newest first
+  custody_total: number;
+  custody_first: CustodyRow[];        // the first 5, oldest first, when there are more than 100: who took it in is always shown
 }
 
 export interface ChatMessage { seq: number; speaker_key: string; speaker: string; at: string | null; body: string; reply_to: number | null; incidental: boolean }
 
-export interface ClaimItem { id: string; title: string; kind: ItemKind; state: ItemState; role: "SUPPORTS" | "CONTRADICTS"; note: string }
+export interface ClaimItem { id: string; title: string; kind: ItemKind; state: ItemState; role: "SUPPORTS" | "CONTRADICTS"; note: string;
+  original_deleted?: boolean }        // on a live claim: the clock took the file it names
 
 export interface Claim {
   id: string; section: ClaimSection; label: string; value: string; stance: Stance | null; key_judgement: boolean;
@@ -216,6 +240,7 @@ export interface Assessment { section: "GROUPS" | "STYLE" | "BEHAVIOUR" | "IDEOL
 export interface ProfilePage {
   profile: ProfileCard & {
     summary: string; subject_basis: string; visibility: "TEAM" | "RESTRICTED"; created_at: string; created_by: PersonRef;
+    case_reference: string; legal_basis: string; officer_in_case: string;     // the case file's own names, "" when not given
     reopened_reason: string | null;               // set while work_state is REOPENED
     accounts_reviewed_at: string | null; merged_into: ProfileRef | null; merges: Merge[];
     can_write: boolean; can_manage: boolean;      // manage: change owner, visibility and access, merge
@@ -267,6 +292,9 @@ export interface EventCard {
   id: string; title: string; kind: EventKind; starts_on: string; ends_on: string | null; precision: "DAY" | "MONTH" | "YEAR";
   summary: string; location: string; classification: Tlp;
   confidence: Confidence | null; items: number;
+  starts_time: string | null; ends_time: string | null;      // "14:05", local to utc_offset. Only with precision DAY
+  utc_offset: number | null;          // minutes east of UTC. Set whenever a time is
+  when: string;                       // the time of day in words, as entered and in UTC. "" when only the day is known
   participants: { profile: ProfileRef | null; name: string; part: string }[];   // part: "attacker", "victim", "witness", ...
   created_by: PersonRef; updated_at: string;
 }

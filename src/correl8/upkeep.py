@@ -256,14 +256,18 @@ def _sandbox(conn: Conn) -> tuple[bool, str]:
 
 
 def _worker(conn: Conn) -> tuple[bool, str]:
-    row = one(conn, """SELECT
+    row = one(conn, f"""SELECT
           (SELECT count(*) FROM job WHERE state = 'QUEUED' AND coalesce(not_before, created_at) < now() - interval '5 minutes') AS waiting,
           (SELECT count(*) FROM job WHERE state = 'FAILED' AND finished_at > now() - interval '1 day') AS failed,
+          (SELECT count(*) FROM job WHERE state = 'RUNNING' AND started_at < now() - interval '{jobs.LONG}') AS long,
           (SELECT max(finished_at) FROM job WHERE state = 'DONE') AS last,
           EXISTS (SELECT 1 FROM job WHERE kind = 'daily' AND created_at > now() - interval '26 hours') AS daily""")
     failed = f" {row['failed']} jobs failed in the last day: see the worker's log." if row["failed"] else ""
     if row["waiting"]:
         return False, f"{row['waiting']} jobs have waited more than five minutes. Start `correl8 worker`.{failed}"
+    if row["long"]:
+        return False, (f"{row['long']} {'job has' if row['long'] == 1 else 'jobs have'} been running for more than ten minutes. A job whose "
+                       f"worker stopped is taken again at once by the next one. If none is running, start `correl8 worker`.{failed}")
     if not row["daily"]:
         return False, f"The daily upkeep has not run in the last day. Start `correl8 worker`.{failed}"
     last = f" The last job finished on {row['last']:%Y-%m-%d at %H:%M} UTC." if row["last"] else ""

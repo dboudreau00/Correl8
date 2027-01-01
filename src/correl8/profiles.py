@@ -10,7 +10,7 @@ import datetime as dt
 import re
 import uuid
 
-from correl8 import access, alerts, claims, ledger, policy, views
+from correl8 import access, alerts, claims, ledger, policy, views, when
 from correl8.accounts import TLP, User
 from correl8.db import Conn, Jsonb, all_rows, one, value
 from correl8.errors import Refused, conflict, invalid, not_found
@@ -121,7 +121,8 @@ def _where(user: User, f: dict) -> tuple[str, dict]:
         if len(f["q"]) > 200:
             raise invalid("Search for up to 200 characters. Use Paste anything for longer text.")
         places = ["p.display_name ILIKE %(like)s", "similarity(p.display_name, %(q)s) >= 0.45",
-                  "p.search @@ plainto_tsquery('simple', %(q)s)"]
+                  "p.search @@ plainto_tsquery('simple', %(q)s)", "p.case_reference ILIKE %(like)s", "p.officer_in_case ILIKE %(like)s",
+                  "EXISTS (SELECT 1 FROM item x WHERE x.profile_id = p.id AND x.classification <= %(clearance)s::tlp AND x.exhibit_ref ILIKE %(like)s)"]
         places += [f"EXISTS (SELECT 1 FROM {table} x WHERE x.profile_id = p.id AND ({cond}))" for table, _, _, cond in _PLACES]
         add("(" + " OR ".join(places) + ")", **_terms(f["q"]))
     return " AND ".join(where), p
@@ -208,6 +209,12 @@ def _explain(conn: Conn, user: User, rows: list[dict], q: str) -> None:
         return
     p = claims.readable_params(user, ids=[r["id"] for r in rows], **_terms(q))
     why = {r["id"]: "name" for r in rows if q.casefold() in r["display_name"].casefold()}
+    for r in all_rows(conn, """SELECT p.id, p.case_reference ILIKE %(like)s AS is_case FROM profile p
+                                WHERE p.id = ANY(%(ids)s) AND (p.case_reference ILIKE %(like)s OR p.officer_in_case ILIKE %(like)s)""", p):
+        why.setdefault(r["id"], "case reference" if r["is_case"] else "officer in the case")
+    for r in all_rows(conn, """SELECT DISTINCT ON (x.profile_id) x.profile_id, x.exhibit_ref FROM item x WHERE x.profile_id = ANY(%(ids)s)
+                                  AND x.classification <= %(clearance)s::tlp AND x.exhibit_ref ILIKE %(like)s ORDER BY x.profile_id""", p):
+        why.setdefault(r["profile_id"], f"exhibit reference {r['exhibit_ref']}")
     for table, columns, words, cond in _PLACES:
         for r in all_rows(conn, f"""SELECT DISTINCT ON (x.profile_id) x.profile_id, {columns} FROM {table} x
                                      WHERE x.profile_id = ANY(%(ids)s) AND ({cond}) ORDER BY x.profile_id""", p):
@@ -350,7 +357,8 @@ def _not_one(type_: str, text: str) -> str:
 
 
 def create(conn: Conn, user: User, *, kind: str, display_name: str, subject_basis: str, classification: str = "AMBER",
-           visibility: str = "TEAM", aliases=(), roles=(), languages=(), tags=(), identifiers=(), force: bool = False) -> dict:
+           visibility: str = "TEAM", aliases=(), roles=(), languages=(), tags=(), identifiers=(), force: bool = False,
+           case_reference: str = "", legal_basis: str = "", officer_in_case: str = "") -> dict:
     access.need_writer(user)
     if kind not in KINDS:
         raise invalid("Say whether this is an actor or a group.")
@@ -377,9 +385,10 @@ def create(conn: Conn, user: User, *, kind: str, display_name: str, subject_basi
         refused.more = {"similar": others}
         raise refused
     row = one(conn, """INSERT INTO profile (kind, display_name, subject_basis, classification, visibility, roles, languages, tags,
-                                            owner_id, created_by)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-              (kind, name, basis, classification, visibility, _words(roles), _words(languages), _words(tags), user.id, user.id))
+                                            owner_id, created_by, case_reference, legal_basis, officer_in_case)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+              (kind, name, basis, classification, visibility, _words(roles), _words(languages), _words(tags), user.id, user.id,
+               case_reference.strip(), legal_basis.strip(), officer_in_case.strip()))
     ledger.record(conn, user, "PROFILE_CREATED", "profile", row["id"], row["id"], kind=kind, classification=classification,
                   visibility=visibility, despite_similar=force)
     for norm, text in names.items():
@@ -619,7 +628,8 @@ def page(conn: Conn, user: User, profile_id) -> dict:
     pid = p["id"]
     creator = value(conn, "SELECT name FROM app_user WHERE id = %s", (p["created_by"],))
     profile = cards(conn, user, [pid])[0] | {
-        **{k: p[k] for k in ("summary", "subject_basis", "visibility", "created_at", "accounts_reviewed_at")},
+        **{k: p[k] for k in ("summary", "subject_basis", "visibility", "created_at", "accounts_reviewed_at",
+                             "case_reference", "legal_basis", "officer_in_case")},
         "created_by": views.person(p["created_by"], creator), "reopened_reason": _reopened(conn, user, p),
         "merged_into": views.refs(conn, user, [p["merged_into_id"]]).get(p["merged_into_id"]),
         "merges": merges(conn, user, "m.winner_id = %s", (pid,)),
@@ -678,7 +688,9 @@ def _timeline(conn: Conn, user: User, pid) -> list[dict]:
             "confidence": confidence, "suggested": suggested, "ref": {"type": type_, "id": id_}}))
 
     for e in events.for_profile(conn, user, pid):
-        add(e["starts_on"], "EVENT", e["title"], e["summary"], "event", e["id"], e["confidence"])
+        # With a time of day it is placed by its instant, and says the time as it was entered as well.
+        add(when.instant(e) or e["starts_on"], "EVENT", e["title"], f"{e['when']}. {e['summary']}".strip() if e["when"] else e["summary"],
+            "event", e["id"], e["confidence"])
     for i in _item_rows(conn, user, pid):
         if i["state"] != "RULED_OUT" and not i["purged_at"]:
             add(i["occurred_at"] or i["captured_at"], "EVIDENCE", i["title"],
@@ -698,10 +710,10 @@ def _timeline(conn: Conn, user: User, pid) -> list[dict]:
     for n in workspace.notes(conn, pid):
         add(n["at"], "NOTE", f"Note by {n['by']['name']}", n["body"][:500], "note", n["id"])
 
-    def when(pair) -> str:
+    def placed(pair) -> str:
         return pair[0]
 
-    return [entry for _, entry in sorted(out, key=when, reverse=True)]
+    return [entry for _, entry in sorted(out, key=placed, reverse=True)]
 
 
 def _shown(table: str, alias: str, *conditions: str, join: str = "") -> str:
@@ -745,7 +757,7 @@ _MAY_OPEN = {
 _NAMES_PROFILE = ("other", "other_id", "loser", "winner", "new_profile", "source_profile", "is_profile")
 _NAMES_ITEMS = ("items", "exhibits", "same_as", "from_item")
 #: What a changed profile said, which a later reader may not have been meant to read.
-_SAID = ("display_name", "summary", "subject_basis", "roles", "languages", "tags", "avatar_item_id")
+_SAID = ("display_name", "summary", "subject_basis", "roles", "languages", "tags", "avatar_item_id", "case_reference", "legal_basis", "officer_in_case")
 
 
 def _shut(user: User) -> list[str]:
@@ -895,6 +907,8 @@ def _table(conn: Conn, user: User, pid, table: str) -> tuple[list[str], list[lis
 # -- changing -------------------------------------------------------------------------------------------------
 
 _MANAGED = {"classification", "visibility", "owner_id"}
+#: What ties a profile to the case file it belongs to: the force's reference, the authority it is held under, and who answers for it.
+CASE_FILE = ("case_reference", "legal_basis", "officer_in_case")
 
 
 def _kept(v):
@@ -927,6 +941,8 @@ def change(conn: Conn, user: User, profile_id, changes: dict) -> None:
             v = _basis(v)
         elif key == "summary":
             v = (v or "").strip()[:20000]
+        elif key in CASE_FILE:              # the case file's own names: they say nothing about the subject, and no version goes out of date by them
+            v = (v or "").strip()
         elif key in ("roles", "languages", "tags"):
             v = _words(v)
         elif key == "status" and v not in LABELS["status"]:

@@ -36,7 +36,7 @@ POSSIBLES, SEALED, REPORTS = "possibles", "sealed", "reports"
 LOCKED = (SEALED, REPORTS)
 _KEY_PURPOSE = b"correl8/file-key/v1"
 _ANCHORS = "ledger-anchors/"
-DELETED = "That file was deleted under its retention rule. Its hash and history remain."
+DELETED = "That file was deleted. Its hash and history remain."
 #: The only answers that mean a file is not there. Every other error says something about the server, not about the file.
 _GONE = {"NoSuchKey", "NoSuchVersion"}
 
@@ -99,7 +99,8 @@ class Received:
     blake3: bytes
 
 
-def receive(source: BinaryIO, limit: int | None = None) -> Received:
+def receive(source: BinaryIO, limit: int | None = None, *, empty: bool = False) -> Received:
+    """`empty` takes a file of no bytes for what it is. Without it that is refused: far more often it is an upload that failed."""
     limit = limit or settings().max_upload_bytes
     sha, b3, size = hashlib.sha256(), blake3.blake3(), 0
     fd, path = tempfile.mkstemp(prefix="c8-in-")
@@ -112,8 +113,9 @@ def receive(source: BinaryIO, limit: int | None = None) -> Received:
                 sha.update(chunk)
                 b3.update(chunk)
                 out.write(chunk)
-        if size == 0:
-            raise Refused(400, "That file is empty.")
+        if size == 0 and not empty:
+            raise Refused(400, "That file is empty: it has no bytes. If the file really is empty and that is what you mean to record, "
+                          "tick “This file is empty” and add it again.", code="empty_file")
     except BaseException:
         os.unlink(path)
         raise
@@ -237,6 +239,29 @@ def seal(conn: Conn, blob: dict, *, until: dt.datetime, actor_id) -> dict:
                    media_type=blob["media_type"], filename=blob["filename"], created_by=actor_id, locked_until=until)
     finally:
         os.unlink(path)
+
+
+def put_back(blob: dict, received: Received) -> None:
+    """Store bytes again where an unlocked file was lost or damaged: the same place, the same key, so its record does not
+    change. The caller has compared both hashes with the record. Read back before it counts."""
+    if blob["bucket"] != POSSIBLES or received.sha256 != bytes(blob["sha256"]):
+        raise ValueError("only the unlocked copy of a file is put back, and only with the bytes on record")
+    try:
+        key = crypto.unwrap(blob["wrapped_key"], blob["kek_id"], _KEY_PURPOSE)
+    except crypto.Tampered as exc:
+        raise Away(f"This server cannot open the file's key with {blob['kek_id']}, so the file was not put back. Ask an administrator "
+                   "to check CORREL8_KEK and CORREL8_KEK_RETIRED.") from exc
+    with tempfile.TemporaryFile(prefix="c8-out-") as sealed:
+        with open(received.path, "rb") as plain:
+            size = crypto.encrypt_stream(plain, sealed, key)
+        sealed.seek(0)
+        with _asking():
+            outside.changed("storage")
+            client().put_object(bucket(POSSIBLES), blob["object_key"], sealed, size, content_type="application/octet-stream")
+    try:
+        _verify(POSSIBLES, blob["object_key"], blob["version_id"], key, received.sha256)
+    except crypto.Tampered as exc:
+        raise Refused(502, "The storage server returned different bytes than it was given. Nothing was put back.") from exc
 
 
 def extend_lock(conn: Conn, blob: dict, until: dt.datetime) -> None:
