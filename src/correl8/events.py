@@ -242,6 +242,8 @@ def change(conn: Conn, user: User, event_id, fields: dict) -> dict:
     if any(fields.get(k, "") is None for k in fields if k not in ("ends_on", "starts_time", "ends_time", "utc_offset")):
         raise invalid("Only the end date and the times of day can be left empty.")
     _dates(fields.get("starts_on", old["starts_on"]), fields.get("ends_on", old["ends_on"]))
+    if "starts_time" in fields and fields["starts_time"] is None:       # taking the time of day away takes its end and its offset with it
+        fields |= {"ends_time": None, "utc_offset": None}
     if {"starts_time", "ends_time", "utc_offset", "precision", "starts_on", "ends_on"} & set(fields):
         fields |= _times({k: fields.get(k, old[k]) for k in ("starts_on", "ends_on", "precision", "starts_time", "ends_time", "utc_offset")})
     label = fields.get("classification", old["classification"])

@@ -127,6 +127,12 @@ def _dump_originals() -> None:
     items.drop_dump_originals()
 
 
+def _trash() -> None:
+    """What was deleted by a person and has waited its days is purged, a day after they were told."""
+    from correl8 import items
+    items.purge_trash()
+
+
 def _stale_claims() -> None:
     with transaction() as conn:
         days = policy.current(conn)["content"]["retention"]["stale_claim_days"]
@@ -192,7 +198,7 @@ def daily(payload: dict) -> None:
     """Safe to run twice: alerts are not repeated while unread. One step failing does not skip the others."""
     broken = []
     # The check comes before the anchor, so the anchor covers the row that records it.
-    for step in (_check_ledger, _anchor, _dump_originals, _due_for_deletion, _stale_claims, _end_sessions, _rehash):
+    for step in (_check_ledger, _anchor, _dump_originals, _trash, _due_for_deletion, _stale_claims, _end_sessions, _rehash):
         try:
             step()
         except Exception:  # noqa: BLE001

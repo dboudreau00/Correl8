@@ -108,8 +108,9 @@ def test_the_trash_is_for_those_who_could_open_the_item_and_deleting_is_for_thos
     error(viewer.post("/items/trash", json={"ids": [plain["id"]], "reason": "No."}), 403)
     assert "does not exist" in trash(low, secret["id"])["refused"][0]["why"], "what a reader may not open is absent, in the refusal too"
     assert trash(b, secret["id"], plain["id"])["trashed"] == 2
-    assert [r["title"] for r in low.get("/items/trash").json()["rows"]] == ["Plainly held"]
-    assert {r["title"] for r in viewer.get("/items/trash").json()["rows"]} == {"Plainly held", "Strictly held"}
+    here = {"profile_id": p["id"]}
+    assert [r["title"] for r in low.get("/items/trash", params=here).json()["rows"]] == ["Plainly held"]
+    assert {r["title"] for r in viewer.get("/items/trash", params=here).json()["rows"]} == {"Plainly held", "Strictly held"}
     error(viewer.post("/items/restore", json={"ids": [plain["id"]]}), 403)
     assert low.post("/items/restore", json={"ids": [secret["id"]]}).json()["restored"] == 0
     error(b.post("/items/trash", json={"ids": [plain["id"]], "reason": "  "}), 400)
@@ -488,6 +489,26 @@ def test_every_file_is_checked_on_request_and_the_day_it_was_done_is_on_record(t
         ids = {f["id"] for f in detail["failed_files"]}
         assert str(lost["id"]) in ids and str(good["id"]) not in ids and str(binned["id"]) not in ids
     assert read(b, lost["id"])["integrity_failed"] and not read(b, good["id"])["integrity_failed"]
+
+
+def test_the_command_checks_every_file_and_fails_when_one_does_not_match(tx, desk, capsys):
+    from correl8 import cli
+    b, u, p = desk
+    lost = sent(b, p, b"lost to the command " + uuid.uuid4().bytes.hex().encode(), "FILE", "lost-too.txt")
+    run_jobs()
+    lose(tx, lost)
+    assert cli.main(["evidence", "verify", "--all"]) == 1
+    said = capsys.readouterr()
+    assert "stored files match the hash taken when they arrived" in said.out and f"does not match: item {lost['id']}" in said.err
+    with tx() as conn:
+        assert value(conn, "SELECT actor_name FROM ledger WHERE action = 'EVIDENCE_VERIFIED_ALL' ORDER BY seq DESC LIMIT 1") == "system"
+
+
+def test_the_daily_job_purges_the_trash_among_its_steps(monkeypatch):
+    done = []
+    monkeypatch.setattr(items, "purge_trash", lambda: done.append("trash"))
+    upkeep._trash()
+    assert done == ["trash"] and "_trash" in upkeep.daily.__code__.co_names
 
 
 # -- sealing what a version cites -----------------------------------------------------------------------------

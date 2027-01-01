@@ -180,6 +180,18 @@ def ledger_anchor(args) -> int:
     return 0
 
 
+def evidence_verify(args) -> int:
+    """Every stored file hashed again, not the day's sample. The result is a row in the ledger."""
+    from correl8 import items, ledger
+    found = items.verify_all(ledger.SYSTEM)
+    print(f"{found['matched']} of {found['files']} stored files match the hash taken when they arrived.")
+    for f in found["failed_files"]:
+        print(f"  does not match: {f['what']} {f['id']} (stored file {f['blob']})", file=sys.stderr)
+    if found["unreachable"]:
+        print(f"  {found['unreachable']} could not be reached or opened. Check the storage server and the keys, then run this again.", file=sys.stderr)
+    return 0 if found["matched"] == found["files"] else 1
+
+
 def policy_load(args) -> int:
     from correl8 import ledger, upkeep
     from correl8.db import transaction
@@ -228,6 +240,9 @@ def _arguments() -> argparse.ArgumentParser:
     group = commands.add_parser("ledger", help="check or anchor the ledger").add_subparsers(required=True, metavar="action")
     add(group, "verify", ledger_verify, "recompute the ledger and compare it with its anchors")
     add(group, "anchor", ledger_anchor, "copy the head of the ledger to locked storage")
+    group = commands.add_parser("evidence", help="check the stored files").add_subparsers(required=True, metavar="action")
+    add(group, "verify", evidence_verify, "hash every stored file again and record the result").add_argument(
+        "--all", action="store_true", required=True, help="every stored file, not the daily sample")
     group = commands.add_parser("policy", help="change the rules reports are held to").add_subparsers(required=True, metavar="action")
     add(group, "load", policy_load, "load a new edition of the policy file").add_argument("file")
     add(commands, "demo", demo, "fill an empty database with a fictional case")
