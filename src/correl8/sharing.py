@@ -677,6 +677,14 @@ def preview(conn: Conn, user: User, thread_id) -> dict:
             "verdict": content["verdict"], "note": content["note"], "withdrawn": content["withdrawn"], "closed": content["closed"]}
 
 
+def _pictures_of(conn: Conn, t: dict, content: dict) -> dict:
+    """The items whose pictures go along, for their custody."""
+    sums = [e["sha256"] for e in content["entries"] if e["type"] == "picture"]
+    rows = all_rows(conn, """SELECT DISTINCT i.id FROM item i JOIN blob b ON b.id IN (i.display_blob_id, i.blob_id)
+                              WHERE i.profile_id = %s AND encode(b.sha256, 'hex') = ANY(%s) ORDER BY i.id""", (t["profile_id"], sums)) if sums else []
+    return {"items": [str(r["id"]) for r in rows]} if rows else {}
+
+
 def release(conn: Conn, user: User, thread_id, mark: str) -> dict:
     """Sign what the preview showed and queue it. `mark` is the preview's: if anything moved since, nothing is sent."""
     access.need_fresh(user)
@@ -705,7 +713,7 @@ def release(conn: Conn, user: User, thread_id, mark: str) -> dict:
     conn.execute("""UPDATE share_thread SET our_number = %s, updated_at = now(), title = CASE WHEN started_by_us AND %s NOT IN ('', 'Unnamed subject') THEN %s ELSE title END,
                            classification = greatest(classification, %s::tlp) WHERE id = %s""", (number, content["title"], content["title"], content["label"], t["id"]))
     ledger.record(conn, user, "SHARE_RELEASED", "share_thread", t["id"], t["profile_id"], partner=t["partner_name"], number=number, sha256=digest.hex(), label=content["label"],
-                  entries=len(content["entries"]), answers=len(content["answers"]), **({"verdict": t["verdict"]} if t["verdict"] else {}),
+                  entries=len(content["entries"]), answers=len(content["answers"]), **_pictures_of(conn, t, content), **({"verdict": t["verdict"]} if t["verdict"] else {}),
                   **({"withdrawn": True} if t["withdrawn_at"] else {}), **({"closed": True} if t["closed_at"] else {}))
     _settle(conn, user, t["id"])
     jobs.enqueue(conn, "partner_sync", {"partner_id": str(t["partner_id"])}, user=user)

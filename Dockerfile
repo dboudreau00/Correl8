@@ -10,14 +10,17 @@ FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027
 WORKDIR /src
 # Every dependency by exact version and hash, in a layer of its own, so a change to the code does not fetch them again.
 # `pip-compile --generate-hashes` writes the list from pyproject.toml.
-COPY requirements.txt ./
+COPY requirements.txt requirements-build.txt ./
 RUN python -m venv /opt/correl8 \
- && /opt/correl8/bin/pip install --no-cache-dir --timeout 30 --retries 5 --require-hashes -r requirements.txt
+ && /opt/correl8/bin/pip install --no-cache-dir --timeout 30 --retries 5 --require-hashes -r requirements.txt \
+ && python -m venv /opt/build \
+ && /opt/build/bin/pip install --no-cache-dir --timeout 30 --retries 5 --require-hashes -r requirements-build.txt
 COPY pyproject.toml ./
 COPY LICENSE NOTICE.md ./
 COPY src ./src
 COPY --from=portal /web/dist ./src/correl8/static
-RUN /opt/correl8/bin/pip install --no-cache-dir --no-deps --force-reinstall .
+RUN /opt/build/bin/pip wheel --no-cache-dir --no-deps --no-build-isolation --wheel-dir /tmp/wheel . \
+ && /opt/correl8/bin/pip install --no-cache-dir --no-deps --force-reinstall /tmp/wheel/*.whl
 
 FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 # Pango draws the PDF reports; tesseract reads text in pictures.

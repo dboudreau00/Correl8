@@ -167,6 +167,21 @@ def master(args) -> int:
     return 0
 
 
+def new_signing_key(args) -> int:
+    from correl8 import signing
+    from correl8.db import transaction
+    _operator()
+    if not args.lost:
+        print("This ends the key whose fingerprint recipients and partners hold, and that cannot be undone. Only where its key-encryption key is\n"
+              "lost for good: correl8 new-signing-key --the-old-one-is-lost", file=sys.stderr)
+        return 2
+    with transaction() as conn:
+        made = signing.replace(conn)
+    print(f"Packs and exports are signed with a new key from now on. Its fingerprint: {made.fingerprint}")
+    print("Tell it to recipients and partners by another channel. What the old key signed can still be checked.")
+    return 0
+
+
 def rotate_keys(args) -> int:
     from correl8.migrate import rotate_keys as rotate
     _operator()
@@ -242,6 +257,8 @@ def ledger_verify(args) -> int:
         ledger.record(conn, actor, "LEDGER_VERIFIED", **v.summary())
     if v.intact:
         print("\n".join([f"The ledger is intact: {v.rows} rows, compared with {v.anchors} anchors in locked storage.", *v.restored]))
+        if v.clock_back:
+            print(v.clock())
         if v.unanchored:
             print(f"{v.words()} Rows cut or rewritten there would pass this check. `correl8 ledger anchor` protects them now.")
         return 0
@@ -443,6 +460,8 @@ def _arguments() -> argparse.ArgumentParser:
     p.add_argument("--email", required=True)
     p.add_argument("--remove", action="store_true", help="take the master flag away; the last active master stays")
     add(commands, "rotate-keys", rotate_keys, "put every stored file's key under the key named by CORREL8_KEK_ID")
+    add(commands, "new-signing-key", new_signing_key, "replace the key that signs packs and exports, when it is lost for good").add_argument(
+        "--the-old-one-is-lost", dest="lost", action="store_true", help="say that you mean it")
     p = add(commands, "serve", serve, "run the web service")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8080)

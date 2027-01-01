@@ -180,7 +180,7 @@ def test_the_daily_job_purges_the_trash_after_its_days_and_a_day_after_saying_so
         assert {t["user_id"] for t in told} == {u.id, other.user.id} and "Deleted by a colleague" not in told[0]["message"]
         assert value(conn, "SELECT deleted_at FROM blob WHERE id = %s", (blob,)) is None
         conn.execute("SELECT set_config('correl8.trash', 'on', true)")
-        conn.execute("UPDATE item SET trash_warned_at = now() - interval '21 hours' WHERE id = %s", (card["id"],))
+        conn.execute("UPDATE item SET trash_warned_at = now() - interval '21 hours', trashed_at = now() - interval '30 days 1 hour' WHERE id = %s", (card["id"],))
     assert items.purge_trash() == 1 and items.purge_trash() == 0
     d = read(b, card["id"])
     assert d["purged_at"] and d["title"] == "Deleted by a colleague" and d["text"] == "", "the title, the hash and the history stay"

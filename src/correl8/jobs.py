@@ -98,11 +98,13 @@ def _take() -> dict | None:
             _restarted[job["kind"]](job["payload"])
     # The lock is taken while the row is still held, so nobody can find the job running and not yet locked.
     with conn.transaction():
-        job = conn.execute("""SELECT * FROM job WHERE state = 'QUEUED' AND not_before <= now() ORDER BY created_at
-                              FOR UPDATE SKIP LOCKED LIMIT 1""").fetchone()
-        if job is None:
+        # A job put back in the queue as stuck may still be held by the worker that has it. That one is passed over, not waited for.
+        for job in conn.execute("""SELECT * FROM job WHERE state = 'QUEUED' AND not_before <= now() ORDER BY created_at
+                                    FOR UPDATE SKIP LOCKED LIMIT 20""").fetchall():
+            if conn.execute(f"SELECT pg_try_advisory_lock({_HELD}) AS mine FROM job WHERE id = %s", (job["id"],)).fetchone()["mine"]:
+                break
+        else:
             return None
-        conn.execute(f"SELECT pg_advisory_lock({_HELD}) FROM job WHERE id = %s", (job["id"],))
         return conn.execute("UPDATE job SET state = 'RUNNING', started_at = now(), attempts = attempts + 1 WHERE id = %s RETURNING *",
                             (job["id"],)).fetchone()
 
@@ -197,7 +199,7 @@ def work(stop: threading.Event) -> None:
 
 def _daily() -> None:
     with transaction() as conn:
-        if value(conn, "SELECT 1 FROM job WHERE kind = 'daily' AND created_at > now() - interval '24 hours' LIMIT 1") is None \
+        if value(conn, "SELECT 1 FROM job WHERE kind = 'daily' AND created_at BETWEEN now() - interval '24 hours' AND clock_timestamp() LIMIT 1") is None \
                 and value(conn, "SELECT pg_try_advisory_xact_lock(824003)") and "daily" in _handlers:
             enqueue(conn, "daily", {})
 

@@ -89,14 +89,16 @@ def test_the_signing_key_is_made_once_sealed_and_recorded(scratch, connect, monk
     for statement in ("DELETE FROM signing_key", "UPDATE signing_key SET public_key = sha256('x')"):
         with pytest.raises(psycopg.errors.InsufficientPrivilege), connect(app) as conn:
             conn.execute(statement)
-    # The key-encryption key it was sealed under is gone: a new key is made and said, and the old public half stays.
+    # The key-encryption key it was sealed under is not here: nothing is signed, and only a command makes a new one. The old public half stays.
     before = os.environ["CORREL8_KEK"]
     monkeypatch.setenv("CORREL8_KEK", "bmV3IGtleSBuZXcga2V5IG5ldyBrZXkgbmV3IGtleSE=")
     monkeypatch.setenv("CORREL8_KEK_ID", "k9")
     config.settings.cache_clear()
     try:
         with connect(app) as conn:
-            newer = signing.current(conn)
+            with pytest.raises(signing.Locked, match="sealed under k1"):
+                signing.current(conn)
+            newer = signing.replace(conn)
             assert newer.fingerprint != key.fingerprint
             assert [k.fingerprint for k in signing.every(conn)] == [newer.fingerprint, key.fingerprint] and signing.every(conn)[1].retired_at
             (said,) = all_rows(conn, "SELECT detail FROM ledger WHERE action = 'SIGNING_KEY_MADE' ORDER BY seq DESC LIMIT 1")

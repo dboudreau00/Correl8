@@ -1228,6 +1228,7 @@ def _need_rereadable(conn: Conn, user: User, item: dict) -> None:
             "speaker": "Somebody has said who “{}” is, or set those words aside. Take that back first.",
             "match": "The match “{}” was judged. Return it to possible first.",
             "cited": "A version or a report cites the match “{}”, so it is kept, and the file is read as the dump it was.",
+            "account": "The identifier “{}” was read from a match in it. Remove the identifier first.",
             "import": "The group map read from it is still under review. Apply or discard it first."}
     rests = all_rows(conn, f"""WITH t AS (SELECT * FROM item WHERE %(item)s IN (id, parent_id))
         SELECT 'claim' AS what, c.label AS name, t.classification <= %(clearance)s::tlp AND {claims.READABLE} AS seen
@@ -1243,6 +1244,7 @@ def _need_rereadable(conn: Conn, user: User, item: dict) -> None:
           FROM t JOIN forum_sighting s ON s.item_id = t.id JOIN forum_account a ON a.id = s.account_id WHERE s.removed_at IS NULL
         UNION SELECT 'speaker', s.speaker, s.profile_id IS NULL OR EXISTS (SELECT 1 FROM profile p WHERE p.id = s.profile_id AND {access.VISIBLE})
           FROM chat_speaker s WHERE s.item_id = %(item)s AND (s.profile_id IS NOT NULL OR s.incidental)
+        UNION SELECT 'account', a.value, t.classification <= %(clearance)s::tlp FROM t JOIN account a ON a.item_id = t.id WHERE t.id <> %(item)s
         UNION SELECT 'match', t.title, t.classification <= %(clearance)s::tlp
           FROM t WHERE t.id <> %(item)s AND (t.state <> 'POSSIBLE' OR t.classification > %(clearance)s::tlp) AND t.purged_at IS NULL
         UNION SELECT 'cited', i.title, i.classification <= %(clearance)s::tlp
@@ -1332,7 +1334,7 @@ def move(conn: Conn, user: User, item_id, profile_id, reason: str) -> dict:
     ids, live = [m["id"] for m in moving], [m for m in moving if not m["purged_at"]]
     conn.execute("""UPDATE item SET profile_id = %(to)s, classification = greatest(classification, %(label)s::tlp), written_by_subject = false
                      WHERE id = ANY(%(ids)s)""", {"to": to["id"], "label": to["classification"], "ids": ids})
-    conn.execute("""UPDATE item SET state = 'POSSIBLE', relevance = NULL, relevance_reason = '', retention_until = coalesce(retention_until, %s)
+    conn.execute("""UPDATE item SET state = 'POSSIBLE', relevance = NULL, relevance_reason = '', retention_warned_at = NULL, retention_until = coalesce(retention_until, %s)
                      WHERE id = ANY(%s)""", (_on_the_clock(conn), [m["id"] for m in live]))
     conn.execute("UPDATE import_batch SET profile_id = %s WHERE item_id = ANY(%s)", (to["id"], ids))
     avatar = value(conn, "UPDATE profile SET avatar_item_id = NULL WHERE id = %s AND avatar_item_id = ANY(%s) RETURNING 1", (home["id"], ids))
@@ -1468,7 +1470,7 @@ def trash_days(conn: Conn) -> int:
     return policy.current(conn)["content"]["retention"].get("trash_days", policy.TRASH_DAYS)
 
 
-_HELD_BY = {"report": "{} cites it.",
+_HELD_BY = {"taken": "“{}” was taken from it and is evidence here. Return that to possible first.", "report": "{} cites it.",
             "version": "Version {} of this profile cites it.",
             "claim": "The claim “{}” lists it. Take it off the claim first.",
             "indicator": "The behaviour indicator “{}” quotes it. Remove the indicator first.",
@@ -1507,6 +1509,8 @@ def held(conn: Conn, user: User, item: dict) -> list[dict]:
         UNION SELECT 'forum', a.forum, s.classification <= %(clearance)s::tlp
           FROM t JOIN forum_sighting s ON s.item_id = t.id JOIN forum_account a ON a.id = s.account_id WHERE s.removed_at IS NULL
         UNION {_UNDER_REVIEW}
+        UNION SELECT 'taken', m.title, m.classification <= %(clearance)s::tlp FROM item m
+               WHERE m.parent_id = %(item)s AND m.purged_at IS NULL AND m.state IN ('LINKED', 'SEALED')
         UNION SELECT 'avatar', '', true FROM profile p WHERE p.avatar_item_id = %(item)s
         ORDER BY what, name""", reports._params(user) | claims.readable_params(user, item=item["id"]))
     for r in rows:
@@ -1576,7 +1580,7 @@ def trash(conn: Conn, user: User, item_ids: list, reason: str) -> dict:
         ledger.record(conn, user, "ITEM_TRASHED", "item", item["id"], item["profile_id"], reason=reason.strip(),
                       purge_after=item["purge_after"].isoformat())
     _note_refused(conn, user, refused, "delete")
-    return {"trashed": len(going), "refused": refused, "purge_after": after if going else None}
+    return {"trashed": len(going), "refused": refused, "purge_after": min(i["purge_after"] for i, _ in going) if going else None}
 
 
 def _note_refused(conn: Conn, user: User, refused: list[dict], asked: str) -> None:
@@ -1645,6 +1649,11 @@ def _tell(conn: Conn, user_id, profile_id, kind: str, message: str, dedupe: str)
                     ON CONFLICT (user_id, dedupe) WHERE read_at IS NULL DO NOTHING""", (user_id, profile_id, kind, message, f"{kind}:{dedupe}"))
 
 
+def _in_the_trash(since: dt.datetime) -> str:
+    days = (dt.datetime.now(dt.UTC) - since).days
+    return f"{days} {'day' if days == 1 else 'days'} in the trash"
+
+
 def purge_trash(limit: int = 500) -> int:
     """For the daily job. What has been in the trash for its time is purged, a day after the person who deleted it and the
     owner of its profile were told. The alert names nothing: the trash list does, for whoever may open it."""
@@ -1673,7 +1682,7 @@ def purge_trash(limit: int = 500) -> int:
                 alerts.tell_admins(conn, "TRASH_PURGE", f"Item {item_id} stayed in the trash after its date: {exc.message}", item["profile_id"])
                 continue
             by = value(conn, "SELECT name FROM app_user WHERE id = %s", (item["trashed_by"],))
-            _purge(conn, ledger.SYSTEM, item, blobs, reason=item["trash_reason"], cause=f"{trash_days(conn)} days in the trash", deleted_by=by,
+            _purge(conn, ledger.SYSTEM, item, blobs, reason=item["trash_reason"], cause=_in_the_trash(item["trashed_at"]), deleted_by=by,
                    trashed=item["trashed_at"].isoformat())
             done += 1
     store.remove_deleted()
@@ -1848,7 +1857,7 @@ def image(conn: Conn, user: User, item_id) -> bytes:
         data = f.read()
     # Once per person in ten minutes, as opening a profile is: a list draws the same avatar again and again.
     if value(conn, """SELECT 1 FROM ledger WHERE object_id = %s AND action = 'ITEM_IMAGE_SHOWN' AND actor_id = %s
-                         AND at > now() - interval '10 minutes' LIMIT 1""", (item["id"], user.id)) is None:
+                         AND at BETWEEN now() - interval '10 minutes' AND clock_timestamp() LIMIT 1""", (item["id"], user.id)) is None:
         ledger.record(conn, user, "ITEM_IMAGE_SHOWN", "item", item["id"], item["profile_id"])
     return data
 
@@ -1937,7 +1946,7 @@ def detail(conn: Conn, user: User, item_id) -> dict:
                     claims.readable_params(user, item=item["id"]))
     card, found = views.item_cards(conn, [item], user)[0], _found(conn, user, item)
     if item["processing"] != "PENDING" or value(conn, """SELECT 1 FROM ledger WHERE object_id = %s AND action = 'ITEM_OPENED' AND actor_id = %s
-                                                            AND at > now() - interval '15 minutes' LIMIT 1""", (item["id"], user.id)) is None:
+                                                            AND at BETWEEN now() - interval '15 minutes' AND clock_timestamp() LIMIT 1""", (item["id"], user.id)) is None:
         ledger.record(conn, user, "ITEM_OPENED", "item", item["id"], item["profile_id"])
     taken_in = custody.intake(conn, item["id"])
     received_as = taken_in and taken_in["detail"].get("name_received")

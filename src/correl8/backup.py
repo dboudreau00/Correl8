@@ -30,6 +30,8 @@ ONE_AT_A_TIME = 824004
 MARKER = ".correl8-backup"
 #: The newest backup is read from end to end this often.
 CHECK_DAYS = 7
+#: A row that is further in the future than this was written while the clock stood ahead. It says nothing of how long ago it was.
+_SLIP = dt.timedelta(minutes=-5)
 #: After a failure it is tried again this soon, or at the next interval when that is sooner.
 AGAIN = dt.timedelta(hours=1)
 #: Left free on the disk of the backup folder, which may be the disk the database is on.
@@ -171,7 +173,7 @@ def _make(guard: Conn, folder: Path, url: str, keep: int, reread: bool, say: Say
                 alive()
             files.append(backup_set.write_sealed(part, CATALOGUE, [_catalogue(head["seq"], copy)], secret))
             backup_set.write_manifest(part, {
-                "format": backup_set.FORMAT, "made_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), "correl8": __version__,
+                "format": backup_set.FORMAT, "run": name, "made_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), "correl8": __version__,
                 "ledger": {"row": head["seq"], "hash": head["hash"].hex(), "intact": intact}, "migrations": migrations, "key": key,
                 "previous": before[-1].sha256.hex() if before else None, "files": files,
                 "objects": [[i, size, sha] for i, (size, sha) in copy.have.items()]}, secret)
@@ -187,8 +189,10 @@ def _make(guard: Conn, folder: Path, url: str, keep: int, reread: bool, say: Say
             raise
     guard.execute("SELECT pg_advisory_unlock(%s)", (store.COPYING,))
     done = backup_set.load(place / "runs" / name)
-    marked = {r["id"] for r in all_rows(guard, """SELECT coalesce(sealed_blob_id, blob_id)::text AS id FROM item
-                                                   WHERE integrity_failed_at IS NOT NULL OR purged_at IS NOT NULL""")}
+    with guard.transaction():
+        guard.execute("SELECT set_config('correl8.trash', 'on', true)")           # what is in the trash is marked there too
+        marked = {r["id"] for r in all_rows(guard, """SELECT coalesce(sealed_blob_id, blob_id)::text AS id FROM item
+                                                       WHERE integrity_failed_at IS NOT NULL OR purged_at IS NOT NULL""")}
     unmarked = [i for i in copy.lost if i not in marked]
     for line in copy.words():
         say(line)
@@ -329,10 +333,14 @@ def _catalogue(row: int, copy: _Copy) -> bytes:
 def _mark(guard: Conn, lost: list[str]) -> None:
     """An exhibit whose file is gone is marked, and its owner told, the way the daily check does it."""
     from correl8 import items
-    for item in all_rows(guard, """SELECT * FROM item WHERE coalesce(sealed_blob_id, blob_id)::text = ANY(%s) AND purged_at IS NULL
-                                      AND integrity_failed_at IS NULL""", (lost,)):
+    with guard.transaction():
+        guard.execute("SELECT set_config('correl8.trash', 'on', true)")       # a file is lost in the trash too
+        found = all_rows(guard, """SELECT * FROM item WHERE coalesce(sealed_blob_id, blob_id)::text = ANY(%s) AND purged_at IS NULL
+                                      AND integrity_failed_at IS NULL""", (lost,))
+    for item in found:
         try:
             with guard.transaction():
+                guard.execute("SELECT set_config('correl8.trash', 'on', true)")
                 items.verify(guard, ledger.SYSTEM, item)
         except (Refused, store.Away):
             log.exception("could not check item %s", item["id"])
@@ -503,7 +511,7 @@ def due() -> bool:
         good, tried = _last(conn, "BACKUP_MADE"), _last(conn, "BACKUP_MADE", "BACKUP_FAILED", "BACKUP_VERIFIED")
     if tried and (tried["action"] == "BACKUP_FAILED" or tried["detail"].get("intact") is False):
         return tried["ago"] >= min(AGAIN, every)
-    return bare or good is None or good["ago"] >= every
+    return bare or good is None or not _SLIP < good["ago"] < every
 
 
 def _any_here(conn: Conn) -> bool:
@@ -546,7 +554,7 @@ def _when(row: dict) -> str:
 def late(conn: Conn) -> bool:
     """More than two intervals since the last good backup, or since backups were turned on or the ledger was restored."""
     last = _last(conn, "BACKUP_MADE", "BACKUP_SETTINGS", "LEDGER_RESTORED")
-    return last is None or last["ago"] > 2 * dt.timedelta(hours=settings().backup_every_hours)
+    return last is None or not _SLIP < last["ago"] <= 2 * dt.timedelta(hours=settings().backup_every_hours)
 
 
 def watch(up_for: float) -> None:
@@ -573,6 +581,8 @@ def health_last(conn: Conn) -> tuple[bool, str]:
         return False, "No backup has been made yet. The backup service makes the first within a few minutes of starting."
     d = good["detail"]
     said = f"Made on {_when(good)}: {many(d['files'], 'stored file')} and the database, {size_words(d['bytes'])}, up to ledger row {d['row']}."
+    if good["ago"] <= _SLIP:
+        return False, f"{said} That is in the future: this computer's clock stood ahead then, or is behind now. Check the clock. A new backup is made all the same."
     if late(conn):
         return False, f"{said} That is more than two intervals ago. Check that the backup service is running."
     if d.get("incomplete"):
@@ -590,5 +600,5 @@ def health_check(conn: Conn) -> tuple[bool, str]:
     d = last["detail"]
     if not d.get("intact"):
         return False, f"Backup {d.get('run')} did not pass its check on {_when(last)}: {many(d.get('problems', 0), 'problem')}. Run `correl8 backup verify` for the list."
-    return last["ago"] <= dt.timedelta(days=2 * CHECK_DAYS), f"Backup {d.get('run')} was read from end to end on {_when(last)}. " + (
+    return _SLIP < last["ago"] <= dt.timedelta(days=2 * CHECK_DAYS), f"Backup {d.get('run')} was read from end to end on {_when(last)}. " + (
         f"All {d.get('files')} files opened and matched." if d.get("opened") else f"All {d.get('files')} files are as they were written.")

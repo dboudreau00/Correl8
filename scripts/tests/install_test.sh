@@ -24,6 +24,9 @@ case "$*" in
   "compose version --short") cat "$STUB/version" 2>/dev/null || echo 2.40.3 ;;
   "image inspect"*) exit 0 ;;
   "volume inspect"*) [ -f "$STUB/volume" ] ;;
+  "ps -a --filter label=com.docker.compose.project.working_dir="*) cat "$STUB/called" 2>/dev/null || true ;;
+  "ps -a --filter label=com.docker.compose.project="*) cat "$STUB/from" 2>/dev/null || true ;;
+  "volume ls"*) [ ! -f "$STUB/volume" ] || echo correl8_database ;;
   "ps -q --filter"*) [ ! -f "$STUB/up" ] || echo c0ffee ;;
   "ps --filter"*) [ ! -f "$STUB/up" ] || echo "127.0.0.1:$(cat "$STUB/up")->8080/tcp" ;;
   *"backup list"*) [ ! -f "$STUB/nothing" ] || { echo "There is no backup in /restore."; exit 1; }
@@ -33,7 +36,7 @@ case "$*" in
   *"correl8 restore"*) [ ! -f "$STUB/refuse" ] || { echo "This installation already holds data" >&2; exit 1; }; echo 1 > "$STUB/admins"; echo "Restored from backup" ;;
   *"backup status"*) echo "Last backup     Made on 2027-01-01" ;;
   *"backup run"*) [ ! -f "$STUB/full" ] || { echo "The backup folder is full." >&2; exit 1; } ;;
-  *"--status running backup"*) echo beef ;;
+  *"--status running backup"*) [ -f "$STUB/asleep" ] || echo beef ;;
   run*"correl8 setup"*) cat <<'ENV'
 POSTGRES_PASSWORD=stub-owner
 CORREL8_APP_PASSWORD=stub-app
@@ -228,6 +231,38 @@ run --uninstall --yes;                    check "removing needs more than --yes"
 check "nothing removed" test "$(times ' down ')" = 0
 run --uninstall --yes --delete-everything; check "removes when meant" code 0; check "down -v" called "down -v"
 check ".env is kept" test -f "$STUB_DIR/.env"
+check "says what goes" says "correl8_database"
+fresh; run --uninstall --yes --delete-everything; check "a folder that installed nothing removes nothing" code 2
+check "nothing removed" test "$(times ' down ')" = 0
+
+# -- two installations on one machine ---------------------------------------------------------------------------------
+fresh; first=$STUB_DIR; run "${ready[@]}"
+fresh; export COMPOSE_PROJECT_NAME=second; run "${ready[@]}"; unset COMPOSE_PROJECT_NAME
+check "the name is kept" env_is COMPOSE_PROJECT_NAME=second
+: > "$STUB/calls"; run --uninstall --yes --delete-everything
+check "a new terminal removes the same one" called "compose -p second"; check "and no other" test "$(times '-p correl8')" = 0
+COMPOSE_PROJECT_NAME=other run --status; check "another name from the shell is refused" code 2
+fresh; run "${ready[@]}"; echo "$first" > "$STUB/from"; sed -i 's/^CORREL8_KEK=.*/CORREL8_KEK=stub-key-of-another/' "$STUB_DIR/.env"; : > "$STUB/calls"
+for what in --uninstall --update --configure --status; do
+  sure=(--yes); [ "$what" != --uninstall ] || sure+=(--delete-everything)
+  run "$what" "${sure[@]}"; check "$what leaves another folder's installation alone" code 2
+done
+check "nothing touched" test "$(times 'compose -p')" = 0; check "says where" says "$first"
+echo "$WORK/gone" > "$STUB/from"; run --status; check "a folder that was moved still works" code 0
+fresh; run "${ready[@]}"; sed -i '/^COMPOSE_PROJECT_NAME=/d' "$STUB_DIR/.env"; echo older > "$STUB/called"
+run --yes --update; check "an installation from before finds its name" env_is COMPOSE_PROJECT_NAME=older
+
+# -- an update without the backup it promises --------------------------------------------------------------------------
+fresh; run "${ready[@]}"; touch "$STUB/asleep"; : > "$STUB/calls"
+run --yes --update; check "stops when no backup can be made" code 1; check "nothing stopped" test "$(times 'stop app')" = 0
+run --yes --update --no-backups; check "goes on when told to" code 0
+
+# -- a disk that is full when a setting is written ----------------------------------------------------------------------
+fresh; run "${ready[@]}"; before=$(cat "$STUB_DIR/.env")
+printf '#!/usr/bin/env bash\necho "No space left on device" >&2; exit 1\n' > "$WORK/bin/mv"; chmod +x "$WORK/bin/mv"
+run --yes --configure --backup-every 6; rm "$WORK/bin/mv"
+check "says so" says "left as it was"; check "the key is still there" test "$(cat "$STUB_DIR/.env")" = "$before"
+check "and nothing beside it" test -z "$(ls "$STUB_DIR"/.env.tmp* 2>/dev/null)"
 
 echo "$PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

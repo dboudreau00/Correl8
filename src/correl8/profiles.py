@@ -661,7 +661,7 @@ def opened(conn: Conn, user: User, profile_id) -> None:
     """The record that somebody looked, once per person per profile in ten minutes."""
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 7))", (f"{user.id}:{profile_id}",))
     if value(conn, """SELECT 1 FROM ledger WHERE profile_id = %s AND actor_id = %s AND action = 'PROFILE_OPENED'
-                       AND at > clock_timestamp() - interval '10 minutes' LIMIT 1""", (profile_id, user.id)) is None:
+                       AND at BETWEEN clock_timestamp() - interval '10 minutes' AND clock_timestamp() LIMIT 1""", (profile_id, user.id)) is None:
         ledger.record(conn, user, "PROFILE_OPENED", "profile", profile_id, profile_id)
 
 

@@ -376,6 +376,7 @@ export function Activity() {
             {verdict.restored.map((s) => (
               <p key={s}>{s}</p>
             ))}
+            {verdict.clock && <p>{verdict.clock}</p>}
             {!!verdict.problems.length && (
               <ul>
                 {verdict.problems.map((s) => (

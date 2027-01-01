@@ -63,14 +63,14 @@ def _key(*parts) -> bytes:
 def first_in(conn: Conn, window: dt.timedelta, *parts) -> bool:
     """True once in `window` for these parts. Ask before the first ledger row of a transaction: it holds a row of its own."""
     return value(conn, """INSERT INTO audit_mark AS m (key) VALUES (%s) ON CONFLICT (key) DO UPDATE SET at = now(), n = 1
-                           WHERE m.at < now() - %s RETURNING 1""", (_key(*parts), window)) is not None
+                           WHERE m.at NOT BETWEEN now() - %s AND clock_timestamp() RETURNING 1""", (_key(*parts), window)) is not None
 
 
 def count_in(conn: Conn, window: dt.timedelta, *parts) -> int:
     """How many times these parts came up in the window that is running, this time included."""
     return value(conn, """INSERT INTO audit_mark AS m (key) VALUES (%(k)s) ON CONFLICT (key) DO UPDATE
-                             SET n = CASE WHEN m.at < now() - %(w)s THEN 1 ELSE m.n + 1 END,
-                                 at = CASE WHEN m.at < now() - %(w)s THEN now() ELSE m.at END
+                             SET n = CASE WHEN m.at NOT BETWEEN now() - %(w)s AND clock_timestamp() THEN 1 ELSE m.n + 1 END,
+                                 at = CASE WHEN m.at NOT BETWEEN now() - %(w)s AND clock_timestamp() THEN now() ELSE m.at END
                           RETURNING n""", {"k": _key(*parts), "w": window})
 
 
@@ -569,7 +569,10 @@ def health_addresses(conn: Conn) -> tuple[bool, str]:
 
 def health_signing(conn: Conn) -> tuple[bool, str]:
     from correl8 import signing
-    key = signing.current(conn)
+    try:
+        key = signing.current(conn)
+    except signing.Locked as exc:
+        return False, str(exc)
     return True, (f"Packs and ledger exports are signed with the key whose fingerprint is {key.fingerprint}, made on "
                   f"{key.created_at:%Y-%m-%d}. Note it somewhere outside Correl8, so that a recipient can be told it.")
 

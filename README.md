@@ -315,7 +315,7 @@ Then open http://localhost:8080, sign in and choose your own password. Record th
 | `./install.sh --configure` | Changes the address, port or backup settings |
 | `./install.sh --update` | Makes a backup, then moves to a new version and keeps the data. From a package, unpack the new one over the same folder first; from source, `git pull` first |
 | `./install.sh --restore FOLDER` | Brings a whole installation back on a new machine from a backup folder and the key you stored: evidence, locks and audit log |
-| `./install.sh --uninstall` | Asks twice, then destroys the program's data, sealed evidence included |
+| `./install.sh --uninstall` | Names what goes, asks twice, then destroys the program's data, sealed evidence included. It only touches the installation of its own folder |
 
 `./install.sh --help` lists the options for installing without being asked.
 

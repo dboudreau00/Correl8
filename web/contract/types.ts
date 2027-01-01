@@ -612,7 +612,7 @@ export interface LedgerRow {
   session: string | null;             // the sign-in session that wrote it, for administrators and reviewers
 }
 /** `unanchored` rows lie after the newest copy in locked storage: cut or rewritten, they would pass the check. */
-export interface LedgerVerdict { rows: number; anchors: number; intact: boolean; problems: string[]; checked_at: string; unanchored: number; unanchored_since: string | null; restored: string[] }
+export interface LedgerVerdict { rows: number; anchors: number; intact: boolean; problems: string[]; checked_at: string; unanchored: number; unanchored_since: string | null; restored: string[]; /** That the server's clock was set back, in words, or "". */ clock: string }
 /** GET /ledger/state. `intact` is what the last check said, null when there was none. */
 export interface LedgerState { rows: number; unanchored: number; unanchored_since: string | null; anchor: number | null; anchored_at: string | null; checked_at: string | null; intact: boolean | null }
 /** A ledger export that was made. The file is not kept: compare the one somebody holds by its SHA-256. */

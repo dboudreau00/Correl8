@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+from contextlib import suppress
 from uuid import UUID
 
 import segno
@@ -317,7 +318,8 @@ def _declarations(conn: Conn) -> list[dict]:
 def _settings(conn: Conn, user) -> dict:
     from correl8 import style
     if user.is_admin:
-        signing.current(conn)        # made on first use, and an administrator opening Settings is one
+        with suppress(signing.Locked):      # Health says so on the same page
+            signing.current(conn)           # made on first use, and an administrator opening Settings is one
     row = policy.current(conn)
     sessions = all_rows(conn, """SELECT s.id, s.created_at, s.last_seen_at, s.id = %s AS current,
                                         (SELECT l.detail->>'address' FROM ledger l WHERE l.actor_id = s.user_id AND l.action = 'SIGNED_IN'

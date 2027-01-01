@@ -167,7 +167,14 @@ env_set() { # env_set NAME VALUE, keeping the file's owner and mode
   local out
   out=$(K="$1" V="$2" awk 'index($0, ENVIRON["K"] "=") == 1 { if (!done) print ENVIRON["K"] "=" ENVIRON["V"]; done = 1; next }
                            { print } END { if (!done) print ENVIRON["K"] "=" ENVIRON["V"] }' "$ENV_FILE")
-  printf '%s\n' "$out" > "$ENV_FILE"
+  # Beside it first, and then in its place: a disk that fills up, or a stop in between, must not cost the key.
+  TMP_ENV=$ENV_FILE.tmp.$$
+  if ! { (umask 077; cp -p "$ENV_FILE" "$TMP_ENV") && printf '%s\n' "$out" > "$TMP_ENV" && [ "$(cat "$TMP_ENV")" = "$out" ] && mv -f "$TMP_ENV" "$ENV_FILE"; } 2>/dev/null; then
+    rm -f "$TMP_ENV"
+    TMP_ENV=""
+    die "$ENV_FILE could not be written, so it was left as it was. Is the disk full? Make room and run this again."
+  fi
+  TMP_ENV=""
 }
 
 # -- checks -------------------------------------------------------------------------------------------------------
@@ -217,6 +224,7 @@ then close this terminal, open a new one, and run ./install.sh again." ;;
       die "Docker Compose $version is too old. Correl8 needs 2.17 or later."
     fi
   fi
+  find_project
 }
 
 check_room() {
@@ -289,13 +297,42 @@ port_is_ours() { # the app container of this project already publishes it
 
 # -- docker -------------------------------------------------------------------------------------------------------
 
-PROJECT=${COMPOSE_PROJECT_NAME:-correl8}
+PROJECT=correl8
+
+containers() { docker ps -a --filter "label=com.docker.compose.$1" --format "{{.Label \"com.docker.compose.$2\"}}" 2>/dev/null | sort -u; }
+
+# The name Docker keeps this folder's data under. It is in .env, so that a new terminal finds the same installation again.
+find_project() {
+  local asked=${COMPOSE_PROJECT_NAME:-} kept
+  kept=$(env_get COMPOSE_PROJECT_NAME)
+  [ -n "$kept" ] || kept=$(containers "project.working_dir=$DIR" project | head -n 1)        # installed before the name was kept
+  if [ -n "$asked" ] && [ -n "$kept" ] && [ "$asked" != "$kept" ]; then
+    die "The installation in $DIR is called $kept, and COMPOSE_PROJECT_NAME says $asked. Nothing was done. Run: unset COMPOSE_PROJECT_NAME" 2
+  fi
+  PROJECT=${kept:-${asked:-correl8}}
+  export COMPOSE_PROJECT_NAME=$PROJECT
+}
+
+keep_project() { [ "$(env_get COMPOSE_PROJECT_NAME)" = "$PROJECT" ] || env_set COMPOSE_PROJECT_NAME "$PROJECT"; }
+
+# Two folders can ask for one name. The one whose containers are there, with a key that is not ours, is another installation.
+only_ours() {
+  local from theirs
+  while read -r from; do
+    if [ -z "$from" ] || [ ! -d "$from" ] || [ "$from" -ef "$DIR" ]; then continue; fi
+    theirs=$(sed -n 's/^CORREL8_KEK=//p' "$from/.env" 2>/dev/null | tail -n 1)
+    if [ -n "$theirs" ] && [ "$theirs" = "$(env_get CORREL8_KEK)" ]; then continue; fi
+    if [ ! -e "$from/.env" ] && [ -x "$from" ] && [ -f "$ENV_FILE" ]; then continue; fi            # the folder was moved here
+    die "The Correl8 on this machine called $PROJECT was installed from $from, and not from $DIR. Nothing was done.
+Run this in $from instead. To have a second installation here, give it a name of its own: COMPOSE_PROJECT_NAME=second ./install.sh" 2
+  done < <(containers "project=$PROJECT" project.working_dir)
+}
 
 compose() {
   if [ -f "$DIR/compose.override.yml" ]; then
-    docker compose --project-directory "$DIR" -f "$DIR/compose.yml" -f "$DIR/compose.override.yml" "$@"
+    docker compose -p "$PROJECT" --project-directory "$DIR" -f "$DIR/compose.yml" -f "$DIR/compose.override.yml" "$@"
   else
-    docker compose --project-directory "$DIR" -f "$DIR/compose.yml" "$@"
+    docker compose -p "$PROJECT" --project-directory "$DIR" -f "$DIR/compose.yml" "$@"
   fi
 }
 
@@ -706,7 +743,7 @@ first_account() {
 # -- actions ------------------------------------------------------------------------------------------------------
 
 do_install() {
-  check_platform; check_docker; check_room; check_docker_tcp; check_files
+  check_platform; check_docker; only_ours; check_room; check_docker_tcp; check_files
   if [ ! -f "$ENV_FILE" ] && has_data; then
     die "This machine already holds Correl8 data (Docker volume ${PROJECT}_database), but there is no .env here.
 New secrets could not open that data. Copy the .env from the folder you first installed from into $DIR and run this again.
@@ -741,6 +778,7 @@ Only if the data is to be thrown away: ./install.sh --uninstall"
 
   if [ "$fresh" = 1 ]; then get_image fresh; else get_image; fi
   make_env
+  keep_project
   if [ "$fresh" = 1 ]; then
     if [ "$DEMO" = 1 ]; then configure_demo; else configure; fi
   elif [ -z "$configured" ]; then
@@ -755,6 +793,7 @@ Only if the data is to be thrown away: ./install.sh --uninstall"
 need_installation() {
   check_platform; check_docker; check_files
   [ -f "$ENV_FILE" ] || die "Correl8 is not installed from this folder (there is no .env). Run ./install.sh, or run this in the folder you installed from."
+  only_ours
 }
 
 do_configure() {
@@ -774,6 +813,7 @@ do_configure() {
     die "Port $PORT is in use by another program. Choose another."
   fi
   get_image
+  keep_project
   configure
   start_stack
   say ""
@@ -798,8 +838,11 @@ do_update() {
     in_service backup correl8 backup run || die "No backup could be made, for the reason above, so nothing was updated.
 Put that right and run this again. To update without one: ./install.sh --update --no-backups"
   else
-    warn "The backup service is not running, so no backup was made first."
+    die "The backup service is not running, so no backup could be made first, and nothing was updated.
+Start it: ./install.sh      Look into it: ./install.sh --status
+Then run this again. To update without a backup: ./install.sh --update --no-backups"
   fi
+  keep_project
   local old new
   old=$(docker image inspect --format '{{.Id}}' "$(image_ref)" 2>/dev/null || true)
   # A checkout is built from the files as they are (run `git pull` first). A package names its version in compose.yml.
@@ -837,7 +880,7 @@ do_status() {
 
 # A new machine: the backup, the key that was stored apart from it, and this. What the backup holds decides everything else.
 do_restore() {
-  check_platform; check_docker; check_room; check_docker_tcp; check_files
+  check_platform; check_docker; only_ours; check_room; check_docker_tcp; check_files
   if [ ! -f "$ENV_FILE" ] && has_data; then
     die "This machine already holds Correl8 data (Docker volume ${PROJECT}_database), and a restore only goes into an empty installation.
 Only if that data is to be thrown away: ./install.sh --uninstall, and then this again."
@@ -893,6 +936,7 @@ environment: CORREL8_KEK=... ./install.sh --restore ..." 3
 The key is the CORREL8_KEK line of the .env that the old machine had."
   fi
   [ "$made_env" = 0 ] || env_set CORREL8_KEY_CONFIRMED "$(date -u +%Y-%m-%d)"
+  keep_project
   configure                       # an .env brought along names the folders of the old machine
 
   head1 "Restoring"
@@ -909,8 +953,16 @@ The restore did not finish, for the reason above. The backup was not changed. Pu
 }
 
 do_uninstall() {
-  check_platform; check_docker
-  say "This removes Correl8 and DESTROYS ITS DATA: every case, every account, the audit ledger and all sealed evidence."
+  local volumes
+  check_platform; check_docker; only_ours
+  volumes=$(docker volume ls --filter "label=com.docker.compose.project=$PROJECT" --format '{{.Name}}' 2>/dev/null | sort | tr '\n' ' ')
+  if [ ! -f "$ENV_FILE" ] && [ "$INTERACTIVE" != 1 ]; then
+    die "Nothing was removed. Correl8 is not installed from this folder (there is no .env). Run this in the folder you installed from.
+Where that folder is lost, run this in a terminal: it shows what would go and asks." 2
+  fi
+  say "This removes the Correl8 called $PROJECT and DESTROYS ITS DATA: every case, every account, the audit ledger and all sealed evidence."
+  say "What goes, as Docker calls it: ${volumes:-nothing was found}"
+  [ -f "$ENV_FILE" ] || warn "There is no .env in $DIR, so nothing shows that this data was installed from here. Make sure that it is the data you mean."
   say "The storage lock that stops anyone deleting sealed evidence does not survive the removal of the whole volume."
   say "Backups already made are not touched. $ENV_FILE is not touched either: it holds the only key that opens them."
   if [ "$INTERACTIVE" = 1 ]; then
