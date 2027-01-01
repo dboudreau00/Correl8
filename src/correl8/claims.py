@@ -6,11 +6,13 @@ support under it goes.
 """
 from __future__ import annotations
 
+import hashlib
+import re
 from dataclasses import dataclass, field
 
 from correl8 import access, alerts, ledger, policy
 from correl8.accounts import User
-from correl8.db import Conn, all_rows, one, value
+from correl8.db import Conn, Jsonb, all_rows, one, value
 from correl8.errors import Refused, conflict, invalid, not_found
 
 ORDER = {"LOW": 1, "MODERATE": 2, "HIGH": 3}
@@ -18,6 +20,34 @@ SECTIONS = ("OVERVIEW", "ACTIVITY", "CAPABILITY", "GROUPS", "STYLE", "BEHAVIOUR"
 BASES = {"DIRECT_OBSERVATION": "Seen directly", "THIRD_PARTY_REPORT": "Reported by someone else",
          "ANALYST_INFERENCE": "Worked out by an analyst", "SELF_CLAIM": "The actor's own statement about themselves",
          "LEGAL_PROCESS": "Obtained through legal process"}
+#: How many dated excerpts a behaviour indicator rests on.
+EXCERPTS = 3
+#: For `edit`: this was not sent, which is not the same as being emptied.
+UNSET = object()
+_CLINICAL = re.compile(r"""(?ix)\b(?: narcissis\w* | psychopath\w* | sociopath\w* | bipolar | schizo\w* | autis\w* | asperger\w* | adhd | ptsd | bpd |
+    ocd | aspd | psychosis | psychotic\w* | neurotic\w* | (?:personality|mental|mood|anxiety|delusional|compulsive)\s+disorder\w* |
+    paranoid\s+personality | mental(?:ly)?\s+ill\w* | clinical(?:ly)?\s+\w+ | depression | depressive | manic | megalomani\w* | dementia | diagnos(?:ed|is)\s+(?:with|of) |
+    шизо\w* | психопат\w* | социопат\w* | аутис\w* | аутизм\w* | биполярн\w* | психоз\w* | нарцисс\w* | депресси\w* | паранойяльн\w* )\b""")
+
+
+def no_diagnosis(*texts: str) -> None:
+    for text in texts:
+        if found := _CLINICAL.search(text or ""):
+            raise invalid(f"“{found[0]}” is a clinical term, and captured text cannot support a diagnosis. Describe what the actor "
+                          "did or wrote instead, such as “answers criticism with threats within minutes”.")
+
+
+def _plain_words(section: str, *texts: str | None) -> None:
+    """Behaviour and belief are described, never diagnosed, whichever way the words arrive."""
+    if section in ("BEHAVIOUR", "IDEOLOGY"):
+        no_diagnosis(*(t or "" for t in texts))
+
+
+def on_record(section: str, text: str | None):
+    """Words for the ledger, which more people read than a restricted section. From one of those only the hash is kept."""
+    if not text or section not in access.RESTRICTED:
+        return text
+    return {"sha256": hashlib.sha256(text.encode()).hexdigest()}
 
 
 @dataclass
@@ -29,13 +59,18 @@ class Ceiling:
 
 def ceiling(claim: dict, items: list[dict], caps: dict, person: dict | None = None) -> Ceiling:
     """`items` are the claim's material with role, state, origin and origin_group. `person` describes the extra tests
-    for naming somebody: strong_identifier, hypotheses, second_review."""
+    for naming somebody: strong_identifier, hypotheses, second_review. `excerpts` on the claim of an indicator is how
+    many of them are in accepted items."""
     out = Ceiling()
     support = [i for i in items if i["role"] == "SUPPORTS" and i["state"] in ("LINKED", "SEALED") and i["origin"] != "CORREL8_EXPORT"]
     against = [i for i in items if i["role"] == "CONTRADICTS" and i["state"] in ("LINKED", "SEALED")]
     if not support:
         out.reasons.append("Nothing accepted as evidence supports it yet.")
         out.to_raise.append("Link at least one item that has been accepted as concerning this actor.")
+        return out
+    if claim.get("excerpts") is not None and claim["excerpts"] < EXCERPTS:
+        out.reasons.append(f"Only {claim['excerpts']} of its indicator's excerpts are in accepted items, and a habit needs at least three.")
+        out.to_raise.append("Accept the items the excerpts are in, or remove the indicator and add it again with other excerpts.")
         return out
     limits: list[tuple[str, str, str]] = []
     if all(i["origin"] == "ANALYSIS_STYLE" for i in support):
@@ -48,7 +83,8 @@ def ceiling(claim: dict, items: list[dict], caps: dict, person: dict | None = No
         limits.append((caps["one_source"],
                        "It has one independent source." if sources == 1 else f"It has {sources} independent sources.",
                        "Add a source with a different origin. Reposts of the same material count once."))
-    if not any(i["state"] == "SEALED" for i in support):
+    # Our own comparison is no source, so locking it away proves nothing about one.
+    if not any(i["state"] == "SEALED" and i["origin"] == "EXTERNAL" for i in support):
         limits.append((caps["all_unsealed"], "None of its support is sealed.", "Seal at least one supporting item."))
     if against and not (claim.get("contradiction_note") or "").strip():
         limits.append((caps["open_contradiction"], "Something contradicts it and nobody has said how that was dealt with.",
@@ -92,9 +128,15 @@ def with_ceilings(conn: Conn, rows: list[dict], content: dict, clearance: str = 
     by_claim: dict = {}
     for i in all_rows(conn, _ITEMS, {"ids": [r["id"] for r in rows], "clearance": clearance}):
         by_claim.setdefault(i["claim_id"], []).append(i)
+    excerpts = {r["claim_id"]: r["n"] for r in all_rows(conn, """
+        SELECT d.claim_id, count(*) FILTER (WHERE i.state IN ('LINKED', 'SEALED') AND i.origin <> 'CORREL8_EXPORT') AS n
+          FROM indicator d JOIN indicator_excerpt x ON x.indicator_id = d.id JOIN item i ON i.id = x.item_id
+         WHERE d.claim_id = ANY(%s) AND d.removed_at IS NULL GROUP BY d.claim_id""",
+        ([r["id"] for r in rows if r["section"] == "BEHAVIOUR"],))}
     stale = content["retention"]["stale_claim_days"]
     for r in rows:
         items = by_claim.get(r["id"], [])
+        r["excerpts"] = excerpts.get(r["id"])
         c = ceiling(r, items, content["caps"], _person_tests(conn, r["profile_id"], r) if r["section"] == "IDENTITY" else None)
         r["cap"], r["cap_reasons"], r["to_raise"] = c.cap, c.reasons, c.to_raise
         r["items"] = [i for i in items if i["readable"]]
@@ -106,43 +148,137 @@ def with_ceilings(conn: Conn, rows: list[dict], content: dict, clearance: str = 
     return rows
 
 
+_CLAIM = """SELECT c.*, extract(day FROM now() - c.last_reviewed_at)::int AS age_days, g.name AS graded_by_name,
+                   s.name AS second_review_name
+              FROM claim c LEFT JOIN app_user g ON g.id = c.graded_by LEFT JOIN app_user s ON s.id = c.second_review_by"""
+#: Rows of `claim c` a person may read, given that they may open its profile. Takes `readable_params`.
+READABLE = """(c.classification <= %(clearance)s::tlp AND (c.section <> ALL(%(restricted)s) OR c.section = ANY(%(sections)s)))"""
+
+
+def readable_params(user: User, **more) -> dict:
+    return access.params(user, restricted=list(access.RESTRICTED), **more)
+
+
 def for_profile(conn: Conn, user: User | None, profile_id, content: dict, *, include_withdrawn: bool = False) -> list[dict]:
     """Claims this user may read; every claim when `user` is None."""
-    p = {"id": profile_id, "all": user is None, "clearance": user.clearance if user else "RED",
-         "open": sorted(user.sections) if user else [], "restricted": list(access.RESTRICTED), "w": include_withdrawn}
-    rows = all_rows(conn, """SELECT c.*, extract(day FROM now() - c.last_reviewed_at)::int AS age_days, g.name AS graded_by_name,
-                                    s.name AS second_review_name
-                               FROM claim c LEFT JOIN app_user g ON g.id = c.graded_by LEFT JOIN app_user s ON s.id = c.second_review_by
-                              WHERE c.profile_id = %(id)s AND (%(w)s OR c.withdrawn_at IS NULL)
-                                AND (%(all)s OR (c.classification <= %(clearance)s::tlp
-                                     AND (c.section <> ALL(%(restricted)s) OR c.section = ANY(%(open)s))))
-                              ORDER BY c.key_judgement DESC, c.created_at""", p)
-    return with_ceilings(conn, rows, content, p["clearance"])
+    where = "c.profile_id = %(id)s AND (%(w)s OR c.withdrawn_at IS NULL)" + (f" AND {READABLE}" if user else "")
+    p = {"id": profile_id, "w": include_withdrawn}
+    rows = all_rows(conn, f"{_CLAIM} WHERE {where} ORDER BY c.key_judgement DESC, c.created_at", readable_params(user, **p) if user else p)
+    return with_ceilings(conn, rows, content, user.clearance if user else "RED")
+
+
+def read(conn: Conn, user: User, claim_id) -> dict:
+    """One claim, ready for `views.claim`."""
+    open_claim(conn, user, claim_id, write=False)
+    return with_ceilings(conn, [one(conn, f"{_CLAIM} WHERE c.id = %s", (claim_id,))], policy.current(conn)["content"], user.clearance)[0]
 
 
 def open_claim(conn: Conn, user: User, claim_id, *, write: bool = True) -> dict:
-    row = one(conn, "SELECT * FROM claim WHERE id = %s", (claim_id,))
+    row = _readable(conn, user, claim_id)
+    access.open_profile(conn, user, row["profile_id"])
+    if write:
+        lock_reach(conn, claim_ids=[claim_id])
+        # Somebody else may have withdrawn, moved or graded it while this waited for the lock.
+        was, row = row, _readable(conn, user, claim_id)
+        if row["profile_id"] != was["profile_id"]:
+            raise conflict("That claim was moved to another profile a moment ago. Open it again, then repeat this.")
+        access.open_profile(conn, user, row["profile_id"], write=True)
+        if row["withdrawn_at"]:
+            raise conflict("That claim was withdrawn. Make a new one.")
+    return row
+
+
+def _readable(conn: Conn, user: User, claim_id) -> dict:
+    row = one(conn, f"SELECT c.* FROM claim c WHERE c.id = %(id)s AND {READABLE}", readable_params(user, id=claim_id))
     if row is None:
         raise not_found("That claim")
-    access.open_profile(conn, user, row["profile_id"], write=write)
-    if row["section"] in access.RESTRICTED and row["section"] not in user.sections:
-        raise not_found("That claim")
-    if one(conn, "SELECT 1 FROM claim WHERE id = %s AND classification <= %s::tlp", (claim_id, user.clearance)) is None:
-        raise not_found("That claim")
-    if write and row["withdrawn_at"]:
-        raise conflict("That claim was withdrawn. Make a new one.")
     return row
+
+
+# -- finished versions and their reports ------------------------------------------------------------------------
+
+def lock_reach(conn: Conn, *, claim_ids=(), item_ids=(), event_ids=(), profile_ids=()) -> None:
+    """Lock, by id, every profile a change to these can reach: their own, those whose claims and events rest on the items,
+    and those with a version that holds any of it. Call it before the first change and the first ledger row, so that
+    `supersede` finds its locks held and nobody waits for a profile while others wait for the ledger."""
+    claim_ids, event_ids = {str(i) for i in claim_ids}, {str(i) for i in event_ids}
+    items = [str(i) for i in item_ids]
+    if items:
+        claim_ids |= {str(r["claim_id"]) for r in all_rows(conn, "SELECT claim_id FROM claim_item WHERE item_id = ANY(%s::uuid[])", (items,))}
+        event_ids |= {str(r["event_id"]) for r in all_rows(conn, "SELECT event_id FROM event_item WHERE item_id = ANY(%s::uuid[])", (items,))}
+    conn.execute("""SELECT id FROM profile WHERE id IN (
+                        SELECT unnest(%(p)s::uuid[])
+                        UNION SELECT profile_id FROM claim WHERE id = ANY(%(c)s::uuid[])
+                        UNION SELECT profile_id FROM item WHERE id = ANY(%(i)s::uuid[])
+                        UNION SELECT profile_id FROM event_participant WHERE event_id = ANY(%(e)s::uuid[])
+                        UNION SELECT profile_id FROM profile_version WHERE version_ids(content) && %(held)s::text[])
+                     ORDER BY id FOR NO KEY UPDATE""",
+                 {"p": [str(i) for i in profile_ids], "c": list(claim_ids), "i": items, "e": list(event_ids),
+                  "held": [*claim_ids, *items, *event_ids]})
+
+
+def supersede(conn: Conn, actor, *, claim_ids=(), item_ids=(), event_ids=(), profile_id=None, why: str) -> None:
+    """Something a frozen version says no longer holds. Every report made from a version with one of these in it, on
+    whatever profile that version is now, is marked superseded and never deleted. Its profile is reopened where it was
+    finished, and the owner hears of it. `profile_id` means every version of that profile.
+
+    `why` goes into the ledger and the alert, so it never names the thing: "a source was ruled out". Call this before
+    `access.touched`, which turns a finished profile into work in progress."""
+    _end(conn, actor, [*claim_ids, *item_ids, *event_ids], why, profile_id=profile_id,
+         said="A claim in this version changed." if claim_ids or item_ids else "An event in this version changed." if event_ids else
+         "The profile this version describes changed.")
+
+
+def supersede_above(conn: Conn, actor, confidence: str, *, claim_id=None, event_id=None) -> None:
+    """Somebody gave it this grade. Reports that print a higher one say more than anybody now stands behind."""
+    higher = [x for x in ORDER if ORDER[x] > ORDER[confidence]]
+    if claim_id:
+        _end(conn, actor, [claim_id], "a claim was given a lower grade", says=[
+            {k: [{name: str(claim_id), "confidence": x}]} for x in higher for k, name in (("claims", "id"), ("relationships", "claim_id"))])
+    if event_id:
+        _end(conn, actor, [event_id], "an event was given a lower grade", said="An event in this version changed.",
+             says=[{"events": [{"id": str(event_id), "confidence": x}]} for x in higher])
+
+
+def _end(conn: Conn, actor, ids: list, why: str, *, says: list[dict] | None = None, profile_id=None,
+         said: str = "A claim in this version changed.") -> None:
+    """For versions that hold one of `ids`, and with `says` only those whose content contains one of these."""
+    versions = all_rows(conn, """SELECT id, profile_id, purpose FROM profile_version
+                                  WHERE version_ids(content) && %s::text[] AND (%s OR content @> ANY(%s::jsonb[]))""",
+                        ([str(i) for i in ids], says is None, [Jsonb(x) for x in says or []])) if ids else []
+    if profile_id:
+        versions += all_rows(conn, "SELECT id, profile_id, purpose FROM profile_version WHERE profile_id = %s", (profile_id,))
+    if not versions:
+        return
+    finished = sorted({v["profile_id"] for v in versions if v["purpose"] != "WORKING"})
+    conn.execute("SELECT 1 FROM profile WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (sorted({v["profile_id"] for v in versions}),))
+    reports = all_rows(conn, """UPDATE report SET superseded_at = now(), superseded_reason = %s
+                                 WHERE version_id = ANY(%s) AND superseded_at IS NULL RETURNING id, profile_id""",
+                       (said, [v["id"] for v in versions]))
+    reopened = [r["id"] for r in all_rows(conn, """UPDATE profile SET work_state = 'REOPENED', updated_at = now()
+                                                    WHERE id = ANY(%s) AND work_state IN ('COMPLETE', 'IN_REVIEW') RETURNING id""", (finished,))]
+    for r in reports:
+        ledger.record(conn, actor, "REPORT_SUPERSEDED", "report", r["id"], r["profile_id"], reason=why)
+    for p in sorted(reopened):
+        ledger.record(conn, actor, "PROFILE_REOPENED", "profile", p, p, reason=why)
+        alerts.tell_owner(conn, p, "REOPENED", f"The profile was reopened: {why}. Earlier reports are marked superseded.")
+    for p in sorted({r["profile_id"] for r in reports} - set(reopened)):
+        alerts.tell_owner(conn, p, "REPORT_SUPERSEDED", f"Reports on this profile are marked superseded: {why}. Submit a new version to "
+                          "replace them.")
 
 
 # -- writing --------------------------------------------------------------------------------------------------
 
 def create(conn: Conn, user: User, profile_id, *, section: str, label: str, value_: str, stance: str | None = None,
            key_judgement: bool = False, observed_at=None, valid_from=None, valid_to=None, classification: str | None = None,
-           items: list | None = None) -> dict:
+           items: list | None = None, quoted: str = "") -> dict:
+    """`quoted` is the part of the value a caller has found in an item, word for word. The actor's own words are not ours
+    to put differently."""
     p = access.open_profile(conn, user, profile_id, write=True)
     if section not in SECTIONS:
         raise invalid("That is not a section of a profile.")
     access.need_section(user, section)
+    _plain_words(section, label, value_.replace(quoted, " ") if quoted else value_)
     label_ = classification or p["classification"]
     access.need_clearance(user, label_)
     row = one(conn, """INSERT INTO claim (profile_id, section, label, value, stance, key_judgement, observed_at, valid_from,
@@ -170,15 +306,23 @@ def attach(conn: Conn, user: User, claim_id, item_id, role: str, note: str = "")
     if i["state"] in ("POSSIBLE", "RULED_OUT") and (role == "CONTRADICTS" or c["confidence"]):
         raise conflict("Accept the item first. A possible has not been judged to concern this actor."
                        if i["state"] == "POSSIBLE" else "That item was ruled out for this actor.")
-    if i["classification"] != c["classification"]:
-        conn.execute("UPDATE claim SET classification = greatest(classification, %s::tlp) WHERE id = %s", (i["classification"], claim_id))
+    if value(conn, "UPDATE claim SET classification = %(c)s WHERE id = %(id)s AND classification < %(c)s::tlp RETURNING 1",
+             {"c": i["classification"], "id": claim_id}):
+        supersede(conn, user, claim_ids=[claim_id], why="a claim was given a stricter label")
+    was = value(conn, "SELECT role FROM claim_item WHERE claim_id = %s AND item_id = %s", (claim_id, item_id))
     conn.execute("""INSERT INTO claim_item (claim_id, item_id, role, note, created_by) VALUES (%s, %s, %s, %s, %s)
                     ON CONFLICT (claim_id, item_id) DO UPDATE SET role = EXCLUDED.role, note = EXCLUDED.note""",
                  (claim_id, item_id, role, note, user.id))
-    if role == "CONTRADICTS":
+    if role == "CONTRADICTS" or was not in (None, role):
+        # Neither the answer to what spoke against it nor the review was given to this.
         conn.execute("UPDATE claim SET contradiction_note = NULL WHERE id = %s", (claim_id,))
-    ledger.record(conn, user, "CLAIM_ITEM_ADDED", "claim", claim_id, c["profile_id"], item=str(item_id), role=role)
-    recheck(conn, user, [claim_id], "contradicting material was added" if role == "CONTRADICTS" else "its support changed")
+        _clear_review(conn, claim_id)
+    ledger.record(conn, user, "CLAIM_ITEM_ADDED", "claim", claim_id, c["profile_id"], item=str(item_id), role=role,
+                  **({"was": was} if was else {}))
+    why = "contradicting material was added" if role == "CONTRADICTS" else "its support changed"
+    recheck(conn, user, [claim_id], why)
+    if role == "CONTRADICTS":
+        supersede(conn, user, claim_ids=[claim_id], why=why)
     access.touched(conn, c["profile_id"])
 
 
@@ -186,8 +330,12 @@ def detach(conn: Conn, user: User, claim_id, item_id) -> None:
     c = open_claim(conn, user, claim_id)
     if value(conn, "DELETE FROM claim_item WHERE claim_id = %s AND item_id = %s RETURNING 1", (claim_id, item_id)) is None:
         raise not_found("That link")
+    _clear_review(conn, claim_id)
     ledger.record(conn, user, "CLAIM_ITEM_REMOVED", "claim", claim_id, c["profile_id"], item=str(item_id))
     recheck(conn, user, [claim_id], "a supporting item was removed")
+    # Even where the grade holds, a version that cites it for this claim cites something nobody rests it on now.
+    _end(conn, user, [claim_id], "a supporting item was removed from a claim",
+         says=[{"claims": [{"id": str(claim_id), "items": [{"id": str(item_id), "role": "SUPPORTS"}]}]}])
     access.touched(conn, c["profile_id"])
 
 
@@ -203,9 +351,13 @@ def grade(conn: Conn, user: User, claim_id, *, confidence: str, reliability: str
         raise invalid("A grade needs a confidence, a source reliability (A to F), a credibility (1 to 6) and a basis.")
     if not rationale.strip():
         raise invalid("Say in a sentence why you give it this grade.")
-    conn.execute("UPDATE claim SET basis = NULL, confidence = NULL, reliability = NULL, credibility = NULL, graded_by = NULL, "
-                 "graded_at = NULL, second_review_by = NULL, second_review_at = NULL WHERE id = %s", (claim_id,)) \
-        if c["graded_by"] != user.id or c["basis"] != basis or not _same_grade(c, confidence, reliability, credibility) else None
+    _plain_words(c["section"], rationale)
+    # A second review covers who graded it, on what footing and why. Only a raise keeps it: an identity is graded
+    # MODERATE, reviewed, and then raised.
+    if (c["graded_by"], c["basis"], c["reliability"], c["credibility"]) != (user.id, basis, reliability, credibility):
+        _clear_grade(conn, claim_id)
+    elif rationale.strip() != c["rationale"] and ORDER[confidence] <= ORDER[c["confidence"]]:
+        _clear_review(conn, claim_id)
     trial = _loaded(conn, claim_id) | {"basis": basis}
     items = [i | {"claim_id": claim_id} for i in all_rows(conn, _ITEMS, {"ids": [claim_id], "clearance": "RED"})]
     if any(i["role"] == "SUPPORTS" and i["state"] in ("POSSIBLE", "RULED_OUT") for i in items):
@@ -219,7 +371,10 @@ def grade(conn: Conn, user: User, claim_id, *, confidence: str, reliability: str
                            graded_at = now(), last_reviewed_at = now(), lowered_from = NULL, lowered_reason = NULL WHERE id = %s""",
                  (confidence, reliability, credibility, basis, rationale.strip(), user.id, claim_id))
     ledger.record(conn, user, "CLAIM_GRADED", "claim", claim_id, c["profile_id"], confidence=confidence,
-                  grade=reliability + credibility, basis=basis, was=c["confidence"])
+                  grade=reliability + credibility, basis=basis, rationale=on_record(c["section"], rationale.strip()),
+                  was={"confidence": c["confidence"], "grade": (c["reliability"] or "") + (c["credibility"] or ""), "basis": c["basis"],
+                       "rationale": on_record(c["section"], c["rationale"])} if c["confidence"] or c["rationale"] else None)
+    supersede_above(conn, user, confidence, claim_id=claim_id)
     if c["section"] == "IDENTITY" and ORDER[confidence] >= 2:
         alerts.tell_owner(conn, c["profile_id"], "SECOND_REVIEW", f"“{c['label']}” names a person at {confidence.lower()} "
                           "confidence. Ask someone else to review it.", str(claim_id))
@@ -227,12 +382,16 @@ def grade(conn: Conn, user: User, claim_id, *, confidence: str, reliability: str
     return _loaded(conn, claim_id)
 
 
-def _same_grade(c: dict, confidence, reliability, credibility) -> bool:
-    return (c["confidence"], c["reliability"], c["credibility"]) == (confidence, reliability, credibility)
-
-
 def second_review(conn: Conn, user: User, claim_id) -> None:
+    def looked_at() -> list[dict]:
+        return all_rows(conn, """SELECT c.label, c.value, c.stance, c.confidence, c.graded_at, c.contradiction_note, ci.item_id, ci.role, i.state
+                                   FROM claim c LEFT JOIN claim_item ci ON ci.claim_id = c.id LEFT JOIN item i ON i.id = ci.item_id
+                                  WHERE c.id = %s ORDER BY ci.item_id""", (claim_id,))
+
+    before = looked_at()
     c = open_claim(conn, user, claim_id)
+    if looked_at() != before:
+        raise conflict("Somebody changed this claim a moment ago. Read it again, then review it.")
     if not c["confidence"]:
         raise conflict("Only a graded claim can be reviewed.")
     if user.role not in ("REVIEWER", "ADMIN"):
@@ -249,27 +408,57 @@ def confirm_current(conn: Conn, user: User, claim_id) -> None:
     ledger.record(conn, user, "CLAIM_CONFIRMED_CURRENT", "claim", claim_id, c["profile_id"])
 
 
-def edit(conn: Conn, user: User, claim_id, *, label=None, value_=None, stance=None, key_judgement=None,
-         contradiction_note=None) -> None:
-    """Changing what a claim says clears its grade: the old grade was given to different words."""
+def edit(conn: Conn, user: User, claim_id, *, label: str | None = None, value_: str | None = None, stance=UNSET,
+         key_judgement: bool | None = None, contradiction_note=UNSET, alone: bool = False) -> None:
+    """Changing what a claim says clears its grade: the old grade was given to different words. None empties the stance or
+    the note. `alone` says it was asked for on the claim itself, and not by the relationship it belongs to."""
     c = open_claim(conn, user, claim_id)
-    reworded = (label is not None and label.strip() != c["label"]) or (value_ is not None and value_.strip() != c["value"]) \
-        or (stance is not None and stance != c["stance"])
+    now = {"label": c["label"] if label is None else label.strip(), "value": c["value"] if value_ is None else value_.strip(),
+           "stance": c["stance"] if stance is UNSET else stance,
+           "key_judgement": c["key_judgement"] if key_judgement is None else key_judgement,
+           "contradiction_note": c["contradiction_note"] if contradiction_note is UNSET else (contradiction_note or "").strip() or None}
+    changed = [k for k in now if now[k] != c[k]]
+    if not changed:
+        return
+    reworded = bool({"label", "value", "stance"} & set(changed))
+    _plain_words(c["section"], *(now[k] for k in ("label", "value", "contradiction_note") if k in changed))
     if reworded:
+        part = _part_of(conn, claim_id)
+        if part and (alone or part != "relationship"):
+            raise conflict(_PARTS[part])
         _clear_grade(conn, claim_id)
-        _reopen_if_completed(conn, user, c["profile_id"], claim_id, f"“{c['label']}” was reworded")
-    conn.execute("""UPDATE claim SET label = coalesce(%s, label), value = coalesce(%s, value), stance = coalesce(%s, stance),
-                           key_judgement = coalesce(%s, key_judgement), contradiction_note = coalesce(%s, contradiction_note)
-                     WHERE id = %s""", (label and label.strip(), value_ and value_.strip(), stance, key_judgement, contradiction_note, claim_id))
-    ledger.record(conn, user, "CLAIM_CHANGED", "claim", claim_id, c["profile_id"], reworded=reworded,
-                  was=c["value"] if reworded else None, contradiction_explained=bool(contradiction_note))
+        supersede(conn, user, claim_ids=[claim_id], why="a claim was reworded")
+    elif "contradiction_note" in changed:
+        _clear_review(conn, claim_id)           # the reviewer agreed with the old answer, or saw that there was none
+    conn.execute("""UPDATE claim SET label = %(label)s, value = %(value)s, stance = %(stance)s, key_judgement = %(key_judgement)s,
+                           contradiction_note = %(contradiction_note)s WHERE id = %(id)s""", now | {"id": claim_id})
+    kept = lambda row: {k: on_record(c["section"], row[k]) if k in ("label", "value", "contradiction_note") else row[k] for k in changed}  # noqa: E731
+    ledger.record(conn, user, "CLAIM_CHANGED", "claim", claim_id, c["profile_id"], reworded=reworded, was=kept(c), now=kept(now))
     recheck(conn, user, [claim_id], "it was edited")
+    if "contradiction_note" in changed and _loaded(conn, claim_id)["has_open_contradiction"]:
+        supersede(conn, user, claim_ids=[claim_id], why="a contradiction is open again")
     access.touched(conn, c["profile_id"])
+
+
+#: Tables whose rows put a claim into words of their own, and what to do instead of rewording it alone.
+_PARTS = {"indicator": "These are the words of a behaviour indicator. Remove the indicator, then add it again in the new words.",
+          "motivation": "These are the words of a recorded motivation. Remove the motivation, then add the right one.",
+          "relationship": "These are the words of a relationship. Change the relationship, or remove it and add the right one."}
+
+
+def _part_of(conn: Conn, claim_id) -> str | None:
+    return value(conn, " UNION ALL ".join(f"SELECT '{t}' AS part FROM {t} WHERE claim_id = %(id)s AND removed_at IS NULL" for t in _PARTS)
+                 + " LIMIT 1", {"id": claim_id})
 
 
 def _clear_grade(conn: Conn, claim_id) -> None:
     conn.execute("""UPDATE claim SET confidence = NULL, reliability = NULL, credibility = NULL, basis = NULL, graded_by = NULL,
                            graded_at = NULL, second_review_by = NULL, second_review_at = NULL WHERE id = %s""", (claim_id,))
+
+
+def _clear_review(conn: Conn, claim_id) -> None:
+    """The reviewer agreed to the support as it stood. Less of it, or something against it, needs another look."""
+    conn.execute("UPDATE claim SET second_review_by = NULL, second_review_at = NULL WHERE id = %s", (claim_id,))
 
 
 def withdraw(conn: Conn, user: User, claim_id, reason: str) -> None:
@@ -278,31 +467,62 @@ def withdraw(conn: Conn, user: User, claim_id, reason: str) -> None:
         raise invalid("Say why it is withdrawn.")
     conn.execute("UPDATE claim SET withdrawn_at = now(), withdrawn_reason = %s WHERE id = %s", (reason.strip(), claim_id))
     ledger.record(conn, user, "CLAIM_WITHDRAWN", "claim", claim_id, c["profile_id"], reason=reason.strip())
-    _reopen_if_completed(conn, user, c["profile_id"], claim_id, f"“{c['label']}” was withdrawn")
+    for table in ("indicator", "motivation"):       # they say nothing without it, and would still be printed
+        for r in all_rows(conn, f"UPDATE {table} SET removed_at = now() WHERE claim_id = %s AND removed_at IS NULL RETURNING id", (claim_id,)):
+            ledger.record(conn, user, f"{table.upper()}_REMOVED", table, r["id"], c["profile_id"])
+    supersede(conn, user, claim_ids=[claim_id], why="a claim was withdrawn")
     access.touched(conn, c["profile_id"])
 
 
+def item_changed(conn: Conn, actor, item_id, why: str, *, accepted: bool) -> list:
+    """An item was accepted, or stopped being accepted. Call it in the same transaction. Returns the claims that dropped."""
+    lock_reach(conn, item_ids=[item_id])
+    uses = all_rows(conn, """SELECT c.id, c.profile_id, c.confidence, ci.role FROM claim_item ci JOIN claim c ON c.id = ci.claim_id
+                              WHERE ci.item_id = %s AND c.withdrawn_at IS NULL ORDER BY c.created_at""", (item_id,))
+    against = [c["id"] for c in uses if accepted and c["role"] == "CONTRADICTS"]
+    # An answer written while it was ruled out, or to others like it, is not an answer to this.
+    conn.execute("UPDATE claim SET contradiction_note = NULL WHERE id = ANY(%s)", (against,))
+    for c in uses:
+        if accepted == (c["role"] == "CONTRADICTS"):        # less support, or something against it
+            _clear_review(conn, c["id"])
+        if not accepted and c["role"] == "SUPPORTS" and c["confidence"]:
+            # A graded claim may not rest on it any longer, not even beside better material.
+            conn.execute("DELETE FROM claim_item WHERE claim_id = %s AND item_id = %s", (c["id"], item_id))
+            ledger.record(conn, actor, "CLAIM_ITEM_REMOVED", "claim", c["id"], c["profile_id"], item=str(item_id), reason=why)
+    dropped = recheck(conn, actor, [c["id"] for c in uses], why)
+    # Whether or not a grade dropped: a finished version cites it as evidence, or answers other contradictions than this.
+    if accepted:
+        supersede(conn, actor, claim_ids=against, why="material that contradicts a claim was accepted")
+    else:
+        supersede(conn, actor, item_ids=[item_id], why=why)
+    return dropped
+
+
 def recheck(conn: Conn, actor, claim_ids: list, why: str) -> list:
-    """Hold graded claims to what still supports them. Returns those that dropped."""
+    """Hold graded claims to what still supports them. Returns those that dropped. `why` names nothing: it is read by
+    people who may not open the item."""
+    claim_ids = list(claim_ids)
+    if not claim_ids:
+        return []
+    lock_reach(conn, claim_ids=claim_ids)
+    rows = all_rows(conn, """SELECT *, 0 AS age_days FROM claim WHERE id = ANY(%(ids)s::uuid[]) AND confidence IS NOT NULL AND withdrawn_at IS NULL
+                              ORDER BY array_position(%(ids)s::uuid[], id)""", {"ids": [str(i) for i in claim_ids]})
     dropped = []
-    for claim_id in claim_ids:
-        c = _loaded(conn, claim_id)
-        if not c["confidence"] or c["withdrawn_at"]:
-            continue
+    for c in with_ceilings(conn, rows, policy.current(conn)["content"]):
         if c["cap"] and ORDER[c["confidence"]] <= ORDER[c["cap"]]:
             continue
         if c["cap"]:
             conn.execute("UPDATE claim SET confidence = %s, lowered_from = %s, lowered_reason = %s WHERE id = %s",
-                         (c["cap"], c["confidence"], why, claim_id))
+                         (c["cap"], c["confidence"], why, c["id"]))
         else:
-            _clear_grade(conn, claim_id)
-            conn.execute("UPDATE claim SET lowered_from = %s, lowered_reason = %s WHERE id = %s", (c["confidence"], why, claim_id))
+            _clear_grade(conn, c["id"])
+            conn.execute("UPDATE claim SET lowered_from = %s, lowered_reason = %s WHERE id = %s", (c["confidence"], why, c["id"]))
         now = c["cap"].lower() if c["cap"] else "ungraded"
-        ledger.record(conn, actor, "CLAIM_LOWERED", "claim", claim_id, c["profile_id"], was=c["confidence"], now=c["cap"], reason=why)
+        ledger.record(conn, actor, "CLAIM_LOWERED", "claim", c["id"], c["profile_id"], was=c["confidence"], now=c["cap"], reason=why)
         alerts.tell_owner(conn, c["profile_id"], "CLAIM_LOWERED",
-                          f"“{c['label']}” dropped from {c['confidence'].lower()} to {now} because {why}.", str(claim_id))
-        _reopen_if_completed(conn, actor, c["profile_id"], claim_id, f"“{c['label']}” dropped to {now} because {why}")
-        dropped.append(claim_id)
+                          f"“{c['label']}” dropped from {c['confidence'].lower()} to {now} because {why}.", str(c["id"]))
+        dropped.append(c["id"])
+    supersede(conn, actor, claim_ids=dropped, why=f"a claim dropped because {why}")
     return dropped
 
 
@@ -310,19 +530,3 @@ def recheck_profile(conn: Conn, actor, profile_id, why: str, section: str | None
     ids = [r["id"] for r in all_rows(conn, "SELECT id FROM claim WHERE profile_id = %s AND confidence IS NOT NULL AND withdrawn_at IS NULL "
                                      "AND (%s::text IS NULL OR section = %s)", (profile_id, section, section))]
     recheck(conn, actor, ids, why)
-
-
-def _reopen_if_completed(conn: Conn, actor, profile_id, claim_id, why: str) -> None:
-    """A finished report that used this claim is superseded, never deleted, and the profile is open again."""
-    stale = all_rows(conn, """SELECT v.id FROM profile_version v WHERE v.profile_id = %s AND v.purpose <> 'WORKING'
-                                 AND v.content->'claims' @> jsonb_build_array(jsonb_build_object('id', %s::text))""",
-                     (profile_id, str(claim_id)))
-    if not stale:
-        return
-    ids = [v["id"] for v in stale]
-    conn.execute("UPDATE report SET superseded_at = now(), superseded_reason = %s WHERE version_id = ANY(%s) AND superseded_at IS NULL",
-                 (why, ids))
-    if value(conn, "UPDATE profile SET work_state = 'REOPENED', updated_at = now() WHERE id = %s AND work_state <> 'REOPENED' RETURNING id",
-             (profile_id,)):
-        ledger.record(conn, actor, "PROFILE_REOPENED", "profile", profile_id, profile_id, reason=why)
-        alerts.tell_owner(conn, profile_id, "REOPENED", f"The profile was reopened: {why}. Earlier reports are marked superseded.")

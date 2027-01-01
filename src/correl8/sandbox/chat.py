@@ -8,7 +8,7 @@ import re
 
 from correl8.sandbox.common import Unreadable, clean_name, decode, iso, own_words, parse_time
 
-LIMIT = 200_000
+LIMIT, ROOM = 200_000, 180_000_000          # messages, and bytes in all of them together
 
 
 def read(path: str, params: dict) -> dict:
@@ -16,7 +16,7 @@ def read(path: str, params: dict) -> dict:
         text = decode(f.read(400_000_000))
     start = text.lstrip()[:1]
     notes: list[str] = []
-    if start in ("{", "["):
+    if start == "{" or start == "[" and re.match(r"\s*\[\s*[\[{\]]", text):      # "[2026-03-01 10:00] name:" is a log
         kind, messages = _json(text, notes)
     elif start == "<" or "</div>" in text[:50000]:
         kind, messages = _html(text, notes)
@@ -29,12 +29,18 @@ def read(path: str, params: dict) -> dict:
                          "XenForo or MyBB threads.")
     if len(messages) > LIMIT:
         notes.append(f"Only the first {LIMIT:,} messages were kept.")
+    messages, room = messages[:LIMIT], ROOM
+    for i, m in enumerate(messages):
+        m["seq"] = i
+        room -= len(json.dumps(m, ensure_ascii=False).encode("utf-8", "replace")) + 2
+        if room < 0:
+            notes.append(f"It holds more text than is kept. Only the first {i:,} messages were kept.")
+            messages = messages[:i]
+            break
     untimed = sum(m["at"] is None for m in messages)
     if untimed:
         notes.append(f"{untimed:,} messages carry no full date.")
-    for i, m in enumerate(messages[:LIMIT]):
-        m["seq"] = i
-    return {"kind": kind, "messages": messages[:LIMIT], "notes": notes}
+    return {"kind": kind, "messages": messages, "notes": notes}
 
 
 def _message(speaker, body, at=None, key=None, ref=None, reply=None, clean=None) -> dict:

@@ -1,57 +1,57 @@
-"""The confined reader. Limits come first, then the file."""
+"""The confined reader: `python -m correl8.sandbox.child TASK SECONDS [container] [weak]`. Confinement comes first, then the
+file. The caller says whether it is the parser container and whether an administrator accepted a weak sandbox."""
 from __future__ import annotations
 
-import contextlib
+import importlib
 import json
-import os
-import resource
 import sys
+from pathlib import Path
 
-GB = 1024 ** 3
+from correl8.sandbox.common import Unreadable
+
+NOT_ALONE = ("The reader could not shut itself off from this computer's files, so the file was not opened. Allow unprivileged user "
+             "namespaces (Linux 5.12 or later), or run the parser container with CORREL8_SANDBOX=spool. CORREL8_ALLOW_WEAK_SANDBOX=1 "
+             "opens files without that protection.")
 
 
-def confine() -> bool:
-    """Set limits and leave the network. Returns whether the network is really gone."""
-    for what, amount in ((resource.RLIMIT_AS, 3 * GB), (resource.RLIMIT_FSIZE, GB), (resource.RLIMIT_NOFILE, 256),
-                         (resource.RLIMIT_CPU, 600), (resource.RLIMIT_CORE, 0)):
-        with contextlib.suppress(ValueError, OSError):
-            resource.setrlimit(what, (amount, amount))
-    try:
-        os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNET)
-        return True
-    except (AttributeError, OSError):
-        # Refused inside most containers, where the parser container's own `network_mode: none` does this job.
-        with contextlib.suppress(OSError):
-            return os.listdir("/sys/class/net") == ["lo"]
-        return False
+def confine(seconds: float = 600, accepted=("alone",)) -> str | bool:
+    """What `confine.leave` achieved, when that is enough to open a file."""
+    from correl8.sandbox import confine as c
+    how = c.leave(seconds)
+    if how == "container" and "container" in accepted:
+        c.landlock(Path.cwd())
+    elif how in ("container", "exposed") and "weak" in accepted:
+        how = "weak"
+    elif how and how not in accepted:
+        raise Unreadable(NOT_ALONE + (f" ({c.problem[0]})" if c.problem else ""))
+    return how
+
+
+def read(task: str, params: dict) -> dict:
+    if task not in ("image", "text", "chat", "dump", "roster"):
+        raise ValueError("unknown task")
+    return importlib.import_module(f"correl8.sandbox.{task}").read("input", params)
 
 
 def main() -> int:
-    task = sys.argv[1]
-    offline = confine()
-    with open("params.json") as f:
+    task, seconds = sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 600.0
+    with open("params.json", encoding="utf-8") as f:
         params = json.load(f)
+    confined: str | bool = ""
     try:
-        if task == "image":
-            from correl8.sandbox.image import read
-        elif task == "text":
-            from correl8.sandbox.text import read
-        elif task == "chat":
-            from correl8.sandbox.chat import read
-        elif task == "dump":
-            from correl8.sandbox.dump import read
-        elif task == "roster":
-            from correl8.sandbox.roster import read
-        else:
-            raise ValueError("unknown task")
-        result = read("input", params)
+        confined = confine(*([seconds, ("alone", *sys.argv[3:])] if len(sys.argv) > 2 else ()))
+        if not confined:
+            raise Unreadable("The reader could not cut itself off from the network, so the file was not opened. Allow unprivileged "
+                             "user namespaces on this computer, or run the parser container with CORREL8_SANDBOX=spool.")
+        result = read(task, params)
     except MemoryError:
         result = {"error": "That file needs more memory than its reader is allowed."}
     except Exception as exc:  # noqa: BLE001 - whatever a hostile file provokes ends here
-        text = str(exc) if type(exc).__name__ == "Unreadable" else f"The file could not be read ({type(exc).__name__})."
+        text = str(exc) if isinstance(exc, Unreadable) else f"The file could not be read ({type(exc).__name__})."
         result = {"error": text[:500]}
-    result["offline"] = offline
-    with open("result.json", "w") as f:
+    result |= {"offline": bool(confined), "confined": confined or "none"}
+    # Half a surrogate pair, which real chat exports contain, has no UTF-8 form and would lose the whole result.
+    with open("result.json", "w", encoding="utf-8", errors="replace") as f:
         json.dump(result, f, ensure_ascii=False)
     return 0
 
