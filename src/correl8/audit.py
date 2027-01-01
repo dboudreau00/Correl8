@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import uuid
+from functools import lru_cache
 
 from correl8 import access, accounts, alerts, ledger, security, views
 from correl8.accounts import User
@@ -73,7 +74,6 @@ _REFUSALS = (401, 403, 404, 409)
 #: Steps of an ordinary visit, and what is already recorded under a name of its own.
 _ROUTINE = ("confirm", "password_change", "bad_code", "too_many")
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
-_PLAIN = re.compile(r"^[a-z][a-z0-9._-]{0,40}$")
 _SINGULAR = {"profiles": "profile", "items": "item", "users": "user", "reports": "report", "claims": "claim", "versions": "version",
              "events": "event", "relationships": "relationship", "hypotheses": "hypothesis", "imports": "import", "accounts": "account",
              "aliases": "alias", "merges": "merge", "notes": "note", "tasks": "task", "views": "view", "indicators": "indicator",
@@ -82,12 +82,30 @@ PREFIX = "/api/v1"
 
 
 def route_of(path: str, template: str | None = None) -> str:
-    """The route as the contract names it. Without a template the path itself, with every id and anything that is not a
-    plain word taken out: a path can be typed by anybody, and what is typed does not belong in the log."""
-    if template:
-        return template.removeprefix(PREFIX)
-    parts = [p if _PLAIN.match(p) else "{id}" if _UUID.match(p) else "{x}" for p in path.removeprefix(PREFIX).split("/")[:12] if p]
-    return "/" + "/".join(parts)
+    """The route as the contract names it, never the path as it was typed: a path can be typed by anybody, and what is
+    typed does not belong in the log."""
+    return template.removeprefix(PREFIX) if template else "(no such route)"
+
+
+@lru_cache
+def _templates() -> list[tuple[re.Pattern, frozenset, str]]:
+    import importlib
+
+    from correl8.api import ROUTERS
+    out = []
+    for name in ROUTERS:
+        for route in importlib.import_module(f"correl8.api.{name}").router.routes:
+            path = getattr(route, "path", None)
+            if path:
+                shape = "".join("[^/]+" if part.startswith("{") else re.escape(part) for part in re.split(r"(\{[^}]*\})", path))
+                out.append((re.compile(f"^{shape}$"), frozenset(getattr(route, "methods", None) or ()), path))
+    return out
+
+
+def template_for(method: str, path: str) -> str | None:
+    """The route a request would reach, as the contract names it, for a request that was refused before it was routed."""
+    path = path.removeprefix(PREFIX)
+    return next((PREFIX + name for shape, methods, name in _templates() if method in methods and shape.match(path)), None)
 
 
 def _about(path: str) -> tuple[str | None, str | None]:
@@ -95,7 +113,7 @@ def _about(path: str) -> tuple[str | None, str | None]:
     parts = [p for p in path.removeprefix(PREFIX).split("/") if p]
     for n, part in enumerate(parts):
         if _UUID.match(part) and n:
-            return _SINGULAR.get(parts[n - 1], parts[n - 1][:40] if _PLAIN.match(parts[n - 1]) else None), part.lower()
+            return _SINGULAR.get(parts[n - 1]), part.lower()
     return None, None
 
 
@@ -104,23 +122,26 @@ def refused(method: str, path: str, template: str | None, status: int, code: str
     asked for by route, which object, the answer. Never the body, the query or the words of the refusal."""
     if status not in _REFUSALS or code in _ROUTINE or not path.startswith(PREFIX + "/"):
         return
+    if status == 409 and method in ("GET", "HEAD"):       # "not ready yet" on a read is no refusal; a change a rule stopped is one
+        return
     came = ledger.origin()
     user = came.user if came else None
     route, (kind, about) = route_of(path, template), _about(path)
-    said = {"method": method, "route": route, "status": status, "code": code}
+    # What was asked for is kept as words and not as the row's object: a refusal is no part of an exhibit's custody.
+    said = {"method": method, "route": route, "status": status, "code": code} | ({"asked_kind": kind, "asked_for": about} if about else {})
     address = (came.stamp.get("address") if came else "") or "unknown"
     try:
         with transaction() as conn:
             if user is not None:
-                _refused_person(conn, user, said, kind, about)
+                _refused_person(conn, user, said)
             else:
-                _refused_stranger(conn, said, kind, about, route, address, cookie)
+                _refused_stranger(conn, said, route, address, cookie)
     except Exception:  # noqa: BLE001 - the answer to the person must not depend on this
         log.exception("a refusal could not be recorded")
 
 
-def _refused_person(conn: Conn, user: User, said: dict, kind, about) -> None:
-    if not first_in(conn, MINUTE, "refused", user.id, said["method"], said["route"], about, said["status"]):
+def _refused_person(conn: Conn, user: User, said: dict) -> None:
+    if not first_in(conn, MINUTE, "refused", user.id, said["method"], said["route"], said.get("asked_for"), said["status"]):
         return
     count = count_in(conn, MINUTE, "refusals", user.id)
     if count > MOST_REFUSALS + 1:
@@ -129,31 +150,26 @@ def _refused_person(conn: Conn, user: User, said: dict, kind, about) -> None:
         alerts.tell_admins(conn, "REFUSALS", f"{user.name} was refused more than {MOST_REFUSALS} times in one minute. Activity lists the "
                            "first of them, under Refusals. The rest of that minute is not listed.")
         said = {"not_listed": "more refusals in this minute than are listed"}
-        kind = about = None
-    ledger.record(conn, user, "ACCESS_REFUSED", kind if about else None, about, **said)
+    ledger.record(conn, user, "ACCESS_REFUSED", **said)
 
 
-def _refused_stranger(conn: Conn, said: dict, kind, about, route: str, address: str, cookie: str) -> None:
-    """Nobody is signed in. A session that ended names its account as the object, and never as the actor: holding an old
+def _refused_stranger(conn: Conn, said: dict, route: str, address: str, cookie: str) -> None:
+    """Nobody is signed in. A session that ended names its account in the row, and never as the actor: holding an old
     cookie does not show who is holding it."""
     held = one(conn, "SELECT id, user_id FROM session WHERE token_hash = %s", (security.token_hash(cookie),)) if cookie else None
     if route == "/auth/me" and (held or not cookie):        # the portal asks this on every visit, signed in or not
         return
     said = said | {"reason": "session ended" if held else "unknown session cookie" if cookie else "no session"}
     if held:
-        said |= {"session": str(held["id"])}
-        kind, about = "user", held["user_id"]
-    elif about:
-        said |= {"asked_for": about}        # kept as words: an id nobody was allowed to see is not the row's object
-        kind = about = None
-    if not first_in(conn, MINUTE, "refused", address, said["method"], route, about or said.get("asked_for"), said["status"], said["reason"]):
+        said |= {"session": str(held["id"]), "of_account": str(held["user_id"])}
+    if not first_in(conn, MINUTE, "refused", address, said["method"], route, said.get("asked_for"), said.get("of_account"), said["status"], said["reason"]):
         return
     count = count_in(conn, MINUTE, "refusals", address)
     if count > MOST_ANONYMOUS + 1:
         return
     if count == MOST_ANONYMOUS + 1:
-        said, kind, about = {"not_listed": "more refusals from this address in this minute than are listed"}, None, None
-    ledger.record(conn, ANONYMOUS, "ACCESS_REFUSED", kind, about, **said)
+        said = {"not_listed": "more refusals from this address in this minute than are listed"}
+    ledger.record(conn, ANONYMOUS, "ACCESS_REFUSED", **said)
 
 
 # -- reads that no module records -----------------------------------------------------------------------------
@@ -174,8 +190,7 @@ def after(conn: Conn, user: User, request) -> None:
     came = ledger.origin()
     if request.method != "GET" or came is None:
         return
-    route = request.scope.get("route")
-    template = route_of(request.url.path, getattr(route, "path", None))
+    template = route_of(request.url.path, getattr(request.scope.get("route"), "path", None))
     action = _READS.get(template)
     if action == "PROFILE_OPENED":
         if came.rows == 0:
@@ -223,30 +238,38 @@ def _labels(conn: Conn, pairs) -> dict:
     return {(type_, r["id"]): r["label"] for type_, ids in by.items() for r in all_rows(conn, _LABELS[type_], {"ids": list(ids)})}
 
 
-def _object(r: dict, labels: dict) -> dict | None:
-    if not r["object_type"] and not r["object_id"]:
-        return None
-    return {"type": r["object_type"], "id": r["object_id"], "label": labels.get((r["object_type"], r["object_id"]))}
-
-
-def _shaped(r: dict, *, people: dict, labels: dict, profile, detail: dict, open_: bool = True) -> dict:
-    who = people.get(r["actor_id"])
-    return {"seq": r["seq"], "at": r["at"], "actor": r["actor_name"], "actor_id": r["actor_id"], "actor_email": who and who["email"],
-            "action": r["action"], "label": ACTIONS.get(r["action"], r["action"].replace("_", " ").capitalize()),
-            "object_type": r["object_type"], "object_id": r["object_id"] if open_ else None,
-            "object": _object(r, labels) if open_ else None, "profile": profile,
-            "address": r["detail"].get("address"), "session": r["detail"].get("session"),
-            "detail": {k: v for k, v in detail.items() if k not in ("session",)}}
+def _subject(r: dict) -> tuple:
+    """What a row is about, as (kind, id). A refusal keeps that in its words: what was asked for, or whose old session it was."""
+    if r["action"] != "ACCESS_REFUSED":
+        return r["object_type"], r["object_id"]
+    said = r["detail"]
+    kind, id_ = ("user", said.get("of_account")) if said.get("of_account") else (said.get("asked_kind"), said.get("asked_for"))
+    try:
+        return kind, uuid.UUID(id_) if id_ else None
+    except (ValueError, TypeError, AttributeError):
+        return None, None
 
 
 def whole(conn: Conn, rows: list[dict]) -> list[dict]:
     """LedgerRow for the master administrator: nothing is held back. This is the one place in Correl8 that shows a name or
     a label without asking whether the reader may open the thing. It is for the log, and the caller records each use."""
     people = _email(conn, [r["actor_id"] for r in rows])
-    labels = _labels(conn, [(r["object_type"], r["object_id"]) for r in rows])
+    labels = _labels(conn, [_subject(r) for r in rows])
     named = {r["id"]: views.profile_ref(r) for r in all_rows(
         conn, "SELECT id, kind, display_name, classification FROM profile WHERE id = ANY(%s)", (list({r["profile_id"] for r in rows if r["profile_id"]}),))}
-    return [_shaped(r, people=people, labels=labels, profile=named.get(r["profile_id"]), detail=r["detail"]) for r in rows]
+    out = []
+    for r in rows:
+        who, (kind, id_) = people.get(r["actor_id"]), _subject(r)
+        out.append({"seq": r["seq"], "at": r["at"], "actor": r["actor_name"], "actor_id": r["actor_id"], "actor_email": who and who["email"],
+                    "action": r["action"], "label": ACTIONS.get(r["action"], r["action"].replace("_", " ").capitalize()),
+                    "object_type": kind, "object_id": id_, "object": {"type": kind, "id": id_, "label": labels.get((kind, id_))} if kind or id_ else None,
+                    "profile": named.get(r["profile_id"]), "address": r["detail"].get("address"), "session": r["detail"].get("session"),
+                    "detail": {k: v for k, v in r["detail"].items() if k not in _IN_THE_ROW}})
+    return out
+
+
+#: Parts of a row's detail that the row itself gives in fields of their own.
+_IN_THE_ROW = ("session", "asked_for", "asked_kind", "of_account")
 
 
 def dressed(conn: Conn, user: User, shaped: list[dict], rows: list[dict]) -> list[dict]:
@@ -257,21 +280,22 @@ def dressed(conn: Conn, user: User, shaped: list[dict], rows: list[dict]) -> lis
     people = _email(conn, [r["actor_id"] for r in rows]) if auditor else {}
     stamps = {r["seq"]: r for r in all_rows(conn, "SELECT seq, detail->>'address' AS address, detail->>'session' AS session FROM ledger WHERE seq = ANY(%s)",
                                             ([r["seq"] for r in rows],))} if auditor and rows else {}
-    pairs = [(r["object_type"], r["object_id"]) for r in rows]
+    pairs = [_subject(r) for r in rows]
     shut = profiles._closed(conn, user, pairs)
-    seen = views.refs(conn, user, [r["object_id"] for r in rows if r["object_type"] == "profile"])
+    seen = views.refs(conn, user, [i for t, i in pairs if t == "profile"])
     may = [(t, i) for t, i in pairs if i and (t in profiles._MAY_OPEN and str(i) not in shut or t == "profile" and i in seen or t == "user" and auditor)]
     labels = _labels(conn, may)
     out = []
-    for r, row in zip(rows, shaped, strict=True):
-        pair, stamp = (r["object_type"], r["object_id"]), stamps.get(r["seq"], {})
+    for r, row, pair in zip(rows, shaped, pairs, strict=True):
+        stamp = stamps.get(r["seq"], {})
         # A refusal names what was asked for. Somebody who could not open it either is not told which one it was.
-        hide = r["action"] == "ACCESS_REFUSED" and r["object_id"] and pair not in may
-        detail = {k: v for k, v in row["detail"].items() if k not in ("q", "session", "asked_for") and (auditor or k not in ("address", "account", "known_browser"))}
+        refusal = r["action"] == "ACCESS_REFUSED"
+        hide = refusal and pair not in may
+        detail = {k: v for k, v in row["detail"].items() if k not in ("q", *_IN_THE_ROW) and (auditor or k not in ("address", "account", "known_browser"))}
         who = people.get(r["actor_id"])
-        out.append(row | {"actor_id": r["actor_id"], "actor_email": who and who["email"], "object_id": None if hide else row["object_id"],
-                          "object": None if hide or not (r["object_type"] or r["object_id"]) else
-                          {"type": r["object_type"], "id": r["object_id"], "label": labels.get(pair)},
+        out.append(row | {"actor_id": r["actor_id"], "actor_email": who and who["email"],
+                          "object_type": None if hide else pair[0], "object_id": None if hide else pair[1] if refusal else row["object_id"],
+                          "object": None if hide or not (pair[0] or pair[1]) else {"type": pair[0], "id": pair[1], "label": labels.get(pair)},
                           "address": stamp.get("address"), "session": stamp.get("session"), "detail": detail})
     return out
 
@@ -305,7 +329,8 @@ def where(conn: Conn, user: User, *, actions=(), view: str | None = None, actor:
             clause.append("""(strpos(lower(actor_name), lower(%(actor)s)) > 0 OR actor_id IN (
                                 SELECT id FROM app_user WHERE strpos(lower(email), lower(%(actor)s)) > 0))""")
     if object_id:
-        clause.append("(object_id = %(object)s OR detail->>'item' = %(object)s::text)")
+        # What was done to it, what names it as its item, and who asked for it and was refused.
+        clause.append("(object_id = %(object)s OR detail->>'item' = %(object)s::text OR detail->>'asked_for' = %(object)s::text)")
         p["object"] = object_id
     if address:
         clause.append("detail->>'address' = %(address)s")

@@ -60,7 +60,8 @@ def test_signing_in_and_out(tx):
     assert e == other, "the answer never says which part was wrong"
     r = b.post("/auth/sign-in", json={"email": who["email"], "password": who["password"], "code": code(secret)})
     assert r.status_code == 200 and r.json()["user"]["name"].startswith("Dana ") and set(r.json()["counts"]) == {"alerts", "possibles", "reviews", "tasks"}
-    session, csrf = r.headers.get_list("set-cookie")
+    known, session, csrf = r.headers.get_list("set-cookie")
+    assert known.startswith("__Host-c8-known=") and "HttpOnly" in known and "Secure" in known, "the browser is remembered, by a cookie that opens nothing"
     assert session.startswith("__Host-c8=") and "HttpOnly" in session and "Secure" in session and "SameSite=strict" in session
     assert "HttpOnly" not in csrf
     assert b.get("/auth/me").status_code == 200

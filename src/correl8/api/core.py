@@ -325,7 +325,8 @@ class Guard:
         except _TooLarge:
             pass
         except Refused as exc:                # only from _who: every other one was answered further in
-            await run_in_threadpool(audit.refused, scope["method"], path, None, exc.status, exc.code, Request(scope).cookies.get(SESSION, ""))
+            await run_in_threadpool(audit.refused, scope["method"], path, audit.template_for(scope["method"], path), exc.status, exc.code,
+                                    Request(scope).cookies.get(SESSION, ""))
             answer = problem(exc.status, exc.code, exc.message, exc.reasons)
             await answer(scope, receive, sending)
         except _CROSSED:

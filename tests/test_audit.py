@@ -51,10 +51,12 @@ def test_a_refused_request_leaves_a_row_with_who_what_and_where_from(tx):
     error(analyst.patch(f"/users/{analyst.user.id}", json={"role": "ADMIN"}), 403)
     error(analyst.post(f"/profiles/{closed['id']}/notes", json={"body": "hidden words"}, headers={"X-CSRF-Token": "wrong"}), 403)
     rows = rows_of(tx, analyst.user, "ACCESS_REFUSED")
-    said = [(r["detail"]["method"], r["detail"]["route"], r["detail"]["status"], r["object_type"], r["object_id"]) for r in rows]
-    assert said == [("GET", "/profiles/{id}", 404, "profile", closed["id"]), ("GET", "/items/{id}/download", 404, "item", item["id"]),
+    said = [(r["detail"]["method"], r["detail"]["route"], r["detail"]["status"], r["detail"].get("asked_kind"), r["detail"].get("asked_for")) for r in rows]
+    assert said == [("GET", "/profiles/{id}", 404, "profile", str(closed["id"])), ("GET", "/items/{id}/download", 404, "item", str(item["id"])),
                     ("GET", "/users", 403, None, None), ("POST", "/users", 403, None, None),
-                    ("PATCH", "/users/{id}", 403, "user", analyst.user.id), ("POST", "/profiles/{id}/notes", 403, "profile", closed["id"])]
+                    ("PATCH", "/users/{id}", 403, "user", str(analyst.user.id)), ("POST", "/profiles/{id}/notes", 403, "profile", str(closed["id"]))]
+    assert all(r["object_id"] is None for r in rows), "a refusal is not an event in the custody of the thing asked for"
+    assert owner.get(f"/items/{item['id']}").json()["custody"] == [] or "ACCESS_REFUSED" not in str(owner.get(f"/items/{item['id']}").json()["custody"])
     assert all(r["detail"]["address"] == "testclient" and r["detail"]["session"] == str(analyst.user.session_id) for r in rows)
     assert "secret" not in str(rows) and "hidden words" not in str(rows) and "me@example.test" not in str(rows), "what was sent is never kept"
 
@@ -77,6 +79,8 @@ def test_a_stranger_and_a_forged_cookie_leave_rows_and_the_portals_own_probe_doe
         assert value(conn, "SELECT count(*) FROM ledger WHERE seq > %s AND detail->>'route' = '/auth/me'", (start,)) == 0
     assert [(r["actor_name"], r["actor_id"], r["object_id"], r["detail"]["reason"]) for r in rows] == [
         ("not signed in", None, None, "no session"), ("not signed in", None, None, "unknown session cookie")]
+    error(forged.get("/ledger/state"), 401)
+    error(browser().get(f"/items/{uuid.uuid4()}/image", headers={"If-None-Match": "x"}), 404)
     assert "forged-" not in str(rows)
 
     ended = browser()
@@ -84,8 +88,8 @@ def test_a_stranger_and_a_forged_cookie_leave_rows_and_the_portals_own_probe_doe
         conn.execute("UPDATE session SET revoked_at = now() WHERE id = %s", (ended.user.session_id,))
     error(ended.get(f"/profiles/{target}"), 401)
     with tx() as conn:
-        row = one(conn, "SELECT * FROM ledger WHERE action = 'ACCESS_REFUSED' AND object_id = %s", (ended.user.id,))
-    assert row["actor_id"] is None and row["object_type"] == "user" and row["detail"]["reason"] == "session ended"
+        row = one(conn, "SELECT * FROM ledger WHERE action = 'ACCESS_REFUSED' AND detail->>'of_account' = %s", (str(ended.user.id),))
+    assert row["actor_id"] is None and row["object_id"] is None and row["detail"]["reason"] == "session ended"
     assert row["detail"]["session"] == str(ended.user.session_id), "an old cookie names its account, and nobody as the one who used it"
 
 
@@ -314,7 +318,7 @@ def test_the_administrators_hear_of_what_matters_without_reading_the_log(tx, wat
         for action in ("ITEM_TRASHED", "ITEM_TRASHED", "ITEM_PURGED", "ITEM_RULED_OUT"):
             ledger.record(conn, robin.user, action, "item", item["id"], p["id"], was="SEALED" if action == "ITEM_RULED_OUT" else "LINKED")
         for _ in range(4):
-            ledger.record(conn, robin.user, "ACCESS_REFUSED", "profile", uuid.uuid4(), status=404)
+            ledger.record(conn, robin.user, "ACCESS_REFUSED", status=404, asked_kind="profile", asked_for=str(uuid.uuid4()))
         ledger.record(conn, quiet.user, "ITEM_DOWNLOADED", "item", item["id"], p["id"])
         ledger.record(conn, ledger.CLI, "LEDGER_VERIFIED", intact=False, rows=3, problems=1)
     audit.watch()

@@ -119,7 +119,7 @@ def test_a_second_administrator_cannot_demote_switch_off_or_reset_the_master_or_
     assert rows[chief.user.id]["role"] == "ADMIN" and rows[chief.user.id]["is_active"] and rows[chief.user.id]["is_master"]
     assert rows[second.user.id]["clearance"] == "AMBER" and rows[second.user.id]["sections"] == [] and rows[third.user.id]["is_active"]
     refused = rows_of(tx, second.user, "ACCESS_REFUSED")
-    assert {(r["detail"]["route"], r["object_id"]) for r in refused} >= {("/users/{id}", chief.user.id), ("/users/{id}/reset", chief.user.id)}, \
+    assert {(r["detail"]["route"], r["detail"]["asked_for"]) for r in refused} >= {("/users/{id}", str(chief.user.id)), ("/users/{id}/reset", str(chief.user.id))}, \
         "each try is in the log"
 
     # Another administrator may raise a colleague, and everybody hears of it.
