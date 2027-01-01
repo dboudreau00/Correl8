@@ -41,6 +41,7 @@ import {
 } from './core'
 import './style.css'
 import { Registry, CreateProfile } from './Registry'
+import { AddToProfile } from './Money'
 import { Profile } from './Profile'
 import { Intake, useIntake } from './Intake'
 import { excerpt, ItemDrawer, Line, uncounted, Undoing } from './Items'
@@ -322,19 +323,47 @@ function Results({
         'Identifiers',
         identifiers.flatMap((a) => [
           <div className="hitid" key={a.type + a.norm}>
-            <Identifier a={{ ...a, value: a.norm }} copyOption={copyOption()} />
+            <Identifier
+              a={{ ...a, value: a.norm, belongs_to: a.profiles.length ? '' : a.marked[0]?.belongs_to }}
+              copyOption={copyOption()}
+            />
             <small>
               {[
+                a.unsure && 'Could be this',
                 a.items > 0 && 'In ' + a.items + (a.items === 1 ? ' item' : ' items'),
-                !a.profiles.length && 'Not on any profile',
+                a.payments.length > 0 && 'In a payment',
+                !a.profiles.length && !a.marked.length && !a.payments.length && 'Not on any profile',
               ]
                 .filter(Boolean)
                 .join(' · ')}
             </small>
           </div>,
           ...a.profiles.map((p) => option(<code>{p.display_name}</code>, urlFor(p))),
-          ...(!a.profiles.length && write
-            ? [option('Create actor', undefined, () => change({ new: 'actor', identifier: a.value }))]
+          ...a.marked.map((m) =>
+            option(
+              <>
+                <code>{m.profile.display_name}</code>
+                <small>{'Says it belongs to ' + m.belongs_to}</small>
+              </>,
+              urlFor(m.profile) + '?tab=accounts',
+            ),
+          ),
+          ...a.payments.map((x) =>
+            option(
+              <>
+                <code>{x.profile.display_name}</code>
+                <small>Payment</small>
+              </>,
+              urlFor(x.profile) + '?tab=money',
+            ),
+          ),
+          ...(!a.profiles.length && !a.marked.length && !a.payments.length && write
+            ? [
+                option('Create actor', undefined, () => change({ new: 'actor', identifier: a.value })),
+                option('Add to an existing profile', undefined, () =>
+                  change({ new: 'identifier', identifier: a.type + ' ' + a.value }),
+                ),
+              ]
             : []),
         ]),
       )}
@@ -969,6 +998,7 @@ function Frame() {
           />
         </Routes>
       </main>
+      {write && params.new === 'identifier' && <AddToProfile />}
       {write && ['actor', 'group'].includes(params.new) && (
         <CreateProfile kind={params.new === 'actor' ? 'INDIVIDUAL' : 'GROUP'} />
       )}

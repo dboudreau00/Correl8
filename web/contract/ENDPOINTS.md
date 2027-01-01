@@ -35,7 +35,7 @@ code, `POST /auth/confirm`, then repeat the request.
 | GET | `/profiles` | `kind, q, status, work_state, role, language, tag, platform, motivation, group, owner, confidence` (at or above), `min_completeness, active_since, sort` (`updated`, `name`, `last_seen`, `completeness`; prefix `-` to reverse). Sorting or filtering by completeness is refused above 10,000 matches | `Page<ProfileCard>` |
 | GET | `/profiles.csv` | the same filters | CSV |
 | GET | `/profiles/similar` | `name, kind` | `ProfileCard[]`, for the check while typing a new name |
-| POST | `/profiles` | `{kind, display_name, subject_basis, classification, visibility?, aliases?, roles?, languages?, identifiers?: {type, value}[], force?}` | `{id}`. 409 `duplicate` unless `force` |
+| POST | `/profiles` | `{kind, display_name, subject_basis, classification, visibility?, aliases?, roles?, languages?, identifiers?: {type, value, held_by?, holder?}[], force?}` | `{id}`. 409 `duplicate` unless `force` |
 | GET | `/profiles/{id}` | | `ProfilePage` |
 | PATCH | `/profiles/{id}` | any of `display_name, summary, subject_basis, status, roles, languages, tags, classification, visibility, owner_id, avatar_item_id, first_seen, last_seen` | 204 |
 | GET | `/profiles/{id}/avatar` | | image |
@@ -43,11 +43,16 @@ code, `POST /auth/confirm`, then repeat the request.
 | GET | `/profiles/{id}/timeline` | | `TimelineEntry[]`, newest first |
 | GET | `/profiles/{id}/network` | `depth` 1 or 2 | `Network` |
 | GET | `/profiles/{id}/history` | `limit, offset` | `Page<LedgerRow>` |
-| GET | `/profiles/{id}/export.csv` | `table`: `identifiers, claims, evidence, timeline, relationships` | CSV |
+| GET | `/profiles/{id}/export.csv` | `table`: `identifiers, claims, evidence, timeline, relationships, payments, indicators` (what a detection tool can match on, each row with a defanged value and its TLP label) | CSV |
 | GET, PUT | `/profiles/{id}/access` | `{people: {user_id, can_write}[]}` | `{people: (PersonRef & {can_write})[]}` |
 | POST, DELETE | `/profiles/{id}/aliases`, `/aliases/{id}` | `{value, note?}` | `Alias` |
-| POST | `/profiles/{id}/accounts` | `{type, value, platform?, control?, first_seen?, last_seen?, note?, item_id?}` | `Account`. 400 when the value cannot be that type |
-| PATCH, DELETE | `/accounts/{id}` | `{platform?, control?, first_seen?, last_seen?, note?}` | |
+| POST | `/profiles/{id}/accounts` | `{type, value, platform?, control?, first_seen?, last_seen?, note?, item_id?, held_by?, holder?, cluster?}` | `Account`. 400 when the value cannot be that type, or its checksum is wrong. 409 when it is there as somebody else's than `held_by` says. A `WALLET` has its chain in front: `Cardano:addr1...` |
+| POST | `/profiles/{id}/accounts/paste` | `{text, accounts: {type, value, held_by?, holder?}[], cluster?, relevance?, reason?}` | `{item: {id, title, state}, added, changed, unchanged}`. Keeps the text as an item they rest on, and accepts it when `relevance` and `reason` are given. All of them or none |
+| PATCH, DELETE | `/accounts/{id}` | `{platform?, control?, first_seen?, last_seen?, note?, held_by?, holder?, cluster?}` | Saying that it is somebody else's marks the reports that said otherwise superseded |
+| PUT | `/profiles/{id}/clusters` | `{cluster, account_ids}` | `Account[]`, all of the profile's. An empty `cluster` takes the label off |
+| POST | `/profiles/{id}/payments` | `{sender, receiver, amount?, asset?, chain?, txid?, paid_at?, precision?, note?, classification?, item_ids?, text?, relevance?, reason?}`. An end is `{type?, value, held_by?, holder?}` or null | `Payment`. With `held_by` the profile keeps whose the end is. `text` is kept as an item it rests on. 409 when it is on record already, or when it belongs on a profile that fewer people may open |
+| POST | `/profiles/{id}/payments/read` | `{text}` | `PaymentDraft`. Nothing is kept |
+| PATCH, DELETE | `/payments/{id}` | the same fields without `text` | `Payment`, 204 |
 | POST | `/profiles/{id}/accounts/reviewed` | | 204 |
 | POST, DELETE | `/profiles/{id}/notes`, `/notes/{id}` | `{body}` | `Note` |
 | POST | `/profiles/{id}/tasks` | `{title, due?, assignee_id?}` | `Task` |
@@ -88,8 +93,8 @@ code, `POST /auth/confirm`, then repeat the request.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/profiles/{id}/claims` | `{section, label, value, stance?, key_judgement?, valid_from?, valid_to?, item_ids?}` | `Claim`, ungraded |
-| PATCH | `/claims/{id}` | `{label?, value?, stance?, key_judgement?, contradiction_note?}` | rewording clears the grade |
+| POST | `/profiles/{id}/claims` | `{section, label, value, stance?, key_judgement?, valid_from?, valid_to?, item_ids?, techniques?}` | `Claim`, ungraded. `techniques` are ATT&CK ids, for `CAPABILITY` only |
+| PATCH | `/claims/{id}` | `{label?, value?, stance?, key_judgement?, contradiction_note?, techniques?}` | rewording clears the grade, and so do other techniques |
 | POST | `/claims/{id}/grade` | `{confidence, reliability, credibility, basis, rationale}` | `Claim`. 409 above the cap, with reasons |
 | PUT, DELETE | `/claims/{id}/items/{item_id}` | `{role, note?}` | `Claim` |
 | POST | `/claims/{id}/review` | | `Claim`. By a reviewer who did not grade it |

@@ -14,7 +14,7 @@
   <thead><tr><th style="width:8mm">No.</th><th>Statement</th><th style="width:22mm">Confidence</th>{% if reasons %}<th style="width:38%">Why</th>{% else %}<th style="width:30%">Basis</th>{% endif %}<th style="width:20mm">Evidence</th></tr></thead>
   {% for c in rows %}
   <tr><td>{{ numbers[c.id] }}</td>
-    <td><b>{{ c.label }}</b><br><span class="pre">{{ c.value }}</span>{% if c.stance %}<br><span class="small">{{ word("stance", c.stance) }}</span>{% endif %}</td>
+    <td><b>{{ c.label }}</b><br><span class="pre">{{ c.value }}</span>{% if c.techniques | default([]) %}<br><span class="small">ATT&amp;CK {{ c.techniques | join(", ") }}</span>{% endif %}{% if c.stance %}<br><span class="small">{{ word("stance", c.stance) }}</span>{% endif %}</td>
     <td class="grade">{{ grade(c) }}</td>
     <td>{% if reasons %}<span class="pre">{{ c.rationale or "No reason is recorded." }}</span>
       {% if c.basis %}<br><span class="small">{{ word("basis", c.basis) }}</span>{% endif %}

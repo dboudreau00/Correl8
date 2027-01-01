@@ -59,7 +59,7 @@ which the backend serves at `/`. The contract is shared with the backend: change
 **Top bar.** `--topbar` high and always visible. The search field takes the remaining width, up to 720 px. `/` and Ctrl/⌘+K focus it.
 
 - From two characters, wait 200 ms, then open a panel grouped Actors, Groups, Events, Evidence, with "See all 34" links to `/search?q=`. Show `match` as the reason for each hit.
-- If the text holds identifiers, or several lines are pasted, put **Identifiers** first: each one normalised, marked strong or weak, with the profiles that already hold it, or "Not on any profile" and a Create actor button.
+- If the text holds identifiers, or several lines are pasted, put **Identifiers** first: each one normalised, marked strong or weak, with the profiles that already hold it, or "Not on any profile" with Create actor and Add to an existing profile. One that a profile marks as somebody else's says whose it is, and one that can be several things says "Could be this".
 - Up and Down move, Enter opens, Escape closes and returns focus. Use the ARIA combobox pattern.
 - **New** offers Actor, Group, Event, and Evidence on the open profile. **Bell** opens the alerts panel. **User menu**: name, role, clearance, theme, change password, sign out.
 
@@ -140,7 +140,8 @@ The heart of the product.
 | **Overview** | Summary (edit in place). Key judgements first, then the other claims by section. Each claim: label, value, confidence, stance when set, and flags for "Nothing supports this yet", "Contradicted", "Stale", "Could be raised". Add a claim by typing a label and value and pressing Enter: no grade is asked for. Side column: identifiers, groups, tasks, notes |
 | **Timeline** | One line of time, newest first, grouped by month. Filter by entry kind. Day-only entries show no clock time |
 | **Evidence** | All items with filters by state and kind. Dump matches sit under their dump. Pinned first |
-| **Accounts** | Identifiers grouped strong then weak. `shared_with` is shown as "Also on bit_lathe" with Compare. "Mark accounts as reviewed" |
+| **Accounts** | Identifiers grouped strong, weak, and belonging to others, which say whose they are. `shared_with` is shown as "Also on bit_lathe" with Compare. "Mark accounts as reviewed". Paste identifiers, Label a set, Copy all and the two exports above the list, with a filter for the labels. See below |
+| **Money** | Payments, newest first: amount, time in UTC, who is at each end, the transaction, and what it rests on. One that nothing accepted supports is dashed and reads "Does not count yet" |
 | **Groups** | For an actor: memberships with role and dates, then other ties, hostile ones apart. For a group: roster by role with dates, brand history, rivals. Network chart above. Import button. Suggested ties are dashed with Accept and Remove |
 | **Writing** | Typing signature. See below |
 | **Behaviour** | Indicators by dimension, each with an Observed or Inferred label, its excerpts as dated quotes, and "Evidence against" given equal weight. The add form will not submit under three excerpts and a counter-evidence line. State once: "Observations, not a diagnosis" |
@@ -153,7 +154,13 @@ The heart of the product.
 
 **Writing tab.** Show how much text there is against the minimum. Habits as a plain list with real examples, activity hours as a 24-bar strip in UTC, and comparisons as a **band in words, never a percentage**. Beside every result print the calibration in a sentence: "When two different people were compared, this band came up 3 times in 200." If `calibration` is null or `synthetic`, say "Not measured on real accounts yet". `INSUFFICIENT_TEXT` is a normal answer, not an error.
 
-**Network chart.** Force layout in SVG. Solid lines asserted, dashed suggested, hostile ties marked with a cross-stroke as well as colour. Hollow nodes have no profile. Click selects and shows the tie's label, dates and confidence; double-click opens the profile. Give the same content as a table for keyboard and screen reader users. Clusters are a faint outline labelled "Suggested cluster" with the explanation. Fit to view past 60 nodes and show labels on hover only.
+**Network chart.** Force layout in SVG. Solid lines asserted, dashed suggested, hostile ties marked with a cross-stroke as well as colour. An arrow is money, with the sum beside it, and a wallet two profiles hold is a dashed line. Lines between the same two lie side by side. Hollow nodes have no profile. Click selects and shows the tie's label, dates and confidence; double-click opens the profile. Give the same content as a table for keyboard and screen reader users. Clusters are a faint outline labelled "Suggested cluster" with the explanation. Fit to view past 60 nodes and show labels on hover only.
+
+**Whose is it?** is asked wherever an identifier is added: their own, an exchange's, a mixer's, a payment service's, another person's or somebody else's, with a name where it is known. What the
+words around a pasted value say is filled in and can be changed. One that is not their own is never called strong or weak: it reads "Belongs to Example Exchange, an exchange".
+
+**Record payment** starts with one box to paste into. What is read fills the fields, and each end says at once who holds it. An address nobody holds can be given a holder there. The pasted text
+can be kept as evidence and judged in the same step. A transaction that is on record already is pointed out before anything is saved.
 
 ### Item drawer, `?item=:id`
 State and actions at the top; the question "Is this about this actor?" with its answer; content; "Used by" claims; identifiers found, each with "Add to profile"; details (source, hashes, size, lock date); custody log.

@@ -117,6 +117,9 @@ export interface ProfileCard extends ProfileRef {
 
 export interface Alias { id: string; value: string; note: string }
 
+/** Whose an identifier on a profile is. ACTOR: their own. Everything else is somebody's the actor only dealt with. */
+export type HeldBy = "ACTOR" | "EXCHANGE" | "MIXER" | "PAYMENT_SERVICE" | "PERSON" | "OTHER";
+
 export interface Account {
   id: string; type: string; type_label: string; platform: string;
   value: string;                      // as observed
@@ -124,8 +127,37 @@ export interface Account {
   strong: boolean;
   control: "CLAIMED" | "OBSERVED" | "CONFIRMED";
   first_seen: string | null; last_seen: string | null; note: string; item_id: string | null;
-  shared_with: ProfileRef[];          // other profiles holding the same identifier
+  held_by: HeldBy; holder: string;    // `strong` is never true of one that is not their own, and it is shared with nobody
+  belongs_to: string;                 // in words, such as "Example Exchange, an exchange". Empty for their own
+  cluster: string;                    // a label somebody gave to a set of them
+  shared_with: ProfileRef[];          // other profiles holding the same identifier as their own
 }
+
+/** One end of a payment. `profiles` hold it as their own, and `belongs_to` says whose it is where a profile marks it as somebody else's. */
+export interface PaymentEnd {
+  type: string; type_label: string; value: string; norm: string; profiles: ProfileRef[];
+  held_by: HeldBy | null; holder: string; belongs_to: string;
+}
+/** Value that moved between two identifiers. Either end may be on no profile. It counts once an accepted item supports it. */
+export interface Payment {
+  id: string; sender: PaymentEnd | null; receiver: PaymentEnd | null;       // at least one of the two
+  direction: "OUT" | "IN" | "WITHIN" | null;                                // from this profile's side
+  amount: string | null;              // as a string, so that no digit is lost
+  asset: string; chain: string; txid: string | null;
+  paid_at: string | null; precision: "TIME" | "DAY";
+  note: string; classification: Tlp; counts: boolean;
+  recorded_on: ProfileRef;            // the profile it rests on the evidence of
+  items: { id: string; title: string; kind: ItemKind; state: ItemState }[];  // those this reader may open
+  can_write: boolean; created_by: PersonRef; created_at: string;
+}
+/** POST /profiles/{id}/payments/read. What a pasted text says of one payment, to fill the form. Nothing is kept. */
+export interface PaymentDraft {
+  sender: (PaymentEnd & { suggested: SuggestedHolder | null }) | null; receiver: (PaymentEnd & { suggested: SuggestedHolder | null }) | null;
+  amount: string | null; asset: string; chain: string; txid: string | null; paid_at: string | null; precision: "TIME" | "DAY";
+  notes: string[]; recorded: { id: string; profile: ProfileRef }[];          // payments with that transaction id already
+}
+/** What the words around a pasted value say about whose it is. Offered, never taken for granted. */
+export interface SuggestedHolder { held_by: HeldBy; holder: string }
 
 export interface ItemCard {
   id: string; profile_id: string; parent_id: string | null; kind: ItemKind; state: ItemState;
@@ -184,6 +216,7 @@ export interface Claim {
   has_open_contradiction: boolean; contradiction_note: string | null;
   stale: boolean; last_reviewed_at: string;
   observed_at: string | null; valid_from: string | null; valid_to: string | null; classification: Tlp;
+  techniques: string[];               // ATT&CK ids, T1566 or T1566.001. CAPABILITY only
   items: ClaimItem[]; hidden_items: number;   // items above this reader's clearance: show the number only
   created_at: string;
 }
@@ -207,7 +240,7 @@ export interface Gate {
   tab: ProfileTab; can_override: boolean;
 }
 export type ProfileTab =
-  | "overview" | "branding" | "timeline" | "evidence" | "accounts" | "groups" | "writing" | "behaviour" | "ideology"
+  | "overview" | "branding" | "timeline" | "evidence" | "accounts" | "money" | "groups" | "writing" | "behaviour" | "ideology"
   | "attribution" | "reports" | "history";
 
 export interface Assessment { section: "GROUPS" | "STYLE" | "BEHAVIOUR" | "IDEOLOGY"; assessed: boolean; reason: string; by: PersonRef; at: string }
@@ -220,7 +253,7 @@ export interface ProfilePage {
     accounts_reviewed_at: string | null; merged_into: ProfileRef | null; merges: Merge[];
     can_write: boolean; can_manage: boolean;      // manage: change owner, visibility and access, merge
   };
-  aliases: Alias[]; accounts: Account[]; items: ItemCard[]; claims: Claim[]; relationships: Relationship[];
+  aliases: Alias[]; accounts: Account[]; items: ItemCard[]; claims: Claim[]; relationships: Relationship[]; payments: Payment[];
   notes: Note[]; tasks: Task[]; assessments: Assessment[];
   gates: Gate[];                      // for an actor profile report. The "To complete" bar is the ones with ok=false
   versions: Version[]; reports: ReportRow[]; imports: { id: string; source: ImportSource; created_at: string }[];
@@ -241,14 +274,15 @@ export interface BrandAsset extends ItemCard {
 
 export interface TimelineEntry {
   at: string; precision: "time" | "day";
-  kind: "EVENT" | "EVIDENCE" | "ACCOUNT" | "RELATIONSHIP" | "CLAIM" | "NOTE";
+  kind: "EVENT" | "EVIDENCE" | "ACCOUNT" | "RELATIONSHIP" | "CLAIM" | "NOTE" | "PAYMENT";
   title: string; detail: string; confidence: Confidence | null; suggested: boolean;
-  ref: { type: "event" | "item" | "claim" | "relationship" | "account" | "note"; id: string };
+  ref: { type: "event" | "item" | "claim" | "relationship" | "account" | "note" | "payment"; id: string };
 }
 
 export interface Network {
   nodes: { id: string; name: string; kind: ProfileKind | null; profiled: boolean; centre: boolean }[];
-  edges: { id: string; source: string; target: string; label: string; sign: -1 | 0 | 1; suggested: boolean;
+  /** TIE: a relationship. PAYMENT: what one holder paid the other, all of it. SHARED: both hold the same identifier, always `suggested`. */
+  edges: { id: string; kind: "TIE" | "PAYMENT" | "SHARED"; source: string; target: string; label: string; sign: -1 | 0 | 1; suggested: boolean;
            confidence: Confidence | null; from: string | null; to: string | null }[];
   clusters: { ids: string[]; explanation: string }[];         // found by algorithm. Always labelled as a suggestion
 }
@@ -347,7 +381,7 @@ export interface ReportRow {
  * `fixed`: the cover with its label, the review line, the evidence register, the confidence scale and the note that this is a selection.
  */
 export type ReportPart =
-  | "SUMMARY" | "KEY_JUDGEMENTS" | "IDENTIFIERS" | "BRANDING" | "TIMELINE" | "GROUPS" | "CAPABILITY" | "STYLE" | "ATTRIBUTION" | "GAPS"   // STANDARD: on
+  | "SUMMARY" | "KEY_JUDGEMENTS" | "IDENTIFIERS" | "BRANDING" | "TIMELINE" | "PAYMENTS" | "GROUPS" | "CAPABILITY" | "STYLE" | "ATTRIBUTION" | "GAPS"   // STANDARD: on
   | "BEHAVIOUR" | "IDEOLOGY" | "IDENTITY" | "REASONING" | "NOTES" | "SOURCES" | "IMAGE_DETAILS" | "REJECTED" | "CUSTODY";           // EXTRA: off
 /** GET /versions/{id}/report-options */
 export interface ReportOptions {
@@ -389,7 +423,14 @@ export interface SearchHits {
   totals: { actors: number; groups: number; events: number; items: number };
 }
 /** POST /search/identifiers for pasted text of any length. */
-export interface IdentifierHit { type: string; type_label: string; value: string; norm: string; strong: boolean; profiles: ProfileRef[]; items: number }
+export interface IdentifierHit {
+  type: string; type_label: string; value: string; norm: string; strong: boolean; profiles: ProfileRef[]; items: number;
+  /** 64 digits that nothing names: one hit for each thing they can be, the likeliest first. Ask which before keeping any. */
+  unsure: boolean;
+  marked: { held_by: HeldBy; holder: string; belongs_to: string; profile: ProfileRef }[];      // profiles that say it is somebody else's
+  payments: { id: string; profile: ProfileRef }[];                                             // for a transaction id
+  suggested: SuggestedHolder | null;
+}
 
 /** `other`: a second profile to compare with. `item_id`: the evidence it is about. Null for what this reader may not open. */
 export interface Alert { id: string; kind: string; message: string; profile: ProfileRef | null; other: ProfileRef | null; item_id: string | null; at: string; read: boolean }

@@ -44,6 +44,7 @@ import { Claims } from './Claims'
 import { Gates, later, notAssessed, ReportActions, ProfileReports, Submit } from './Reports'
 import { Groups } from './Groups'
 import { Writing, Behaviour, Ideology, Attribution } from './Analysis'
+import { AccountTools, Money, typed, Whose } from './Money'
 type Props = { a: T.ProfilePage }
 function ledgerSummary(d: T.LedgerRow['detail']) {
   const words = (value: unknown) =>
@@ -162,7 +163,9 @@ function Timeline({ a }: Props) {
                     <div>
                       <div className="row">
                         <small>{label('timeline', r.kind)}</small>
-                        {r.suggested && <small>Suggested</small>}
+                        {r.suggested && (
+                          <small>{r.kind === 'PAYMENT' ? 'Does not count yet' : 'Suggested'}</small>
+                        )}
                         {r.ref.type === 'item' ? (
                           <ItemLink i={{ id: r.ref.id, title: r.title }} />
                         ) : r.ref.type === 'event' ? (
@@ -195,7 +198,8 @@ function Timeline({ a }: Props) {
   )
 }
 function AddAccount({ a, step }: Props & { step?: string }) {
-  const { meta } = useSession()
+  const { meta } = useSession(),
+    [type, choose] = useState('')
   return (
     a.profile.can_write && (
       <Popup title="Add identifier" label="Add" step={step}>
@@ -203,11 +207,11 @@ function AddAccount({ a, step }: Props & { step?: string }) {
           <Form
             label="Add identifier"
             done={close}
-            save={(v) => request('/profiles/' + a.profile.id + '/accounts', filled(v))}
+            save={(v) => request('/profiles/' + a.profile.id + '/accounts', filled(typed(v)))}
           >
             <label>
               Type
-              <select name="type" required>
+              <select name="type" required value={type} onChange={(e) => choose(e.target.value)}>
                 <option value="">Choose type</option>
                 {meta.identifier_types.map((t) => (
                   <option key={t.key} value={t.key}>
@@ -216,10 +220,17 @@ function AddAccount({ a, step }: Props & { step?: string }) {
                 ))}
               </select>
             </label>
+            {type === 'WALLET' && (
+              <label>
+                Chain
+                <input required name="chain" maxLength={30} pattern="[^\s\d_:][^:]*" placeholder="Cardano" />
+              </label>
+            )}
             <label>
               Value
               <input required name="value" className="mono" />
             </label>
+            <Whose />
             <label>
               Platform
               <input name="platform" />
@@ -230,7 +241,7 @@ function AddAccount({ a, step }: Props & { step?: string }) {
     )
   )
 }
-function EditAccount({ x }: { x: T.Account }) {
+function EditAccount({ x, clusters }: { x: T.Account; clusters: string[] }) {
   const path = '/accounts/' + x.id
   return (
     <>
@@ -252,7 +263,17 @@ function EditAccount({ x }: { x: T.Account }) {
               Platform
               <input name="platform" defaultValue={x.platform} />
             </label>
-            <Choice group="control" title="Whose is it?" initial={x.control} />
+            <Whose initial={x} />
+            <Choice group="control" title="How is that known?" initial={x.control} />
+            <label>
+              Cluster
+              <input name="cluster" defaultValue={x.cluster} maxLength={80} list={'clusters ' + x.id} />
+              <datalist id={'clusters ' + x.id}>
+                {clusters.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </label>
             <div className="grid">
               <label>
                 First seen
@@ -319,9 +340,14 @@ function Names({ a }: Props) {
     </Panel>
   )
 }
+const shelves = ['Strong identifiers', 'Weak identifiers', 'Belonging to others']
+const shelf = (x: T.Account) => (x.held_by !== 'ACTOR' ? 2 : x.strong ? 0 : 1)
 function Accounts({ a }: Props) {
   const p = a.profile,
-    { label } = useSession()
+    { label } = useSession(),
+    [cluster, pick] = useState(''),
+    clusters = [...new Set(a.accounts.map((x) => x.cluster).filter(Boolean))].sort(),
+    shown = a.accounts.filter((x) => !cluster || x.cluster === cluster)
   return (
     <div className="stack">
       <div className="row">
@@ -337,18 +363,19 @@ function Accounts({ a }: Props) {
           {p.accounts_reviewed_at ? 'Reviewed ' + date(p.accounts_reviewed_at) : 'Not reviewed yet'}
         </small>
       </div>
-      {[true, false].map((strong) => (
-        <Panel
-          title={strong ? 'Strong identifiers' : 'Weak identifiers'}
-          key={String(strong)}
-          action={strong && <AddAccount a={a} step="primary_identifier" />}
-        >
-          {a.accounts
-            .filter((x) => x.strong === strong)
+      <AccountTools a={a} shown={shown} clusters={clusters} cluster={cluster} pick={pick} />
+      {shelves.map((title, n) => (
+        <Panel title={title} key={title} action={n === 0 && <AddAccount a={a} step="primary_identifier" />}>
+          {shown
+            .filter((x) => shelf(x) === n)
             .map((x) => (
               <div className="line" key={x.id}>
                 <div className="grow">
-                  <small>{[x.platform, label('control', x.control)].filter(Boolean).join(' · ')}</small>
+                  <small>
+                    {[x.platform, label('control', x.control), x.cluster && 'Cluster ' + x.cluster]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </small>
                   <Identifier a={x} />
                   {(x.first_seen || x.last_seen) && (
                     <small>
@@ -363,10 +390,10 @@ function Accounts({ a }: Props) {
                     </div>
                   ))}
                 </div>
-                {p.can_write && <EditAccount x={x} />}
+                {p.can_write && <EditAccount x={x} clusters={clusters} />}
               </div>
             ))}
-          {!a.accounts.some((x) => x.strong === strong) && <Empty>No identifiers</Empty>}
+          {!shown.some((x) => shelf(x) === n) && <Empty>No identifiers</Empty>}
         </Panel>
       ))}
       <Names a={a} />
@@ -827,6 +854,7 @@ function Workspace({ a }: Props) {
     timeline: 'Timeline',
     evidence: 'Evidence ' + a.items.length,
     accounts: 'Accounts ' + a.accounts.length,
+    money: 'Money ' + a.payments.length,
     groups: 'Groups ' + a.relationships.length,
     writing: 'Writing',
     behaviour: 'Behaviour',
@@ -839,6 +867,7 @@ function Workspace({ a }: Props) {
     overview: <Overview a={a} />,
     branding: <BrandingTab a={a} />,
     accounts: <Accounts a={a} />,
+    money: <Money a={a} />,
     timeline: <Timeline a={a} />,
     evidence: <EvidenceTab a={a} />,
     history: (

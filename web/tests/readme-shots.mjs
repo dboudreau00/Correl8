@@ -85,6 +85,8 @@ const screens = {
   grade: [a, async () => p.locator('.claim .between button').first().click()],
   network: ['/groups/' + G + '?tab=groups'],
   timeline: [a + '?tab=timeline'],
+  accounts: [a + '?tab=accounts'],
+  money: [a + '?tab=money'],
   writing: [a + '?tab=writing'],
   behaviour: [a + '?tab=behaviour'],
   attribution: [a + '?tab=attribution'],
@@ -104,7 +106,7 @@ const screens = {
     async () =>
       p
         .getByRole('combobox', { name: 'Search' })
-        .fill('Seen today: vexmarrow@jabber.example.test paying bc1qexampleexampleexampleexample'),
+        .fill('Seen today: vexmarrow@jabber.example.test paying bc1q6k3ac2llejfx0dd4fk7lpjg7rszdefws62ja02'),
   ],
   activity: ['/activity', async () => button(/integrity/i).click()],
   health: ['/settings?tab=health'],

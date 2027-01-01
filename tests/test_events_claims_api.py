@@ -12,7 +12,7 @@ from correl8.db import one, value
 GRADE = {"confidence": "MODERATE", "reliability": "B", "credibility": "2", "rationale": "Two captured threads say so."}
 CLAIM = {"id", "section", "label", "value", "stance", "key_judgement", "confidence", "reliability", "credibility", "basis", "rationale",
          "graded_by", "graded_at", "second_review", "cap", "cap_reasons", "to_raise", "may_raise", "lowered_from", "lowered_reason",
-         "has_open_contradiction", "contradiction_note", "stale", "last_reviewed_at", "observed_at", "valid_from", "valid_to",
+         "has_open_contradiction", "contradiction_note", "stale", "last_reviewed_at", "observed_at", "valid_from", "valid_to", "techniques",
          "classification", "items", "hidden_items", "created_at"}
 
 

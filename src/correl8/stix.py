@@ -4,6 +4,10 @@ Two traps drive the details. OpenCTI takes an actor's identity from its lower-ca
 called "admin" become one record: a common or shared name is sent with one of its identifiers. And it files an actor
 without `x_opencti_type` as a group. RED and AMBER+STRICT never leave, nor does a real identity, a behaviour profile or
 a possible. Every object carries Correl8 as its origin, and ids follow from ours, so a second export updates the first.
+
+What can be matched on a network or a disk also leaves as an indicator with a pattern. An identifier that belongs to somebody
+else says so, and is tied to the actor as something used and not as theirs. STIX has no object for a transaction id or an
+invoice: a payment carries its transaction id as a reference, and one that stands alone is counted in the report.
 """
 from __future__ import annotations
 
@@ -11,8 +15,9 @@ import datetime as dt
 import json
 import uuid
 
+from correl8 import indicators, ownership, payments
 from correl8.accounts import TLP
-from correl8.identifiers import COMMON_HANDLES, handle
+from correl8.identifiers import COMMON_HANDLES, HASHES, handle
 from correl8.jsonutil import plain
 from correl8.vocab import LABELS
 
@@ -28,6 +33,8 @@ _NETWORK = {"IPV4": "ipv4-addr", "IPV6": "ipv6-addr", "DOMAIN": "domain-name", "
             "URL": "url", "SOCIAL_URL": "url"}
 _ACCOUNT = {"TELEGRAM_ID": "telegram", "TELEGRAM_USER": "telegram", "DISCORD_ID": "discord", "SKYPE_ID": "skype", "JABBER": "jabber",
             "TOX_PK": "tox", "MATRIX_MXID": "matrix", "SIGNAL_ACI": "signal", "THREEMA_ID": "threema", "WIRE_HANDLE": "wire"}
+#: Neither an account nor anything else STIX knows.
+_NO_OBJECT = {"TXID", "LN_INVOICE"}
 _LOGINS = {"TELEGRAM_USER", "JABBER", "MATRIX_MXID", "SKYPE_ID", "WIRE_HANDLE"}
 
 
@@ -69,10 +76,11 @@ def actor_name(content: dict) -> str | None:
     name = _clean(p["display_name"])
     if handle(name) not in COMMON_HANDLES and not p["name_shared"]:
         return name
-    for a in content["accounts"]:             # strong ones come first
+    theirs = [a for a in content["accounts"] if a.get("held_by", ownership.OWN) == ownership.OWN]
+    for a in theirs:                          # strong ones come first
         if TLP.index(a["classification"]) <= TLP.index(TOP) and handle(a["value"]) != handle(name):
             return f"{name} ({_clean(a['platform'] or a['type_label'])} {_clean(a['norm'])[:24]})"
-    for a in content["accounts"]:             # the same handle on a named forum is enough
+    for a in theirs:                          # the same handle on a named forum is enough
         if a["platform"] and TLP.index(a["classification"]) <= TLP.index(TOP):
             return f"{name} ({_clean(a['platform'])})"
     return None
@@ -84,9 +92,19 @@ def _marking(label: str) -> dict:
             "definition_type": "tlp", "name": f"TLP:{word.upper()}", "definition": {"tlp": word}}
 
 
+def _pattern(a: dict) -> str | None:
+    """What a detection tool looks for, in STIX's own pattern language. None for what is no indicator."""
+    value = a["norm"].replace("\\", "\\\\").replace("'", "\\'")
+    if a["type"] in HASHES:
+        return f"[file:hashes.'{HASHES[a['type']]}' = '{value}']"
+    return f"[{_NETWORK[a['type']]}:value = '{value}']" if a["type"] in indicators.NETWORK else None
+
+
 def _observable(a: dict) -> dict:
     if a["type"] in _NETWORK:
         kind, said = _NETWORK[a["type"]], {"value": a["norm"]}
+    elif a["type"] in HASHES:
+        kind, said = "file", {"hashes": {HASHES[a["type"]]: a["norm"]}}
     else:
         kind = "user-account"
         said = {"account_type": _ACCOUNT.get(a["type"], a["type"].lower().replace("_", "-")),
@@ -138,13 +156,42 @@ def bundle(version: dict, content: dict) -> bytes:
             objects.append(o)
         return o["id"]
 
+    def observed(a: dict, label: str) -> str:
+        labels.add(label)
+        return add(_observable(a) | {"object_marking_refs": [_marking(label)["id"]]})
+
+    spare = 0
     for a in content["accounts"]:
-        o = _observable(a)
-        labels.add(a["classification"])
-        add(o | {"object_marking_refs": [_marking(a["classification"])["id"]]})
+        whose = ownership.belongs(a.get("held_by", ownership.OWN), _clean(a.get("holder", "")))
+        if a["type"] in _NO_OBJECT:
+            spare += 1
+            continue
+        ref = observed(a, a["classification"])
         add(thing("relationship", a["classification"], _id("relationship", p["id"], "account", a["id"]), p["created_at"], a["id"],
-                  relationship_type="related-to", source_ref=actor["id"], target_ref=o["id"],
-                  description=LABELS["control"][a["control"]]))
+                  relationship_type="related-to", source_ref=actor["id"], target_ref=ref,
+                  description=f"Not the actor's own. It belongs to {whose}." if whose else LABELS["control"][a["control"]]))
+        if pattern := _pattern(a):
+            seen_at = _time(a["first_seen"]) if a["first_seen"] else made
+            found = add(thing("indicator", a["classification"], _id("indicator", a["id"]), p["created_at"], a["id"], name=_clean(a["norm"]),
+                              description=f"{a['type_label']} recorded with this actor." + (f" It belongs to {whose}, not to the actor." if whose else ""),
+                              indicator_types=["unknown" if whose else "attribution"], pattern=pattern, pattern_type="stix", pattern_version="2.1",
+                              valid_from=seen_at))
+            add(thing("relationship", a["classification"], _id("relationship", p["id"], "indicator", a["id"]), p["created_at"], a["id"],
+                      relationship_type="related-to" if whose else "indicates", source_ref=found, target_ref=actor["id"],
+                      description=f"Used by the actor, and belongs to {whose}." if whose else None))
+    for x in content["payments"] or ():
+        if x["sender"] is None or x["receiver"] is None or {x["sender"]["type"], x["receiver"]["type"]} & _NO_OBJECT:
+            spare += 1
+            continue
+        ends = [observed(x[side], x["classification"]) for side in ("sender", "receiver")]
+        said = [f"Paid {payments.how_much(x)}{' on ' + x['chain'] if x['chain'] else ''}.", x["note"],
+                *(f"The {side} belongs to {ownership.belongs(x[side]['held_by'], x[side]['holder'])}." for side in ("sender", "receiver") if x[side]["held_by"])]
+        o = thing("relationship", x["classification"], _id("relationship", "payment", x["id"]), x["created_at"], x["id"], relationship_type="related-to",
+                  source_ref=ends[0], target_ref=ends[1], description=_clean(" ".join(s for s in said if s)), start_time=_time(x["paid_at"]) if x["paid_at"] else None)
+        if x["txid"]:
+            o["external_references"] = [*o["external_references"], {"source_name": "transaction", "external_id": x["txid"],
+                                                                    **({"description": _clean(x["chain"])} if x["chain"] else {})}]
+        add(o)
     unsafe = set()
     for r in content["relationships"]:
         other = r["other"]
@@ -167,10 +214,17 @@ def bundle(version: dict, content: dict) -> bytes:
                   content=_clean(f"{c['value']}\n\nWhy: {c['rationale']}\nSource {c['reliability']}, information {c['credibility']}. "
                                  f"{LABELS['basis'][c['basis']]}."),
                   object_refs=[actor["id"]], confidence=sure[c["id"]]))
+        for t in c.get("techniques", ()):
+            # Named by its id, because the catalogue is not here. OpenCTI and others know it by the reference. The id is public.
+            technique = add(thing("attack-pattern", "CLEAR", _id("attack-pattern", t), tool["created"], t, name=t, external_references=[
+                {"source_name": "mitre-attack", "external_id": t, "url": indicators.technique_url(t)}]))
+            add(thing("relationship", c["classification"], _id("relationship", c["id"], "uses", t), c["created_at"], c["id"], relationship_type="uses",
+                      source_ref=actor["id"], target_ref=technique, description=_clean(f"{c['label']}: {c['value']}")[:1000], confidence=sure[c["id"]]))
     add(thing("report", content["classification"], _id("report", version["id"]), made, version["id"],
               name=f"{name}, version {version['number']}", report_types=["threat-actor"], published=made,
               description=f"Made by Correl8 under policy {content['policy']['version']}." + (
-                  f" Ties to {len(unsafe)} profile{'' if len(unsafe) == 1 else 's'} were left out, because others share the name." if unsafe else ""),
+                  f" Ties to {len(unsafe)} profile{'' if len(unsafe) == 1 else 's'} were left out, because others share the name." if unsafe else "") + (
+                  f" Left out, because STIX has no object for them: {spare} of its transaction ids, invoices and payments without both ends." if spare else ""),
               object_refs=[o["id"] for o in objects]))
     everything = [tool, *(_marking(label) for label in sorted(labels, key=TLP.index)), *objects]
     return json.dumps({"type": "bundle", "id": _id("bundle", version["id"], *content["sections"]), "objects": everything},

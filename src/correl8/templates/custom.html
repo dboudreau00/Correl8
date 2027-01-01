@@ -67,7 +67,7 @@
 <p><b>Why this is a subject:</b> <span class="pre">{{ p.subject_basis }}</span></p></div>
 {% endif %}
 {% for key, print in (("KEY_JUDGEMENTS", say.key_judgements), ("IDENTIFIERS", say.identity), ("BRANDING", say.branding), ("TIMELINE", say.timeline),
-                      ("GROUPS", say.ties), ("CAPABILITY", say.capability), ("STYLE", say.writing)) if key in has %}
+                      ("PAYMENTS", say.payments), ("GROUPS", say.ties), ("CAPABILITY", say.capability), ("STYLE", say.writing)) if key in has %}
 <div id="{{ key }}">{{ print() }}</div>
 {% endfor %}
 {% if "BEHAVIOUR" in has or "IDEOLOGY" in has %}<div id="CONDUCT">{{ say.conduct() }}</div>{% endif %}

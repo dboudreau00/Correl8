@@ -27,6 +27,7 @@ class New(Body):
     valid_from: dt.date | None = None
     valid_to: dt.date | None = None
     item_ids: list[UUID] = Field([], max_length=200)
+    techniques: list[str] = Field([], max_length=50)
 
 
 class Change(Body):
@@ -35,6 +36,7 @@ class Change(Body):
     stance: Stance | None = None
     key_judgement: bool | None = None
     contradiction_note: str | None = Field(None, max_length=4000)
+    techniques: list[str] | None = Field(None, max_length=50)
 
 
 class Grade(Body):

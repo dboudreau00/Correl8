@@ -23,6 +23,11 @@ Shared shapes are in `views.py`, the words for codes in `vocab.py`.
 | `items.py` | `add_file(conn, user, profile_id, received, *, kind, media_type, filename, **fields) -> dict` (item row), `add_text(conn, user, profile_id, *, title, body, **fields) -> dict`, `add_generated(conn, user, profile_id, *, title, body, origin, derived) -> dict` (an ANALYSIS item, LINKED), `cards(conn, user, where, params, page) -> Page`, `open_item(conn, user, id, write=False) -> dict`, `detail(conn, user, id) -> ItemDetail`, `verify(conn, actor, item) -> bool` (re-hashes the stored file; on a mismatch marks it, tells the owner and admins), `edit(conn, user, id, fields)` (a new `kind` takes away what the last reading made and queues another), `move(conn, user, id, profile_id, reason) -> {item, lowered, identifiers_removed}`, `processing(conn, user, id)` (not recorded) |
 | `events.py` | `cards(conn, user, *, profile_id=None, q=None, limit=5) -> list[EventCard]`, `for_profile(conn, user, profile_id)` for the timeline, CRUD, `recheck(conn, actor, item_ids)` which clears the grade of an event that lost its support |
 | `groups.py` | `for_profile(conn, user, profile_id) -> list[Relationship]`, `brief(conn, user, ids) -> {id: {"groups": [...], "member_count": n}}` for ProfileCard, `add`, `change`, `remove`, `network(conn, user, id, depth) -> Network` |
+| `ownership.py` | Whose an identifier is. `belongs(held_by, holder) -> str` in words, `marked(conn, user, pairs) -> {(type, norm): [...]}` for readable profiles that say one is somebody else's, `hint(text, value)` for what the words around it say. `views.holders` gives only those who hold one as their own |
+| `payments.py` | `for_profile(conn, user, profile_id) -> list[Payment]`, `read(conn, user, profile_id, text) -> PaymentDraft`, `add`, `change`, `remove`, `links(conn, user, ids)` for the network, `frozen` and `moved` for versions, `unsupported`, `let_go` and `follow` when evidence goes |
+| `paste.py` | `accounts(conn, user, profile_id, text=, accounts=, ...)`: many identifiers at once, resting on the text they came from |
+| `indicators.py` | `techniques(list) -> list` checked ATT&CK ids, `table` for the indicators CSV, `defanged(type, value)` |
+| `checksums.py` | Whether a wallet address adds up. Used by `identifiers.make` |
 | `imports.py` | `start`, `read`, `decide`, `apply`, `discard` |
 | `gates.py` | `evaluate(conn, profile_id, purpose, *, user=None, include_identity=False) -> list[Gate]`, `rehash(conn, ids)` and `rehashed(conn, user, rows)` (hash first, record last), `completeness(conn, ids) -> {id: int}` (cheap: no re-hashing, one query per gate at most, for lists of 200) |
 | `versions.py` | `outdated(...)`: the one test of whether a frozen version may still be approved or made into an output. It compares all that the version says with what the profile says now. `waiting_for(conn, user) -> list[Version]`, `for_profile(conn, user, id) -> list[Version]`, `submit`, `detail`, `review` |
@@ -35,7 +40,7 @@ Shared shapes are in `views.py`, the words for codes in `vocab.py`.
 | `search.py` | `everything(conn, user, q) -> SearchHits`, `identifiers(conn, user, text) -> list[IdentifierHit]` |
 | `capture.py`, `upkeep.py` | link capture, the daily job, `health(conn) -> list` for Settings |
 | `backup.py`, `backup_set.py`, `restore.py` | `backup.run(folder=None, *, reread=False) -> dict`, `backup.verify(folder=None) -> Checked`, `backup.serve()` (the service), `backup.watch(up_for)` for the worker, `backup.health_last(conn)` and `health_check(conn)`. `restore.restore(folder, *, keep_storage=False) -> dict`, into an empty installation only. Every table is in a backup without being named anywhere, if the application's role may read it, and so is every file a `blob` row names. Anything kept **only** in storage has to be added to `backup._catalogue` and `restore._anchors`. [Why it is so](design/backup.md) |
-| `claims.py` | `supersede(conn, actor, *, claim_ids, item_ids, event_ids, profile_id, why)` marks every report whose version holds any of these. `lock_reach(...)` takes the locks that needs, before the first ledger row |
+| `claims.py` | `supersede(conn, actor, *, claim_ids, item_ids, event_ids, profile_id, why)` marks every report whose version holds any of these. `other_ids` are payments and identifiers. `lock_reach(...)` takes the locks that needs, before the first ledger row |
 | `alerts.py` | `shared_identifier(conn, profile_id, type_, norm, label, classification, *, item_id=None, imported=False)`; alerts are worded again at each reading, for that reader, and `shared_words` and `branding_words` give `{message, other, item_id}` |
 | `access.py` | `VISIBLE`, `ACCOUNT_SEEN`: the SQL conditions for a profile and for an identifier |
 
@@ -45,6 +50,8 @@ Profiles by id, then items, then claims, then the ledger last. Nothing slow (sto
 
 ## Rules that are easy to miss
 
+- `account.strong` means "points at this actor". It is false for everything that belongs to somebody else, whatever its type, and the database holds that. Ask for it wherever two profiles are linked or an
+  actor is told apart, and for `held_by = 'ACTOR'` wherever weak identifiers count as well.
 - After any change to an item's state, seal or origin group, in the same transaction: `claims.recheck(conn, actor, claim_ids, why)` and
   `events.recheck(conn, actor, [item_id])`. Taking support away also ends a claim's second review.
 - Every read, change or export of evidence writes a ledger row in the same transaction. Opening a profile page or an item is a read.

@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from types import SimpleNamespace
 
-from correl8 import access, ledger, views
+from correl8 import access, ledger, ownership, payments, views
 from correl8 import identifiers as ids
 from correl8.accounts import User
 from correl8.db import Conn, all_rows
@@ -17,10 +18,12 @@ _KEY = re.compile(r"(?m)^[ \t]*([0-9A-Fa-f]{64})[ \t\r]*$")
 
 
 def _extracted(text: str) -> list[ids.Found]:
-    # A bare 64-character key on its own line may be Tox, and is offered as that before anything else, as
-    # `identifiers.guess` does for a single value.
-    keys = [tox for m in _KEY.finditer(text) if (tox := ids.make("TOX_PK", m[1]))]
-    return list({(f.type, f.norm): f for f in [*keys, *ids.extract(text)]}.values())
+    # 64 digits that nothing names are offered as each thing they can be, and the person says which. Alone on a line that
+    # includes a Tox key, which comes first, as `identifiers.guess` has it for a single value.
+    found = [r for f in ids.extract(text) for r in ids.readings(f)]
+    named = {f.norm for f in found if f.sure}
+    keys = [replace(tox, sure=False) for m in _KEY.finditer(text) if (tox := ids.make("TOX_PK", m[1])) and not {tox.norm, tox.norm.lower()} & named]
+    return list({(f.type, f.norm): f for f in [*keys, *found]}.values())
 
 
 def _listed(conn: Conn, user: User, text: str, known: list[ids.Found]) -> list[ids.Found]:
@@ -41,6 +44,8 @@ def _hits(conn: Conn, user: User, text: str) -> list[dict]:
     found += [f for f in _listed(conn, user, text, found) if (f.type, f.norm) not in seen]
     if not found:
         return []
+    places = {f.value: text.find(f.value) for f in found}
+    found.sort(key=lambda f: places[f.value] if places[f.value] >= 0 else len(text))        # as the reader of the text meets them
     pairs = [(f.type, f.norm) for f in found]
     holders = views.holders(conn, user, pairs)
     counts = {(r["type"], r["norm"]): r["n"] for r in all_rows(conn, f"""
@@ -49,8 +54,15 @@ def _hits(conn: Conn, user: User, text: str) -> list[dict]:
           JOIN profile p ON p.id = i.profile_id
          WHERE i.purged_at IS NULL AND i.classification <= %(clearance)s::tlp AND p.merged_into_id IS NULL AND {access.VISIBLE}
          GROUP BY w.type, w.norm""", access.params(user, t=[p[0] for p in pairs], n=[p[1] for p in pairs]))}
-    return [{"type": f.type, "type_label": views.type_label(f.type), "value": f.value, "norm": f.norm, "strong": f.strong,
-             "profiles": holders[f.type, f.norm], "items": counts.get((f.type, f.norm), 0)} for f in found]
+    marks, paid = ownership.marked(conn, user, pairs), payments.naming(conn, user, [f.norm for f in found if f.type == "TXID"])
+    out = [{"type": f.type, "type_label": views.type_label(f.type), "value": f.value, "norm": f.norm, "strong": f.strong,
+            "profiles": holders[f.type, f.norm], "items": counts.get((f.type, f.norm), 0), "unsure": not f.sure, "marked": marks[f.type, f.norm],
+            "payments": paid.get(f.norm, []) if f.type == "TXID" else [],
+            "suggested": None if holders[f.type, f.norm] or marks[f.type, f.norm] else ownership.hint(text, f.value)} for f in found]
+    # What is on record as one of the things it can be is that.
+    settled = {h["norm"].lower() for h in out if h["unsure"] and (h["profiles"] or h["marked"] or h["payments"])}
+    return [h | ({"unsure": False} if h["norm"].lower() in settled else {}) for h in out
+            if not (h["unsure"] and h["norm"].lower() in settled and not (h["profiles"] or h["marked"] or h["payments"]))]
 
 
 def identifiers(conn: Conn, user: User, text: str) -> list[dict]:

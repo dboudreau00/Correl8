@@ -84,6 +84,10 @@ Things the code or the contract assumes that the project map does not spell out.
 - **Self-review** opens 24 hours after submission (`review.self_review_after_hours`) and prints "Not independently reviewed" on the report.
 - **A reviewer must be cleared for everything in the version** or they cannot approve it.
 - **STIX and OpenCTI.** An actor's ID in OpenCTI comes from its lower-cased name and type alone, so two different people named "admin" merge. Export a distinguishing name such as `admin (forum-a)`, refuse a stop-listed handle on its own (`identifiers.COMMON_HANDLES`), and always set `x_opencti_type`: without it, an individual is stored as a group. Confidence maps to 15, 50 and 85. RED and AMBER+STRICT are never exported.
+- **An identifier on a profile may be somebody else's** (migration `0025`): an exchange's, a mixer's, another person's. It is kept and labelled, and never strong, so it ties nobody to anybody.
+- **The ends of a payment are identifiers, not profiles.** Who holds them is worked out for each reader, so a payment never gives a closed profile away, and is never hidden because of one.
+- **A payment has no grade.** It counts while an accepted item supports it. Whose the wallets are is what gets doubted, and that is said on the profiles.
+- **Addresses are checked** by the checksum of their format, in Bitcoin, Tron, Monero and mixed-case Ethereum too. Addresses in tests and demonstrations have to add up: `tests/wallets.py` makes them.
 - **CSV cells** starting with `=`, `+`, `-`, `@`, tab or carriage return are neutralised.
 - **Typing signature:** character n-grams, function words, punctuation, casing and layout slips, scored against a background of unrelated writers with random feature subsets (the "impostors" method). Compare like languages only. Bands come from a calibration run. Made-up test writers prove the code and not the method, so mark that calibration `synthetic`.
 - **Sign-in and wrong codes** must commit their failure count, so raise the refusal after the transaction ends, not inside it. `accounts.count_bad_code` needs its own transaction.
