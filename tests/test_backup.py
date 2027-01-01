@@ -324,6 +324,27 @@ def test_no_backup_is_made_under_the_wrong_key(made, folder, another_key):
     assert [r.name for r in good] == [made.made["run"]] and not bad
 
 
+def test_after_a_key_rotation_old_and_new_backups_open_with_their_own_key(made, folder, monkeypatch, capsys):
+    old, new = base64.b64encode(b"k" * 32).decode(), base64.b64encode(b"n" * 32).decode()
+    monkeypatch.setenv("CORREL8_KEK", new)
+    monkeypatch.setenv("CORREL8_KEK_ID", "k2")
+    monkeypatch.setenv("CORREL8_KEK_RETIRED", f"k1={old}")
+    config.settings.cache_clear()
+    migrate.rotate_keys(made.owner)
+    assert backup.run()["new_files"] == 0                          # the files are the same, only their keys are wrapped anew
+    for run in folder.glob("*/runs/*"):
+        assert not backup.verify(run.name).problems                # by its name in the list
+    monkeypatch.delenv("CORREL8_KEK_RETIRED")
+    config.settings.cache_clear()
+    assert not backup.verify().problems
+    assert "called k1, which is not here" in backup.verify(made.made["run"]).problems[0]
+    assert cli.main(["backup", "list"]) == 0
+    newer, older = capsys.readouterr().out.splitlines()
+    assert "opens with the key k2" in newer and "NEEDS ANOTHER KEY, key k1" in older
+    with pytest.raises(Refused, match="no backup"):
+        backup.verify("2001-01-01T000000Z")
+
+
 # -- damage ---------------------------------------------------------------------------------------------------
 
 def flip(path: Path):
@@ -610,6 +631,27 @@ def test_a_restore_only_goes_into_an_empty_installation(made, installs, folder):
         conn.execute("SELECT 1")
         with pytest.raises(Refused, match="connected to the database"):
             back(folder, third)
+
+
+@pytest.mark.parametrize("when", ["_files", "_schema"])
+def test_what_is_entered_while_the_backup_is_checked_is_not_lost(made, installs, folder, monkeypatch, when):
+    """Somebody starts the application on the new machine before the restore is through."""
+    other = installs()
+    real = getattr(restore, when)
+
+    def busy(*a):
+        with other.tx() as conn:
+            if not value(conn, "SELECT 1 FROM app_user LIMIT 1"):
+                make.user(conn, name="Came First")
+        return real(*a)
+    monkeypatch.setattr(restore, when, busy)
+    if when == "_schema":                                          # a schema newer than the backup's would be made anew
+        with other.tx(owner=True) as conn:
+            conn.execute("INSERT INTO schema_migration (name, sha256) VALUES ('9999_later.sql', 'x')")
+    with pytest.raises(Refused, match="already holds data"):
+        back(folder, other)
+    with other.tx() as conn:
+        assert value(conn, "SELECT name FROM app_user") == "Came First"
 
 
 def test_a_restore_that_was_stopped_can_be_run_again(made, installs, folder, monkeypatch):

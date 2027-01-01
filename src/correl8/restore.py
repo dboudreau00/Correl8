@@ -19,7 +19,7 @@ from correl8 import migrate as schema
 from correl8.backup import SLACK, many, size_words
 from correl8.backup_set import DATABASE, Checked, Run
 from correl8.config import owner_database_url, settings
-from correl8.db import Conn, one, value
+from correl8.db import Conn, all_rows, one, value
 from correl8.errors import conflict
 
 #: If one of these has a row, somebody has used the installation.
@@ -102,10 +102,11 @@ def _storage(run: Run, checked: Checked, keep: bool) -> dict[tuple[str, str], li
 
 def _schema(owner_url: str, app_url: str, wanted: dict[str, str]) -> None:
     """The tables as they were when the backup was made. What is newer is applied to the rows afterwards, as an update does."""
-    with psycopg.connect(owner_url) as conn:
-        made = conn.execute("SELECT to_regclass('public.schema_migration')::text").fetchone()[0]
-        have = {r[0] for r in conn.execute("SELECT name FROM schema_migration").fetchall()} if made else set()
-        if have - set(wanted):                      # empty, or `_unused` would have stopped this
+    with psycopg.connect(owner_url, row_factory=dict_row) as conn:
+        made = value(conn, "SELECT to_regclass('public.schema_migration')::text")
+        have = {r["name"] for r in all_rows(conn, "SELECT name FROM schema_migration")} if made else set()
+        if have - set(wanted):
+            _unused(conn)                           # asked again: the check of a large backup takes hours
             conn.execute("DROP SCHEMA public CASCADE")
             conn.execute("CREATE SCHEMA public")
     schema.migrate(owner_url, app_url, upto=set(wanted))
@@ -166,6 +167,8 @@ def _database(owner_url: str, run: Run, checked: Checked, files: dict, there: di
     """All of it in one transaction: an installation is restored or still empty."""
     with psycopg.connect(owner_url, row_factory=dict_row, options=backup_set.SESSION) as conn:
         conn.execute("SELECT pg_advisory_xact_lock(824002)")                # as `migrate`
+        conn.execute(sql.SQL("LOCK TABLE {} IN ACCESS EXCLUSIVE MODE").format(sql.SQL(", ").join(map(sql.Identifier, USED))))
+        _unused(conn)                                                       # somebody may have started the app meanwhile
         try:
             # The rows come as they were, and the rules they were written under are not asked again. Only the owner can do this.
             conn.execute("SET LOCAL session_replication_role = replica")

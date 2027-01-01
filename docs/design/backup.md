@@ -31,7 +31,7 @@ hash), loads the rows, checks that every table gives back exactly the rows that 
 ## What is stored and who can read it
 
 `CORREL8_KEK` and `.env` are never in it. The database is encrypted under a key of its own for each run, wrapped with `CORREL8_KEK`. Stored files keep the encryption they have.
-Without the key a thief learns how many files there are, their sizes, when backups were made and how long the ledger is. No name, case, hash of an original, or file name.
+Without the key a thief learns how many files there are, their sizes, when backups were made, which version made them and how long the ledger is. No name, case, file name or hash of an original.
 
 **On the host** the folder belongs to uid 10001 (Correl8's user), and the group of the person who installed may read it (mode 2750), when that group is theirs alone; otherwise
 mode 700. Finding I5: an off-site copy should not need sudo, and that person already holds the key in `.env`, so reading the ciphertext adds nothing. They cannot change or delete backups
@@ -53,7 +53,7 @@ Ledger rows: `BACKUP_SETTINGS`, `BACKUP_MADE` (run, hash of the manifest, ledger
 | The service is dead | The worker notices: after two intervals without a good backup the administrators are alerted |
 | `CORREL8_KEK` was changed by mistake | The run fails at once. Otherwise good old backups would be thinned out by ones nobody can open |
 | A file is gone from storage | If an earlier run has it, it stays in the backup. If not, the run says which, marks the exhibit, and is shown as incomplete |
-| A backup file rots on disk | Once a week the newest run is read from end to end and every file opened. What does not match is copied again |
+| A backup file rots on disk | Once a week the newest run is read from end to end and every file opened. What does not match is copied again by the next run, which also mends the older runs that share the file |
 | Somebody edits a backup | The seal on the manifest, the hashes, and the file encryption do not fit. Without the key, `verify` compares the manifest with the live ledger |
 | An old backup is passed off as the newest | The restore says what day it is from and which row the ledger ends at. It cannot know of later ones |
 | Two installations share the folder | Each has its own subfolder |
@@ -62,7 +62,7 @@ Ledger rows: `BACKUP_SETTINGS`, `BACKUP_MADE` (run, hash of the manifest, ledger
 ## Restore
 
 Only into an empty installation: no rows in the database, and nothing in storage that this backup does not name. (A restore that stopped half way can therefore be run again.)
-It checks the whole backup first: seal, hashes, every file opened with the key. It puts the files back with their lock dates, reads each one back, loads the database in one
+It checks the whole backup first: seal, hashes, every file opened with the key. It asks again whether the installation is empty before it changes the database. It puts the files back with their lock dates, reads each one back, loads the database in one
 transaction, gives unfinished jobs back to the queue, ends all sessions, and checks the ledger against its anchors. Anything that does not fit is listed and the command fails.
 A lock date that has passed cannot be set again and is counted. Storage gives a locked copy a new version number. The blob guard is not loosened for that: the number is set while the rows are loaded,
 by the owner, and each file gets a `FILE_RESTORED` row.

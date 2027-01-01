@@ -20,6 +20,10 @@ vulnerability". If that button is missing, open an issue that says only that you
 - The service holds the storage server's root credential unless you give it a narrower one. The object lock holds against it. Unsealed files do not
   have that protection.
 - The ledger is compared with copies in locked storage that are made once a day. Rows cut from the end since the last copy are not noticed.
+- **Backups** are encrypted under `CORREL8_KEK`, and the key is never in them. Whoever can write to the backup folder can still delete them, so keep a
+  copy elsewhere. Material deleted from Correl8 stays in older backups until they are thinned out.
+- A restore is recorded in locked storage and in the ledger, and every check of the ledger names it. Somebody who holds the storage credential and the
+  database owner's password can forge one. They cannot hide it: look into any restore you do not know of.
 - **MinIO.** The release in the compose files has known holes: CVE-2026-41145 and CVE-2026-40344 (objects written without the secret key) and
   CVE-2025-62506 (a restricted account gaining rights). For the first no fixed open-source release is named. The compose files do not publish its port and give it a random access key. Never make port 9000 reachable from outside that network, and do
   not share the server with anything else. Another S3 server with a real object lock in compliance mode can take its place.

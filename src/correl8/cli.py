@@ -290,7 +290,7 @@ def _arguments() -> argparse.ArgumentParser:
     add(group, "run", backup_run, "make a backup now").add_argument(
         "--full", action="store_true", help="also read every file copied before, and copy again what is damaged")
     add(group, "verify", backup_verify, "read a backup from end to end").add_argument(
-        "folder", nargs="?", help="a backup folder or one backup in it (default: the newest in this installation's own folder)")
+        "folder", nargs="?", help="a backup folder, or one backup by its folder or its name in the list (default: the newest of this installation)")
     add(group, "list", backup_list, "list the backups in a folder").add_argument("folder", nargs="?")
     add(group, "status", backup_status, "say when the last backup and the last check were, and how they went")
     add(group, "service", backup_service, "make backups on the schedule in .env")

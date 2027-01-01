@@ -39,13 +39,13 @@ CORREL8_KEK=<base64 of 32 random bytes>     # losing it loses every file
 CORREL8_BASE_URL=http://localhost:8080
 ```
 
-Optional: `CORREL8_KEK_ID`, `CORREL8_KEK_RETIRED`, `CORREL8_S3_SECURE`, `CORREL8_BUCKET_PREFIX`, `CORREL8_MAX_UPLOAD_MB`, `CORREL8_SANDBOX` (`process` or `spool`), `CORREL8_ALLOW_WEAK_SANDBOX`, `CORREL8_SPOOL_DIR`, `CORREL8_INLINE_WORKER`, `CORREL8_CAPTURE_PROXY`, `CORREL8_TRUSTED_PROXIES`.
+Optional: `CORREL8_KEK_ID`, `CORREL8_KEK_RETIRED`, `CORREL8_S3_SECURE`, `CORREL8_BUCKET_PREFIX`, `CORREL8_MAX_UPLOAD_MB`, `CORREL8_SANDBOX` (`process` or `spool`), `CORREL8_ALLOW_WEAK_SANDBOX`, `CORREL8_SPOOL_DIR`, `CORREL8_INLINE_WORKER`, `CORREL8_CAPTURE_PROXY`, `CORREL8_TRUSTED_PROXIES`, `CORREL8_BACKUP_DIR`, `CORREL8_BACKUP_EVERY_HOURS`, `CORREL8_BACKUP_KEEP`.
 
 ## What is left
 
 1. Calibrate the typing signature on real accounts, English and Russian apart, and write the measured rates down.
 2. Try link capture behind the exit it will really use.
-3. Restore from a backup once: the database, the three buckets and `CORREL8_KEK` belong together.
+3. Copy the backup folder to a second place, and restore from that copy once (`./install.sh --restore`). CI does it at every change; your disk, your key and your people are not in CI.
 4. The application uses the storage server's root credential. Give it one of its own that can write, read and lock, and nothing else.
 5. MinIO's community builds are archived. Move to a maintained store with object lock, and run `tests/test_storage.py` against it.
 6. Counsel on profiling a named person, and on who may receive a report that names one (`docs/PROJECT-MAP.md`, section 16).

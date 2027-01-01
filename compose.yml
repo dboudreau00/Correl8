@@ -133,7 +133,7 @@ services:
     environment:
       <<: *env
       CORREL8_BACKUP_DIR: ${CORREL8_BACKUP_DIR:+/backup}
-    volumes: ["${CORREL8_BACKUP_DIR:-no-backups}:/backup:z"]
+    volumes: ["${CORREL8_BACKUP_DIR:-no-backups}:/backup${CORREL8_BACKUP_DIR:+:z}"]
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:

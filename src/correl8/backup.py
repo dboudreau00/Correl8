@@ -395,7 +395,7 @@ def verify(folder: str | Path | None = None, *, url: str | None = None) -> Check
     try:
         url = url or settings().database_url
         with _alone(url) as guard:
-            found = backup_set.find(Path(folder) if folder else _own(guard, folder_of(None)))
+            found = backup_set.find(_named(guard, folder))
             checked = backup_set.check(found, tick=alive)
             _compare(guard, checked)
             return checked
@@ -414,6 +414,14 @@ def _own(conn: Conn, folder: Path) -> Path:
     if first is None:
         raise Refused(409, "There is nothing to back up yet: the ledger is empty.", code="empty")
     return folder / first.hex()[:12]
+
+
+def _named(conn: Conn, given: str | Path | None) -> Path:
+    """A folder, or the name of one of this installation's own backups as `backup list` shows it, or nothing for the newest of them."""
+    if given and (Path(given).exists() or not settings().backup_dir):
+        return Path(given)
+    own = _own(conn, folder_of(None))
+    return own / "runs" / given if given and (own / "runs" / given).is_dir() else Path(given or own)
 
 
 def _compare(guard: Conn, checked: Checked) -> None:

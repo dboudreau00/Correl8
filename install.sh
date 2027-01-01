@@ -553,6 +553,7 @@ backup_plan() {
   if [ "$((10#$every))" -eq 1 ]; then every=hour; else every="$every hours"; fi
   printf 'every %s, %s copies kept' "$every" "${keep:-14}"
 }
+backup_folder() { local folder; folder=$(env_get CORREL8_BACKUP_DIR); printf '%s' "${folder:-none}"; }
 backups_on() { case $(backup_plan) in OFF*) return 1 ;; esac; }
 
 summary() {
@@ -752,7 +753,7 @@ do_configure() {
   [ "$ACCESS" = network ] || BASE_URL=http://localhost:$PORT
   head1 "Current settings"
   say "  Address         $(env_get CORREL8_BASE_URL) (listens on $(env_get CORREL8_BIND):$(env_get CORREL8_PORT))"
-  say "  Backup folder   $(env_get CORREL8_BACKUP_DIR)"
+  say "  Backup folder   $(backup_folder)"
   say "  Backups         $(backup_plan)"
   say "  Key confirmed   $(env_get CORREL8_KEY_CONFIRMED)"
   if [ "$INTERACTIVE" = 1 ]; then
@@ -805,7 +806,7 @@ do_status() {
   say ""
   say "Address         $(open_url) (listens on $BIND:$PORT)"
   say "Installed from  $DIR"
-  say "Backup folder   $(env_get CORREL8_BACKUP_DIR)"
+  say "Backup folder   $(backup_folder)"
   say "Backups         $(backup_plan)"
   if backups_on; then
     compose exec -T backup correl8 backup status </dev/null 2>/dev/null || say "                Look into that: cd '$DIR' && docker compose logs --tail 50 backup"
