@@ -4,17 +4,20 @@ import type * as T from '../contract/types'
 import {
   Action,
   Download,
-  Choice,
   Data,
   date,
   Empty,
+  failure,
   filled,
   Form,
   Heading,
   Paged,
   Panel,
   Popup,
+  type Problem,
+  problemOf,
   ProfileLink,
+  refresh,
   request,
   SearchBox,
   type Slot,
@@ -25,12 +28,15 @@ import {
   urlFor,
   useParamsState,
   useSession,
+  type Values,
 } from './core'
 import { ClaimRow } from './Claims'
 import { bad } from './Items'
 import { CustomReport, WorkingCopy } from './ReportBuilder'
 // The review comes after submitting, so it is the one thing that cannot be finished before it.
 export const later = (g: T.Gate) => g.key === 'reviewed'
+// Every claim can be graded on the overview, whatever section it is in.
+export const tabOf = (g: T.Gate) => (['claims_graded', 'contradictions'].includes(g.key) ? 'overview' : g.tab)
 export function Gates({
   gates,
   children,
@@ -70,15 +76,32 @@ export function Gates({
 const sectionGate = { GROUPS: 'groups', STYLE: 'typing_signature', BEHAVIOUR: 'behaviour', IDEOLOGY: 'ideology' }
 export const notAssessed = (a: T.ProfilePage) =>
   a.assessments.filter((s) => !s.assessed).map((s) => sectionGate[s.section])
-export function Submit({ a, label: words = 'Submit', primary }: { a: T.ProfilePage; label?: string; primary?: boolean }) {
+// Many teams have everything read twice. Who asked for that last time most likely wants it again.
+const fourEyes = {
+  get: () => localStorage.review === 'true',
+  set: (on: boolean) => void (localStorage.review = String(on)),
+}
+export function Submit({
+  a,
+  label: words = 'Submit',
+  primary,
+  step,
+}: {
+  a: T.ProfilePage
+  label?: string
+  primary?: boolean
+  step?: string
+}) {
   const [purpose, set] = useState('ACTOR'),
     [identity, include] = useState(false),
+    [review, ask] = useState(fourEyes.get),
+    [same, repeat] = useState<Values>({}),
     root = '/profiles/' + a.profile.id,
     nav = useNavigate(),
     { label } = useSession()
   return (
     a.profile.can_write && (
-      <Popup label={words} title="Submit" primary={primary}>
+      <Popup label={words} title="Submit" primary={primary} step={step}>
         {(close) => (
           <>
             <label>
@@ -99,9 +122,13 @@ export function Submit({ a, label: words = 'Submit', primary }: { a: T.ProfilePa
             )}
             {identity && <p className="warning">A named person needs an independent reviewer.</p>}
             <Data<T.Gate[]> path={root + '/gates?purpose=' + purpose + '&include_identity=' + identity}>
-              {(gates) => (
+              {(gates) => {
+                const asked = gates.some(later),
+                  // What was not assessed may well have one reason. A requirement that is not met never shares it.
+                  open = gates.filter((g) => !g.ok && g.can_override && g.requirement === 'or_reason')
+                return (
                 <Form
-                  label={gates.some(later) ? 'Submit for review' : 'Submit version'}
+                  label={asked || review ? 'Submit for review' : 'Submit version'}
                   disabled={gates.some((g) => !g.ok && !g.can_override && !later(g))}
                   done={close}
                   save={async (v) => {
@@ -109,6 +136,7 @@ export function Submit({ a, label: words = 'Submit', primary }: { a: T.ProfilePa
                       purpose,
                       include_identity: identity,
                       overrides: Object.entries(filled(v)).map(([gate, reason]) => ({ gate, reason })),
+                      ...(!asked && review && { request_review: true }),
                     })
                     nav('/versions/' + version.id)
                   }}
@@ -122,7 +150,14 @@ export function Submit({ a, label: words = 'Submit', primary }: { a: T.ProfilePa
                         className="text"
                         onClick={() => {
                           close()
-                          nav(urlFor(a.profile) + '?tab=' + g.tab + (g.key === 'sealed_exhibit' ? '&state=LINKED' : ''))
+                          nav(
+                            urlFor(a.profile) +
+                              '?tab=' +
+                              tabOf(g) +
+                              (g.key === 'sealed_exhibit' ? '&state=LINKED' : '') +
+                              '#step-' +
+                              g.key,
+                          )
                         }}
                       >
                         {g.label}
@@ -130,22 +165,64 @@ export function Submit({ a, label: words = 'Submit', primary }: { a: T.ProfilePa
                     )}
                   >
                     {(g) =>
-                      g.can_override && (
+                      g.can_override &&
+                      (!open.includes(g) ? (
                         <details>
-                          <summary>{later(g) ? 'Go without a reviewer, because...' : 'Submit without this, because...'}</summary>
+                          <summary>
+                            {later(g) ? 'Go without a reviewer, because...' : 'Submit although it is missing, because...'}
+                          </summary>
                           <label>
                             Why
                             <input name={g.key} />
                           </label>
                         </details>
-                      )
+                      ) : (
+                        <div className="stack without">
+                          <label>
+                            Submit without this, because...
+                            <input
+                              name={g.key}
+                              value={same[g.key] ?? ''}
+                              onChange={(e) => repeat({ ...same, [g.key]: e.target.value })}
+                            />
+                          </label>
+                          {!!same[g.key]?.trim() && open.some((o) => !same[o.key]?.trim()) && (
+                            <button
+                              type="button"
+                              className="text"
+                              onClick={() =>
+                                repeat({
+                                  ...Object.fromEntries(open.map((o) => [o.key, same[g.key]])),
+                                  ...filled(same),
+                                })
+                              }
+                            >
+                              Same reason for the others
+                            </button>
+                          )}
+                        </div>
+                      ))
                     }
                   </Gates>
+                  {!asked && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={review}
+                        onChange={(e) => {
+                          ask(e.target.checked)
+                          fourEyes.set(e.target.checked)
+                        }}
+                      />
+                      Ask for a second reviewer
+                    </label>
+                  )}
                   {gates.some((g) => !g.ok && g.can_override) && (
                     <small>Override reasons are printed in the report.</small>
                   )}
                 </Form>
-              )}
+                )
+              }}
             </Data>
           </>
         )}
@@ -157,27 +234,64 @@ function Generate({ v, close }: { v: T.VersionDetail; close: () => void }) {
   const { user, label } = useSession(),
     [include, set] = useState<string[]>([]),
     nav = useNavigate(),
-    types = v.can_report.filter((t) => t !== 'CUSTOM') // put together on a page of its own
+    types = v.can_report.filter((t) => t !== 'CUSTOM'), // put together on a page of its own
+    [wanted, want] = useState<string[]>(() => types.filter((t) => t === v.purpose || types.length === 1))
   return types.length ? (
     <Form
-      label="Create report"
+      label={wanted.length > 1 ? 'Create ' + wanted.length + ' reports' : 'Create report'}
+      disabled={!wanted.length}
       done={close}
       save={async (values) => {
-        await request('/versions/' + v.id + '/reports', {
-          type: values.type,
-          include,
-          include_reason: values.include_reason,
-        })
+        // One after the other. What one of them cannot be made for does not stop the next.
+        const left: { type: string; why: Problem }[] = []
+        for (const type of wanted)
+          try {
+            await request('/versions/' + v.id + '/reports', {
+              type,
+              include,
+              include_reason: values.include_reason,
+            })
+          } catch (e) {
+            left.push({ type, why: problemOf(e) })
+          }
+        if (left.length) {
+          const all = left.length === wanted.length
+          want(left.map((x) => x.type))
+          void refresh()
+          throw all && left.length === 1
+            ? left[0].why
+            : {
+                ...failure(left.length + ' of ' + wanted.length + ' could not be made'),
+                reasons: left.map(
+                  (x) => label('report', x.type) + ': ' + [x.why.message, ...x.why.reasons].join(' '),
+                ),
+              }
+        }
         nav(urlFor(v.profile) + '?tab=reports')
       }}
     >
-      <Choice
-        title="Type"
-        group="report"
-        name="type"
-        values={types}
-        initial={types.length === 1 ? types[0] : undefined}
-      />
+      <fieldset className="stack types">
+        <legend>Which reports?</legend>
+        {types.map((t) => (
+          <label key={t}>
+            <input
+              type="checkbox"
+              checked={wanted.includes(t)}
+              onChange={(e) => want(types.filter((x) => (x === t ? e.target.checked : wanted.includes(x))))}
+            />
+            {label('report', t)}
+          </label>
+        ))}
+        {v.cannot_report.map(({ type, why }) => (
+          <div key={type} className="off">
+            <label>
+              <input type="checkbox" disabled aria-describedby={'no-' + type} />
+              {label('report', type)}
+            </label>
+            <small id={'no-' + type}>{why}</small>
+          </div>
+        ))}
+      </fieldset>
       <div>
         Classification <TlpChip value={v.classification} />
       </div>
@@ -299,7 +413,7 @@ function Files({ rows, off = false }: { rows: T.ReportRow[]; off?: boolean }) {
 export function ProfileReports({ a }: { a: T.ProfilePage }) {
   return (
     <div className="stack">
-      <Panel title="Versions" action={<Submit a={a} />}>
+      <Panel title="Versions" action={<Submit a={a} step="submit" />}>
         <Versions rows={a.versions} none="No versions yet" />
       </Panel>
       <Panel title="Reports" action={a.profile.can_write && !bad(a) && <CustomReport a={a} />}>
@@ -353,6 +467,52 @@ export function Reports() {
     </>
   )
 }
+// A version is approved as a whole. That somebody else agrees with a single claim is said claim by claim, and a name that
+// nobody else has looked at is printed as such.
+function Unreviewed({ v }: { v: T.VersionDetail }) {
+  const { label } = useSession(),
+    // The author of all of them is told once why they can do nothing here.
+    one = !v.unreviewed.some((c) => c.allowed) && new Set(v.unreviewed.map((c) => c.why)).size === 1,
+    rows = v.unreviewed.map((c) => (
+      <div className="line unreviewed" key={c.id}>
+        <div className="grow">
+          <strong>{c.label}</strong> <small>{label('section', c.section)}</small>
+          <p className="pre">{c.value}</p>
+        </div>
+        {c.allowed ? (
+          <Action doIt={() => request('/claims/' + c.id + '/review', {})}>
+            Mark as reviewed<span className="hidden"> {c.label}</span>
+          </Action>
+        ) : (
+          !one && <small>{c.why}</small>
+        )}
+      </div>
+    )),
+    names = v.unreviewed.filter((c) => c.section === 'IDENTITY').length,
+    first = Math.max(names, 4)
+  return (
+    !!rows.length && (
+      <Panel
+        title={
+          v.state === 'IN_REVIEW' || v.reviews.length ? 'Not covered by approval' : 'Not reviewed by a second person'
+        }
+      >
+        <p className="sub">
+          Nobody but their author has reviewed {rows.length === 1 ? 'this claim' : 'these claims'}.
+          {names > 0 && ' A claim that names somebody is printed with that remark.'}
+          {one && ' ' + v.unreviewed[0].why}
+        </p>
+        {rows.slice(0, first)}
+        {rows.length > first && (
+          <details className="pad">
+            <summary>{rows.length - first} more</summary>
+            {rows.slice(first)}
+          </details>
+        )}
+      </Panel>
+    )
+  )
+}
 export function Review() {
   const { id } = useParams(),
     { write, label } = useSession()
@@ -385,9 +545,11 @@ export function Review() {
                 <Empty>No claims</Empty>
               )}
             </Panel>
+            <Unreviewed v={v} />
             <Panel title="Requirements">
               <div className="pad">
-                <Gates gates={v.gates} />
+                {/* What was signed past is listed once, with the reason for it. */}
+                <Gates gates={v.gates.filter((g) => g.ok || !v.overrides.some((o) => o.gate === g.key))} />
               </div>
             </Panel>
             {!!v.overrides.length && (
@@ -433,6 +595,16 @@ export function Review() {
                               request('/versions/' + v.id + '/review', { decision, note: values.note })
                             }
                           >
+                            {!i && v.unreviewed.some((c) => c.section === 'IDENTITY') && (
+                              <p className="warning">
+                                Printed as not reviewed by a second person:{' '}
+                                {v.unreviewed
+                                  .filter((c) => c.section === 'IDENTITY')
+                                  .map((c) => c.label)
+                                  .join(', ')}
+                                . Mark it as reviewed on this page if you agree with it.
+                              </p>
+                            )}
                             <label>
                               {i ? 'What has to change?' : 'Note'}
                               <textarea name="note" required={!!i} />

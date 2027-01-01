@@ -347,9 +347,11 @@ def holds(conn: Conn, what: str, id_, content: dict) -> None:
     conn.execute(f"INSERT INTO {what}_holds SELECT DISTINCT %s::uuid, id FROM labelled WHERE id = ANY(%s::uuid[])", (id_, list(labels_in(content))))
 
 
-def submit(conn: Conn, user: User, profile_id, *, purpose: str, include_identity: bool = False, overrides=()) -> dict:
+def submit(conn: Conn, user: User, profile_id, *, purpose: str, include_identity: bool = False, overrides=(),
+           request_review: bool = False) -> dict:
     """Freeze the profile as a numbered version. Refused with what is missing. Call it inside `gates.remembering`, so a
-    file that stopped matching stays marked. `overrides` are {gate, reason}."""
+    file that stopped matching stays marked. `overrides` are {gate, reason}. `request_review` has somebody else look at it where the
+    rules do not ask for that."""
     if purpose not in ("ACTOR", "ATTRIBUTION"):
         raise invalid("Submit a version as an actor profile or as an attribution report.")
     p = access.open_profile(conn, user, profile_id, write=True)
@@ -357,6 +359,8 @@ def submit(conn: Conn, user: User, profile_id, *, purpose: str, include_identity
         access.need_section(user, "IDENTITY")
     found = gates.evaluate(conn, p["id"], purpose, user=user, include_identity=include_identity)
     given = _overrides(found, overrides)
+    if request_review and "reviewed" in given:
+        raise invalid("Ask for a second reviewer, or say why you go without one. Not both.")
     missing = [f"{g['label']}: {g['detail']}" for g in found if not g["ok"] and g["key"] not in given and g["key"] != "reviewed"]
     if missing:
         raise conflict("This profile is not ready to submit.", missing)
@@ -369,14 +373,15 @@ def submit(conn: Conn, user: User, profile_id, *, purpose: str, include_identity
     content["stix_gates"] = gates.evaluate(conn, p["id"], "STIX")
     checked = gates.rehash(conn, [e["id"] for e in content["exhibits"]])
     content["files_checked"] = len(checked)
-    needs_review = any(g["key"] == "reviewed" for g in found) and "reviewed" not in given
+    needs_review = request_review or any(g["key"] == "reviewed" for g in found) and "reviewed" not in given
     v = _insert(conn, user, p, content, names_person=include_identity, needs_review=needs_review)
     for gate, reason in given.items():
         conn.execute("INSERT INTO gate_override (version_id, gate, reason, created_by) VALUES (%s, %s, %s, %s)", (v["id"], gate, reason, user.id))
     conn.execute("UPDATE profile SET work_state = %s, updated_at = now() WHERE id = %s", ("IN_REVIEW" if needs_review else "COMPLETE", p["id"]))
     gates.rehashed(conn, user, checked)
     ledger.record(conn, user, "VERSION_SUBMITTED", "version", v["id"], p["id"], number=v["number"], purpose=purpose,
-                  sha256=bytes(v["content_sha256"]).hex(), names_person=include_identity, overrides=given, files_checked=content["files_checked"])
+                  sha256=bytes(v["content_sha256"]).hex(), names_person=include_identity, overrides=given, files_checked=content["files_checked"],
+                  review_requested=request_review)
     return shaped(conn, user, [load(conn, v["id"])])[0]
 
 
@@ -700,11 +705,56 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
             (_subject_moved(conn, pid, content), "The name, status, summary or another statement about the subject itself was changed")) if changed]
 
 
+def _as_frozen(conn: Conn, rows: list[dict]) -> dict[str, dict]:
+    """{claim: the live row}, for those of these frozen claims, graded and reviewed by nobody, that still are what the version holds:
+    the same words and grade, resting on the same evidence."""
+    frozen = {c["id"]: c for c in rows if c["confidence"] and not c["second_review"]}
+    live = all_rows(conn, """SELECT c.id, c.label, c.value, c.stance, c.confidence, c.reliability, c.credibility, c.basis, c.graded_at,
+                                    c.graded_by, c.contradiction_note, c.second_review_by, u.name AS reviewer,
+                                    ARRAY(SELECT ci.role || ci.item_id::text FROM claim_item ci JOIN item i ON i.id = ci.item_id
+                                           WHERE ci.claim_id = c.id AND i.state = ANY(%s)) AS support
+                               FROM claim c LEFT JOIN app_user u ON u.id = c.second_review_by
+                              WHERE c.id = ANY(%s::uuid[]) AND c.withdrawn_at IS NULL""", (list(_ACCEPTED), list(frozen)))
+    same = ("label", "value", "stance", "confidence", "reliability", "credibility", "basis", "graded_at", "contradiction_note")
+    return {k: r for r in live for k in (str(r["id"]),)
+            if all(plain(r[f]) == frozen[k][f] for f in same) and set(r["support"]) == {i["role"] + i["id"] for i in frozen[k]["items"]}}
+
+
+def reviewed_since(conn: Conn, content: dict) -> dict[str, dict]:
+    """{claim: who reviewed it}, for claims that nobody else had looked at when the version was frozen and somebody has since. A review
+    of a claim that has changed is about other words, so it is not counted."""
+    return {k: {"id": str(r["second_review_by"]), "name": r["reviewer"]} for k, r in _as_frozen(conn, content["claims"]).items()
+            if r["second_review_by"]}
+
+
+def with_reviews(conn: Conn, content: dict) -> dict:
+    """The content as a report prints it: with the reviews its claims were given since."""
+    since = reviewed_since(conn, content)
+    return content | {"claims": [c | {"second_review": since[c["id"]]} if c["id"] in since else c for c in content["claims"]]}
+
+
+def _unreviewed(conn: Conn, user: User, content: dict, seen: dict) -> list[dict]:
+    """The graded claims, of those {id: as this reader sees it} in `seen`, that approving the version says nothing about: nobody but
+    their author has looked at them. Those that name somebody come first, then the key judgements."""
+    rows = [c for c in content["claims"] if c["id"] in seen and c["confidence"] and not c["second_review"]]
+    now = _as_frozen(conn, rows)
+
+    def why(c: dict) -> str:
+        live = now.get(c["id"])
+        if live is None:
+            return "It changed after this version was submitted. Submit a new version to have a review of it printed."
+        if live["graded_by"] == user.id:
+            return "A claim is reviewed by somebody who did not grade it."
+        return "" if user.role in ("REVIEWER", "ADMIN") else "Reviewing needs the reviewer role."
+    rows.sort(key=lambda c: (c["section"] != "IDENTITY", not c["key_judgement"]))
+    return [{k: seen[c["id"]][k] for k in ("id", "label", "value", "section")} | {"allowed": not said, "why": said} for c in rows for said in (why(c),)]
+
+
 def detail(conn: Conn, user: User, version_id) -> dict:
     """VersionDetail. What the reader may not open is named by section or counted, and nothing more."""
     from correl8 import reports
     v = open_version(conn, user, version_id)
-    content = content_of(conn, v)
+    content = with_reviews(conn, content_of(conn, v))
     level, now = TLP.index(user.clearance), labels_now(conn, labels_in(content["claims"]))
     above_me = lambda x: TLP.index(access.strictest(x["classification"], now.get(x["id"], "CLEAR"))) > level  # noqa: E731
     shut = [s for s in v["sections"] if s in access.RESTRICTED and s not in user.sections]
@@ -727,7 +777,8 @@ def detail(conn: Conn, user: User, version_id) -> dict:
     return shaped(conn, user, [v])[0] | {
         "claims": seen, "gates": [g | ({"ok": True, "detail": ""} if g["key"] == "reviewed" and done else {}) for g in content["gates"]],
         "sections": [s for s in v["sections"] if s not in shut], "withheld": withheld,
-        "can_report": reports.possible(conn, user, v, content)}
+        "can_report": (offered := reports.possible(conn, user, v, content)), "cannot_report": reports.refused(v, content, offered),
+        "unreviewed": _unreviewed(conn, user, content, {c["id"]: c for c in seen}) if v["state"] in ("IN_REVIEW", "COMPLETE") else []}
 
 
 # -- reviewing ------------------------------------------------------------------------------------------------

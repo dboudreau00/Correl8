@@ -245,6 +245,16 @@ def possible(conn: Conn, user: User, v: dict, content: dict) -> list[str]:
     return [t for t in _types_for(v) if (t != "STIX" or not stix.refusals(content)) and (t != "EVIDENCE_PACK" or plain["exhibits"])] + custom
 
 
+def refused(v: dict, content: dict, offered: list[str]) -> list[dict]:
+    """[{type, why}] of the reports that the others of this version can be made beside. `offered` is what `possible` gave: when it
+    holds no report at all, the reason is another one, and is said elsewhere."""
+    from correl8 import stix
+    if "ONE_PAGE" not in offered:
+        return []
+    why = {"STIX": " ".join(stix.refusals(content)), "EVIDENCE_PACK": "Nothing in this version rests on evidence."}
+    return [{"type": t, "why": why[t]} for t in _types_for(v) if t not in offered and t in why]
+
+
 def make(conn: Conn, user: User, version_id, *, type_: str, include=(), include_reason: str = "") -> dict:
     """Build one file from a completed version and lock it away. Call it inside `gates.remembering`."""
     from correl8 import stix
@@ -279,7 +289,7 @@ def make(conn: Conn, user: User, version_id, *, type_: str, include=(), include_
             raise conflict("This version cannot be exported as STIX.", stop)
         part = select(content, include, identity=False, top=stix.TOP, branding=False)
     else:
-        part = select(content, include, branding=type_ in _BRANDED)
+        part = select(versions.with_reviews(conn, content), include, branding=type_ in _BRANDED)
     return _store(conn, user, v, part, type_, reason if include else "")
 
 

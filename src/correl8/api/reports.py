@@ -29,6 +29,7 @@ class Submission(Body):
     purpose: Literal["ACTOR", "ATTRIBUTION"]
     include_identity: bool = False
     overrides: list[Override] = Field(default=[], max_length=20)
+    request_review: bool = False
 
 
 class Review(Body):
@@ -86,7 +87,7 @@ def missing(ctx: Signed, id: UUID, purpose: Literal["ACTOR", "ATTRIBUTION", "STI
 def submit(user: Who, id: UUID, body: Submission):
     with gates.remembering(user) as conn:
         made = versions.submit(conn, user, id, purpose=body.purpose, include_identity=body.include_identity,
-                               overrides=[o.model_dump() for o in body.overrides])
+                               overrides=[o.model_dump() for o in body.overrides], request_review=body.request_review)
     return ok(made)
 
 
