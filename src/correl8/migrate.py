@@ -7,12 +7,16 @@ from urllib.parse import unquote, urlsplit
 
 import psycopg
 from psycopg import sql
+from psycopg.rows import dict_row
 
 from correl8.config import owner_database_url, settings
 
 #: Tables the running application may add to but never alter or empty.
-APPEND_ONLY = ("ledger_anchor", "policy_version", "profile_version", "review", "gate_override", "declaration",
-               "style_calibration", "style_fingerprint", "style_comparison")
+APPEND_ONLY = ("ledger_anchor", "policy_version", "policy_text", "profile_version", "review", "gate_override",
+               "declaration", "style_calibration", "style_fingerprint", "style_comparison",
+               "style_saved", "exported_file", "version_holds", "report_holds")
+#: All of a stored file's record that the running application may change.
+BLOB_CHANGES = ("locked_until", "deleted_at", "removed_at")
 
 
 def migration_files() -> list[tuple[str, str]]:
@@ -60,5 +64,29 @@ def _grant(conn: psycopg.Connection, app_url: str) -> None:
         "REVOKE DELETE ON blob, item, claim, profile, app_user, report FROM {}",
     ):
         conn.execute(sql.SQL(statement).format(r))
+    conn.execute(sql.SQL("REVOKE UPDATE ON blob FROM {}").format(r))
+    conn.execute(sql.SQL("GRANT UPDATE ({}) ON blob TO {}").format(sql.SQL(", ").join(map(sql.Identifier, BLOB_CHANGES)), r))
     for table in APPEND_ONLY:
         conn.execute(sql.SQL("REVOKE UPDATE, DELETE ON {} FROM {}").format(sql.Identifier(table), r))
+
+
+def rotate_keys(owner_url: str | None = None) -> dict[str, int]:
+    """Put the key of every stored file, and every authenticator secret, under the key named by CORREL8_KEK_ID. Each file's
+    change is a row in the ledger. Safe to repeat. Returns how many are still under each older key."""
+    from correl8 import accounts, crypto, ledger, store
+    active = settings().kek_id
+    with psycopg.connect(owner_url or owner_database_url(), row_factory=dict_row, autocommit=True) as conn:
+        for b in conn.execute("SELECT id, wrapped_key, kek_id FROM blob WHERE kek_id <> %s AND removed_at IS NULL ORDER BY id", (active,)).fetchall():
+            with conn.transaction():
+                key = crypto.unwrap(b["wrapped_key"], b["kek_id"], store._KEY_PURPOSE)
+                wrapped, kek_id = crypto.wrap(key, store._KEY_PURPOSE)
+                conn.execute("SELECT rotate_blob_key(%s, %s, %s)", (b["id"], wrapped, kek_id))
+        with conn.transaction():
+            for u in conn.execute("SELECT id, totp_secret FROM app_user ORDER BY id FOR NO KEY UPDATE").fetchall():
+                if not bytes(u["totp_secret"]).startswith(active.encode() + b"\x00"):
+                    conn.execute("UPDATE app_user SET totp_secret = %s WHERE id = %s",
+                                 (accounts._seal_totp(accounts._open_totp(u["totp_secret"])), u["id"]))
+            ledger.record(conn, ledger.SYSTEM, "KEYS_ROTATED", to_key=active)
+        # The password of a dump that still waits to be read is under the key of the day it was given.
+        return {r["kek"]: r["n"] for r in conn.execute("""SELECT payload->>'kek' AS kek, count(*) AS n FROM job
+                                                           WHERE payload->>'kek' <> %s GROUP BY 1""", (active,))}

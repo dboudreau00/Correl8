@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import os
 from dataclasses import dataclass
 from functools import lru_cache
@@ -37,16 +38,31 @@ def _key_ring() -> tuple[str, dict[str, bytes]]:
     """The active key-encryption key, and retired ones that may still open older files."""
     active = os.environ.get("CORREL8_KEK_ID", "k1").strip()
     ring = {active: _need("CORREL8_KEK")}
-    for pair in filter(None, os.environ.get("CORREL8_KEK_RETIRED", "").split(",")):
+    for pair in filter(str.strip, os.environ.get("CORREL8_KEK_RETIRED", "").split(",")):
         kid, _, value = pair.partition("=")
-        ring[kid.strip()] = value.strip()
+        kid = kid.strip()
+        if kid in ring:
+            raise ConfigError(f"two keys are both called {kid}, so one of them would never be used. Give the new key a name of its own in "
+                              "CORREL8_KEK_ID, such as k2, and list the old one in CORREL8_KEK_RETIRED under the name it had")
+        ring[kid] = value.strip()
     out = {}
     for kid, value in ring.items():
-        raw = base64.b64decode(value, validate=True)
+        try:
+            raw = base64.b64decode(value, validate=True)
+        except binascii.Error as exc:
+            raise ConfigError(f"key {kid} is not valid base64. CORREL8_KEK holds 32 random bytes, as `correl8 setup` writes them") from exc
         if len(raw) != 32:
             raise ConfigError(f"key {kid} is {len(raw)} bytes, expected 32")
         out[kid] = raw
     return active, out
+
+
+def _sandbox() -> str:
+    """A misspelling must not quietly choose the weaker of the two."""
+    value = os.environ.get("CORREL8_SANDBOX", "process")
+    if value not in ("process", "spool"):
+        raise ConfigError(f"CORREL8_SANDBOX is {value!r}. Set it to process, or to spool to use the parser container")
+    return value
 
 
 @dataclass(frozen=True)
@@ -66,6 +82,7 @@ class Settings:
     inline_worker: bool
     capture_proxy: str
     trusted_proxies: int
+    allow_weak_sandbox: bool = False
 
     def __repr__(self) -> str:      # never print keys
         return f"Settings(base_url={self.base_url!r})"
@@ -86,11 +103,12 @@ def settings() -> Settings:
         keks=keks,
         base_url=os.environ.get("CORREL8_BASE_URL", "http://localhost:8080").rstrip("/"),
         max_upload_bytes=int(os.environ.get("CORREL8_MAX_UPLOAD_MB", "512")) * 1024 * 1024,
-        sandbox=os.environ.get("CORREL8_SANDBOX", "process"),
+        sandbox=_sandbox(),
         spool_dir=Path(os.environ.get("CORREL8_SPOOL_DIR", "spool")),
         inline_worker=_flag("CORREL8_INLINE_WORKER", True),
         capture_proxy=os.environ.get("CORREL8_CAPTURE_PROXY", "").strip(),
         trusted_proxies=int(os.environ.get("CORREL8_TRUSTED_PROXIES", "0")),
+        allow_weak_sandbox=_flag("CORREL8_ALLOW_WEAK_SANDBOX"),
     )
 
 

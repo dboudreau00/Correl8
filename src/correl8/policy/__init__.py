@@ -33,7 +33,7 @@ def parse(text: str) -> dict:
         problems.append("version is missing")
     for (table, key), (low, high) in _NUMBERS.items():
         v = p.get(table, {}).get(key)
-        if not isinstance(v, int) or not low <= v <= high:
+        if type(v) is not int or not low <= v <= high:      # true is an int to isinstance
             problems.append(f"{table}.{key} must be a whole number from {low} to {high}")
     for key in _CAPS:
         if p.get("caps", {}).get(key) not in ("LOW", "MODERATE"):
@@ -54,6 +54,7 @@ def parse(text: str) -> dict:
 
 
 def load(conn: Conn, text: str, actor) -> dict:
+    """`upkeep.load_policy` is the way in: it also holds what is already graded to the new rules."""
     content = parse(text)
     digest = hashlib.sha256(text.encode()).digest()
     current = one(conn, "SELECT * FROM policy_version ORDER BY id DESC LIMIT 1")

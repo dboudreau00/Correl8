@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import ipaddress
+import logging
 from dataclasses import dataclass
 
 from correl8 import crypto, ledger, security
@@ -12,10 +15,12 @@ ABSOLUTE = dt.timedelta(hours=12)
 IDLE = dt.timedelta(minutes=30)
 FRESH = dt.timedelta(minutes=15)
 MAX_FAILURES, LOCKOUT = 5, dt.timedelta(minutes=15)
+MAX_FAILURES_ANYWHERE = 100
 ROLES = ("VIEWER", "ANALYST", "REVIEWER", "ADMIN")
 SECTIONS = ("BEHAVIOUR", "IDEOLOGY", "IDENTITY")
 TLP = ("CLEAR", "GREEN", "AMBER", "AMBER_STRICT", "RED")
 _TOTP = b"correl8/totp/v1"
+log = logging.getLogger("correl8.accounts")
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,8 @@ def create(conn: Conn, actor, *, email: str, name: str, role: str, clearance: st
     email = email.strip()
     if "@" not in email or role not in ROLES or clearance not in TLP or not name.strip():
         raise invalid("Give a name, an email address, a role and a clearance.")
+    if set(sections or []) - set(SECTIONS):
+        raise invalid("That section is not one Correl8 restricts.")
     if value(conn, "SELECT 1 FROM app_user WHERE lower(email) = lower(%s)", (email,)):
         raise conflict("An account with that email already exists.")
     chosen = password or "-".join(secrets.token_hex(2) for _ in range(4))
@@ -88,44 +95,104 @@ def issue_recovery_codes(conn: Conn, user_id) -> list[str]:
     return codes
 
 
-def sign_in(conn: Conn, email: str, password: str, code: str) -> tuple[str, dict] | None:
+def _whose(email: str) -> bytes:
+    return hashlib.sha256(email.strip().lower().encode("utf-8", "replace")).digest()
+
+
+def _network(address: str) -> str:
+    """Who is counted as one caller. One line of IPv6 is a whole /64, and can change its address at will."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address[:64] or "unknown"
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return str(ip) if ip.version == 4 else str(ipaddress.ip_network((ip, 64), strict=False))
+
+
+def _locked(conn: Conn, whose: bytes, network: str) -> bool:
+    return value(conn, "SELECT 1 FROM sign_in_failure WHERE account = %s AND address IN (%s, '') AND locked_until > now() LIMIT 1",
+                 (whose, network)) is not None
+
+
+def before_sign_in(conn: Conn, email: str, address: str = "") -> tuple[str | None, bool]:
+    """The stored hash to compare the password with, and whether it is worth comparing. Comparing takes a tenth of a second,
+    so it is done between two transactions, while no connection and no lock is held: `security.check_password`."""
+    stored = value(conn, "SELECT password_hash FROM app_user WHERE lower(email) = lower(%s)", (email.strip(),))
+    return stored, not _locked(conn, _whose(email), _network(address))
+
+
+def sign_in(conn: Conn, email: str, password: str, code: str, address: str = "",
+            checked: tuple[str | None, bool] | None = None) -> tuple[str, dict] | None:
     """A session token and the account, or None. The caller commits either way, so failures are counted and
-    recorded; which part was wrong is written to the ledger and never told to the person."""
-    row = one(conn, "SELECT * FROM app_user WHERE lower(email) = lower(%s) FOR UPDATE", (email.strip(),))
-    good = security.check_password(row["password_hash"] if row else None, password)
-    if row is None:
-        ledger.record(conn, ledger.SYSTEM, "SIGN_IN_FAILED", reason="no such account")
+    recorded; which part was wrong is written to the ledger and never told to the person. `checked` is the hash from
+    `before_sign_in` and whether the password matched it."""
+    whose, network = _whose(email), _network(address)
+    # Everybody who tries this account from here waits for each other, so a burst is counted one by one.
+    conn.execute("INSERT INTO sign_in_failure (account, address) VALUES (%s, %s) ON CONFLICT (account, address) DO UPDATE SET last_at = now()",
+                 (whose, network))
+    locked = _locked(conn, whose, network)
+    row = one(conn, "SELECT * FROM app_user WHERE lower(email) = lower(%s) FOR NO KEY UPDATE", (email.strip(),))
+    actor = ledger.Actor(row["id"], row["name"]) if row else ledger.SYSTEM
+    target = ("user", row["id"]) if row else ()
+    if locked:
+        if value(conn, """UPDATE sign_in_failure SET turned_away = turned_away + 1 WHERE account = %s AND address = %s
+                          RETURNING turned_away""", (whose, network)) == 1:
+            ledger.record(conn, actor, "SIGN_IN_FAILED", *target, reason="locked after repeated failures", address=network)
         return None
-    actor = ledger.Actor(row["id"], row["name"])
-    now = dt.datetime.now(dt.UTC)
+    stored = row["password_hash"] if row else None
+    good = checked[1] if checked and checked[0] == stored else security.check_password(stored, password)
     reason = None
-    if not row["is_active"]:
+    if row is None:
+        reason = "no such account"
+    elif not row["is_active"]:
         reason = "account is off"
-    elif row["locked_until"] and row["locked_until"] > now:
-        reason = "locked after repeated failures"
     elif not good:
         reason = "wrong password"
     elif not _second_factor(conn, row, code):
         reason = "wrong code"
     if reason:
-        failures = row["failed_logins"] + 1
-        locked = now + LOCKOUT if failures >= MAX_FAILURES else row["locked_until"]
-        if reason in ("wrong password", "wrong code"):
-            conn.execute("UPDATE app_user SET failed_logins = %s, locked_until = %s WHERE id = %s",
-                         (0 if failures >= MAX_FAILURES else failures, locked, row["id"]))
-        ledger.record(conn, actor, "SIGN_IN_FAILED", "user", row["id"], reason=reason)
+        _count_failure(conn, whose, network)
+        ledger.record(conn, actor, "SIGN_IN_FAILED", *target, reason=reason, address=network)
         return None
-    conn.execute("UPDATE app_user SET failed_logins = 0, locked_until = NULL WHERE id = %s", (row["id"],))
+    conn.execute("DELETE FROM sign_in_failure WHERE account = %s AND address IN (%s, '')", (whose, network))
     token = security.new_token()
-    conn.execute("INSERT INTO session (user_id, token_hash, expires_at) VALUES (%s, %s, %s)",
-                 (row["id"], security.token_hash(token), now + ABSOLUTE))
-    ledger.record(conn, actor, "SIGNED_IN", "user", row["id"])
+    conn.execute("INSERT INTO session (user_id, token_hash, expires_at) VALUES (%s, %s, now() + %s)",
+                 (row["id"], security.token_hash(token), ABSOLUTE))
+    ledger.record(conn, actor, "SIGNED_IN", "user", row["id"], address=network)
     return token, row
+
+
+def _count_failure(conn: Conn, whose: bytes, network: str) -> None:
+    """Five wrong tries from one place end the trying from there. Somebody who only knows an email address can so lock out
+    themselves and not its owner. The account as a whole has a far higher limit, for guessing from many places at once."""
+    for address, limit in ((network, MAX_FAILURES), ("", MAX_FAILURES_ANYWHERE)):
+        conn.execute("""INSERT INTO sign_in_failure AS f (account, address, failures) VALUES (%(whose)s, %(address)s, 1)
+                        ON CONFLICT (account, address) DO UPDATE SET last_at = now(), turned_away = 0,
+                          failures = CASE WHEN f.failures + 1 >= %(limit)s THEN 0 ELSE f.failures + 1 END,
+                          locked_until = CASE WHEN f.failures + 1 >= %(limit)s THEN now() + %(lock)s ELSE f.locked_until END""",
+                     {"whose": whose, "address": address, "limit": limit, "lock": LOCKOUT})
+    conn.execute("""DELETE FROM sign_in_failure WHERE ctid = ANY(ARRAY(SELECT ctid FROM sign_in_failure
+                     WHERE last_at < now() - interval '1 day' LIMIT 100 FOR UPDATE SKIP LOCKED))""")
+
+
+def unlock(conn: Conn, actor, email: str) -> None:
+    """End every lock on an account, and forget the wrong tries that led to it."""
+    row = one(conn, "SELECT id FROM app_user WHERE lower(email) = lower(%s)", (email.strip(),))
+    if row is None:
+        raise not_found("An account with that email")
+    conn.execute("DELETE FROM sign_in_failure WHERE account = %s", (_whose(email),))
+    conn.execute("UPDATE app_user SET failed_logins = 0, locked_until = NULL WHERE id = %s", (row["id"],))
+    ledger.record(conn, actor, "ACCOUNT_UNLOCKED", "user", row["id"])
 
 
 def _second_factor(conn: Conn, row: dict, code: str) -> bool:
     if len(code.replace(" ", "")) == 6:
-        step = security.totp_match(_open_totp(row["totp_secret"]), code, row["totp_last_step"])
+        try:
+            step = security.totp_match(_open_totp(row["totp_secret"]), code, row["totp_last_step"])
+        except (crypto.Tampered, ValueError, TypeError):
+            # Answered as a wrong code: an error here would tell a stranger that the password was right.
+            log.exception("the authenticator secret of account %s could not be used", row["id"])
+            step = None
         if step is None:
             return False
         conn.execute("UPDATE app_user SET totp_last_step = %s WHERE id = %s", (step, row["id"]))
@@ -154,25 +221,29 @@ def sign_out(conn: Conn, user: User) -> None:
 
 def confirm_again(conn: Conn, user: User, code: str) -> None:
     """A fresh second factor on the session in hand, asked for before destructive or privileged steps."""
-    row = one(conn, "SELECT * FROM app_user WHERE id = %s FOR UPDATE", (user.id,))
+    row = one(conn, "SELECT * FROM app_user WHERE id = %s FOR NO KEY UPDATE", (user.id,))
     if row["locked_until"] and row["locked_until"] > dt.datetime.now(dt.UTC):
-        raise Refused(429, "Too many wrong codes. Try again in 15 minutes.")
+        raise Refused(429, "Too many wrong codes. Try again in 15 minutes.", code="too_many")
     if not _second_factor(conn, row, code):
         raise Refused(403, "That code did not work. Wait for the next one and try again.", code="bad_code")
+    conn.execute("UPDATE app_user SET failed_logins = 0 WHERE id = %s", (user.id,))
     conn.execute("UPDATE session SET mfa_at = now() WHERE id = %s", (user.session_id,))
     ledger.record(conn, user, "CONFIRMED_AGAIN", "user", user.id)
 
 
 def count_bad_code(conn: Conn, user_id) -> None:
+    """For somebody who is signed in. Kept apart from wrong sign-ins, which anybody can make in another person's name."""
     conn.execute("""UPDATE app_user SET failed_logins = CASE WHEN failed_logins + 1 >= %(max)s THEN 0 ELSE failed_logins + 1 END,
                            locked_until = CASE WHEN failed_logins + 1 >= %(max)s THEN now() + %(lock)s ELSE locked_until END
                      WHERE id = %(id)s""", {"max": MAX_FAILURES, "lock": LOCKOUT, "id": user_id})
 
 
 def change_password(conn: Conn, user: User, current: str, new: str) -> None:
-    row = one(conn, "SELECT password_hash FROM app_user WHERE id = %s", (user.id,))
+    row = one(conn, "SELECT password_hash, locked_until FROM app_user WHERE id = %s FOR NO KEY UPDATE", (user.id,))
+    if row["locked_until"] and row["locked_until"] > dt.datetime.now(dt.UTC):
+        raise Refused(429, "Too many wrong tries. Try again in 15 minutes.", code="too_many")
     if not security.check_password(row["password_hash"], current):
-        raise Refused(403, "The current password is not right.")
+        raise Refused(403, "The current password is not right.", code="bad_code")
     if problem := security.password_problem(new, user.email):
         raise invalid(problem)
     if new == current:
@@ -186,7 +257,10 @@ def change_password(conn: Conn, user: User, current: str, new: str) -> None:
 
 def update(conn: Conn, actor: User, user_id, *, role: str | None = None, clearance: str | None = None,
            sections: list[str] | None = None, is_active: bool | None = None) -> None:
-    row = one(conn, "SELECT * FROM app_user WHERE id = %s FOR UPDATE", (user_id,))
+    # All of them, always in the same order, before anything is counted: two administrators who change each other at the same
+    # moment would otherwise each still see the other.
+    conn.execute("SELECT 1 FROM app_user WHERE role = 'ADMIN' AND is_active ORDER BY id FOR NO KEY UPDATE")
+    row = one(conn, "SELECT * FROM app_user WHERE id = %s FOR NO KEY UPDATE", (user_id,))
     if row is None:
         raise not_found("That account")
     if role and role not in ROLES or clearance and clearance not in TLP or set(sections or []) - set(SECTIONS):
@@ -214,6 +288,7 @@ def reset(conn: Conn, actor, user_id) -> dict:
                            totp_last_step = 0, failed_logins = 0, locked_until = NULL WHERE id = %s""",
                  (security.hash_password(password), _seal_totp(secret), user_id))
     conn.execute("UPDATE session SET revoked_at = now() WHERE user_id = %s AND revoked_at IS NULL", (user_id,))
+    conn.execute("DELETE FROM sign_in_failure WHERE account = %s", (_whose(row["email"]),))
     codes = issue_recovery_codes(conn, user_id)
     ledger.record(conn, actor, "ACCOUNT_RESET", "user", user_id)
     return {"id": user_id, "password": password, "otpauth": security.totp_uri(secret, row["email"]),

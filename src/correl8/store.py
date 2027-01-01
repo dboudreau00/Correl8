@@ -9,28 +9,53 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import os
+import shutil
 import tempfile
+import time
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import BinaryIO
 
 import blake3
 from minio import Minio
 from minio.commonconfig import COMPLIANCE
-from minio.error import S3Error
+from minio.error import MinioException, S3Error
 from minio.retention import Retention
+from urllib3.exceptions import HTTPError
 
-from correl8 import crypto
+from correl8 import crypto, outside
 from correl8.config import settings
-from correl8.db import Conn, one, value
+from correl8.db import Conn, all_rows, one, transaction
 from correl8.errors import Refused
 
 POSSIBLES, SEALED, REPORTS = "possibles", "sealed", "reports"
 LOCKED = (SEALED, REPORTS)
 _KEY_PURPOSE = b"correl8/file-key/v1"
 _ANCHORS = "ledger-anchors/"
+DELETED = "That file was deleted under its retention rule. Its hash and history remain."
+#: The only answers that mean a file is not there. Every other error says something about the server, not about the file.
+_GONE = {"NoSuchKey", "NoSuchVersion"}
+
+
+class Away(Exception):
+    """Storage did not answer as it should, or the key of a file is not at hand. Nothing is known to be wrong with the file,
+    so nothing is marked. The message is safe to show."""
+
+
+@contextmanager
+def _asking():
+    """Around every call to the storage server: a file that is gone is `crypto.Tampered`, and anything else `Away`."""
+    try:
+        yield
+    except (MinioException, HTTPError, OSError) as exc:
+        if isinstance(exc, S3Error) and exc.code in _GONE:
+            raise crypto.Tampered(f"storage has no such file ({exc.code})") from exc
+        raise Away("The storage server did not answer as it should, so the stored file could not be reached. Try again in a few "
+                   "minutes, and tell an administrator if it goes on.") from exc
 
 
 @lru_cache
@@ -56,10 +81,13 @@ def ensure_buckets() -> None:
 
 def lock_enabled(name: str) -> bool:
     try:
-        client().get_object_lock_config(bucket(name))
+        with _asking():
+            client().get_object_lock_config(bucket(name))
         return True
-    except S3Error:
-        return False
+    except Away as exc:
+        if getattr(exc.__cause__, "code", "") == "ObjectLockConfigurationNotFoundError":
+            return False
+        raise
 
 
 @dataclass(frozen=True)
@@ -103,9 +131,11 @@ def put(conn: Conn, received: Received, *, where: str, media_type: str, filename
         with open(received.path, "rb") as plain:
             size = crypto.encrypt_stream(plain, sealed, key)
         sealed.seek(0)
-        result = client().put_object(
-            bucket(where), object_key, sealed, size, content_type="application/octet-stream",
-            retention=Retention(COMPLIANCE, locked_until) if locked_until else None)
+        with _asking():
+            outside.changed("storage")
+            result = client().put_object(
+                bucket(where), object_key, sealed, size, content_type="application/octet-stream",
+                retention=Retention(COMPLIANCE, locked_until) if locked_until else None)
     try:
         _verify(where, object_key, result.version_id, key, received.sha256)
     except crypto.Tampered as exc:
@@ -118,13 +148,22 @@ def put(conn: Conn, received: Received, *, where: str, media_type: str, filename
                 result.version_id, locked_until, wrapped, kek_id, created_by))
 
 
+class _Reader:
+    """A connection that breaks half way is not a file that was cut short."""
+
+    def __init__(self, response):
+        self._response = response
+
+    def read(self, size: int) -> bytes:
+        with _asking():
+            return self._response.read(size)
+
+
 def _open(where: str, object_key: str, version_id: str | None, key: bytes) -> Iterator[bytes]:
-    try:
+    with _asking():
         response = client().get_object(bucket(where), object_key, version_id=version_id)
-    except S3Error as exc:
-        raise crypto.Tampered(f"storage has no such file ({exc.code})") from exc
     try:
-        yield from crypto.decrypt_stream(response, key)
+        yield from crypto.decrypt_stream(_Reader(response), key)
     finally:
         response.close()
         response.release_conn()
@@ -141,8 +180,12 @@ def _verify(where, object_key, version_id, key, expected: bytes) -> None:
 def fetch(blob: dict) -> str:
     """The original bytes in a local file, only if they still match the hash taken on arrival."""
     if blob["deleted_at"] is not None:
-        raise Refused(410, "That file was deleted under its retention rule. Its hash and history remain.")
-    key = crypto.unwrap(blob["wrapped_key"], blob["kek_id"], _KEY_PURPOSE)
+        raise Refused(410, DELETED)
+    try:
+        key = crypto.unwrap(blob["wrapped_key"], blob["kek_id"], _KEY_PURPOSE)
+    except crypto.Tampered as exc:         # says nothing about the bytes, and a wrong key would mark every file there is
+        raise Away(f"This server cannot open the file's key with {blob['kek_id']}, so the file was not read. Ask an administrator "
+                   "to check CORREL8_KEK and CORREL8_KEK_RETIRED.") from exc
     sha = hashlib.sha256()
     fd, path = tempfile.mkstemp(prefix="c8-get-")
     try:
@@ -158,9 +201,19 @@ def fetch(blob: dict) -> str:
     return path
 
 
-def matches(blob: dict) -> bool:
+def handle(blob: dict) -> BinaryIO:
+    """`fetch`, as an open file that no longer has a name, so that nothing is left behind however the reading ends."""
+    path = fetch(blob)
     try:
-        os.unlink(fetch(blob))
+        return open(path, "rb")
+    finally:
+        os.unlink(path)
+
+
+def matches(blob: dict) -> bool:
+    """Whether the bytes still match. `Away` when that could not be found out."""
+    try:
+        handle(blob).close()
         return True
     except crypto.Tampered:
         return False
@@ -184,18 +237,53 @@ def seal(conn: Conn, blob: dict, *, until: dt.datetime, actor_id) -> dict:
 
 
 def extend_lock(conn: Conn, blob: dict, until: dt.datetime) -> None:
-    client().set_object_retention(bucket(blob["bucket"]), blob["object_key"], Retention(COMPLIANCE, until),
-                                  version_id=blob["version_id"])
+    with _asking():
+        outside.changed("storage")
+        client().set_object_retention(bucket(blob["bucket"]), blob["object_key"], Retention(COMPLIANCE, until),
+                                      version_id=blob["version_id"])
     conn.execute("UPDATE blob SET locked_until = %s WHERE id = %s", (until, blob["id"]))
 
 
 def delete(conn: Conn, blob: dict) -> None:
-    """Remove an unlocked file. The row stays, with its hash. The row goes first: if storage then refuses, the
-    transaction rolls back and nothing claims to be deleted."""
-    if blob["deleted_at"] is not None:
-        return
-    if value(conn, "UPDATE blob SET deleted_at = now() WHERE id = %s RETURNING id", (blob["id"],)):
-        client().remove_object(bucket(blob["bucket"]), blob["object_key"], version_id=blob["version_id"])
+    """Put on record that an unlocked file is deleted. It cannot be opened from then on, and its hash stays. The bytes go
+    after the commit, in `remove_deleted`: what storage deletes cannot be rolled back, so the record comes first."""
+    conn.execute("UPDATE blob SET deleted_at = now() WHERE id = %s AND deleted_at IS NULL", (blob["id"],))
+
+
+def remove_deleted(limit: int = 2000) -> int:
+    """Take away the bytes of files on record as deleted. Safe to repeat: whatever fails is tried again the next time."""
+    with transaction() as conn:
+        # In no order, so that a few files storage will not let go cannot hold up the rest.
+        due = all_rows(conn, "SELECT * FROM blob WHERE deleted_at IS NOT NULL AND removed_at IS NULL ORDER BY random() LIMIT %s", (limit,))
+    done, failed = 0, []
+    for blob in due:
+        try:
+            with _asking():
+                outside.changed("storage")
+                client().remove_object(bucket(blob["bucket"]), blob["object_key"], version_id=blob["version_id"])
+        except crypto.Tampered:
+            pass                            # gone already
+        except Away as exc:
+            failed.append(exc)
+            if len(failed) == 5:            # the server, rather than one file
+                break
+            continue
+        with transaction() as conn:
+            conn.execute("UPDATE blob SET removed_at = now() WHERE id = %s", (blob["id"],))
+        done += 1
+    if failed:
+        raise failed[0]
+    return done
+
+
+def sweep(older_than: int = 3600) -> None:
+    """Delete what a process that was killed left in the temporary folder. Nothing in use goes this long unwritten."""
+    for path in Path(tempfile.gettempdir()).glob("c8-*"):
+        try:
+            if time.time() - path.lstat().st_mtime > older_than:
+                shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
+        except OSError:                     # somebody else's, or gone meanwhile
+            continue
 
 
 # -- ledger anchors -------------------------------------------------------------------------------------------
@@ -204,26 +292,30 @@ def write_anchor(seq: int, body: bytes) -> str:
     import io
     key = f"{_ANCHORS}{seq:012d}.json"
     until = dt.datetime.now(dt.UTC).replace(microsecond=0) + dt.timedelta(days=3650)
-    client().put_object(bucket(REPORTS), key, io.BytesIO(body), len(body), content_type="application/json",
-                        retention=Retention(COMPLIANCE, until))
+    with _asking():
+        outside.changed("storage")
+        client().put_object(bucket(REPORTS), key, io.BytesIO(body), len(body), content_type="application/json",
+                            retention=Retention(COMPLIANCE, until))
     return key
 
 
 def read_anchor(key: str) -> bytes | None:
     """The FIRST version written. A later one under the same key cannot replace it."""
-    versions = [o for o in client().list_objects(bucket(REPORTS), prefix=key, include_version=True)
-                if o.object_name == key and not o.is_delete_marker]
-    if not versions:
-        return None
-    first = min(versions, key=lambda o: o.last_modified)
-    response = client().get_object(bucket(REPORTS), key, version_id=first.version_id)
-    try:
-        return response.read()
-    finally:
-        response.close()
-        response.release_conn()
+    with _asking():
+        versions = [o for o in client().list_objects(bucket(REPORTS), prefix=key, include_version=True)
+                    if o.object_name == key and not o.is_delete_marker]
+        if not versions:
+            return None
+        first = min(versions, key=lambda o: o.last_modified)
+        response = client().get_object(bucket(REPORTS), key, version_id=first.version_id)
+        try:
+            return response.read()
+        finally:
+            response.close()
+            response.release_conn()
 
 
 def list_anchors() -> set[str]:
-    return {o.object_name for o in client().list_objects(bucket(REPORTS), prefix=_ANCHORS, recursive=True,
-                                                         include_version=True)}
+    with _asking():
+        return {o.object_name for o in client().list_objects(bucket(REPORTS), prefix=_ANCHORS, recursive=True,
+                                                             include_version=True)}
