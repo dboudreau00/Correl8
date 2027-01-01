@@ -22,10 +22,15 @@
     <dt>Policy</dt><dd>{{ v.policy_version }}</dd>
     <dt>Author</dt><dd>{{ v.author.name }}</dd>
     <dt>Profile owner</dt><dd>{{ p.owner }}</dd>
+    {% if p.get("case_reference") %}<dt>Case reference</dt><dd>{{ p.case_reference }}</dd>{% endif %}
+    {% if p.get("officer_in_case") %}<dt>Officer in the case</dt><dd>{{ p.officer_in_case }}</dd>{% endif %}
+    {% if p.get("legal_basis") %}<dt>Legal basis</dt><dd class="pre">{{ p.legal_basis }}</dd>{% endif %}
     <dt>Review</dt><dd>{{ part.review_line(v, approved, working) }}</dd>
     <dt>Why this is a subject</dt><dd class="pre">{{ p.subject_basis }}</dd>
     {% if include_reason %}<dt>Restricted sections</dt><dd>Included, because: {{ include_reason }}</dd>{% endif %}
     <dt>Version hash</dt><dd class="mono">{{ v.content_sha256 }}</dd>
+    {% if v.seal is defined %}<dt>Signing key</dt><dd class="mono">{{ v.seal.fingerprint }}</dd>
+    {% if v.seal.ledger_head %}<dt>Ledger head</dt><dd class="mono">row {{ v.seal.ledger_head.seq }}, {{ v.seal.ledger_head.hash }}</dd>{% endif %}{% endif %}
   </dl>
   <p class="note">Links and domains are written so that they do not open. Hidden characters in a name are written out as [U+...].</p>
 </section>
@@ -39,6 +44,10 @@
 {% endif %}
 
 {{ say.timeline() }}
+
+{% if c.payments is not none %}
+{{ say.payments() }}
+{% endif %}
 
 {{ say.ties() }}
 

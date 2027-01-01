@@ -27,6 +27,9 @@ import {
   Tabs,
   TlpChip,
   ItemTitle,
+  kept,
+  short,
+  urlFor,
   useData,
   useParamsState,
   useSession,
@@ -44,7 +47,9 @@ import {
   typing,
   uncounted,
 } from './Items'
+import { ExpiringSoon, fromOffset, toOffset, Trash } from './Kept'
 import { GradeForm } from './Claims'
+import { JudgeMany } from './Judge'
 type Row = T.ItemCard & { profile: T.ProfileRef }
 function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: boolean }) {
   const { write } = useSession(),
@@ -55,7 +60,9 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
     // Held by id, so that a change somebody else makes does not move the choice to another item.
     [chosen, pick] = useState({ id: '', at: 0 }),
     [action, set] = useState<{ i: Row; what: Decision }>(),
-    [ids, select] = useState<string[]>([])
+    [ids, select] = useState<string[]>([]),
+    [many, several] = useState<'Link' | 'Rule out'>(),
+    picks = write && (judge || due)
   const found = rows.findIndex((r) => r.id === chosen.id),
     pos = found >= 0 ? found : Math.min(chosen.at, rows.length - 1),
     i = rows[pos],
@@ -66,6 +73,8 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
     line(judge ? rows.map((r) => r.id) : [])
     return () => line([])
   }, [judge, rows, line])
+  const selected = rows.filter((i) => ids.includes(i.id)),
+    tick = (id: string, on: boolean) => select(on ? [...ids, id] : ids.filter((x) => x !== id))
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (!judge || !i || typing(e) || document.querySelector('dialog[open]')) return
@@ -80,17 +89,22 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
         e.preventDefault()
         change({ item: i.id })
       }
-      if (write && judgingKeys[k] && allowed(i, judgingKeys[k])) {
-        // Otherwise the letter would also land in the field the dialog opens on.
-        e.preventDefault()
-        set({ i, what: judgingKeys[k] })
-      }
+      if (write && k === 'x') tick(i.id, !ids.includes(i.id))
+      const what = write ? judgingKeys[k] : undefined
+      if (!what) return
+      // Otherwise the letter would also land in the field the dialog opens on.
+      e.preventDefault()
+      // What is ticked is judged together. Sealing is always one at a time.
+      if (selected.length && what !== 'Seal' && what !== 'Back to possible') several(what)
+      else if (allowed(i, what)) set({ i, what })
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
-  const selected = rows.filter((i) => ids.includes(i.id))
-  const filtered = ['q', 'state', 'kind', 'branding', 'profile_id', 'mine', 'added'].some((k) => params[k])
+  const filtered = ['q', 'state', 'kind', 'branding', 'profile_id', 'mine', 'added'].some((k) => params[k]),
+    // Everything about one profile is judged: the work goes on there.
+    came = judge && !due && !params.kind && !params.mine ? kept<T.ProfileRef>('opened') : [],
+    back = came.find((p) => p.id === params.profile_id)
   return (
     <div className="stack">
       {judge && !!rows.length && (
@@ -98,13 +112,13 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
           <kbd>J</kbd> <kbd>K</kbd> move, <kbd>Enter</kbd> open
           {write && (
             <>
-              , <kbd>L</kbd> link, <kbd>S</kbd> seal, <kbd>R</kbd> rule out
+              , <kbd>X</kbd> tick, <kbd>L</kbd> link, <kbd>S</kbd> seal, <kbd>R</kbd> rule out
             </>
           )}
         </p>
       )}
-      {due && write && !!rows.length && (
-        <div className="row">
+      {picks && !!rows.length && (
+        <div className={'row picking' + (selected.length ? ' on' : '')}>
           <label>
             <input
               type="checkbox"
@@ -113,7 +127,15 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
             />
             Select all
           </label>
-          {!!selected.length && (
+          {judge && !!selected.length && (
+            <>
+              <button className="primary" onClick={() => several('Link')}>
+                Link {selected.length}...
+              </button>
+              <button onClick={() => several('Rule out')}>Rule out {selected.length}...</button>
+            </>
+          )}
+          {due && !!selected.length && (
             <Popup label={'Delete ' + selected.length + '...'} title="Delete possibles">
               {(close) => (
                 <>
@@ -133,7 +155,7 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
                     }}
                     save={async (v) => {
                       const { refused } = await request<{ refused: { id: string; why: string }[] }>(
-                        '/items/purge',
+                        '/items/trash',
                         { ids: selected.map((i) => i.id), reason: v.reason },
                       )
                       if (!refused.length) return
@@ -147,7 +169,7 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
                     }}
                   >
                     <div className="warning">
-                      The content is deleted for good. The title, the hash and the history stay.
+                      They go to the trash and out of sight. They can be restored from there until they are purged.
                     </div>
                     <label>
                       Why?
@@ -170,11 +192,11 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
           onClick={() => pick({ id: r.id, at: n })}
         >
           <div className="line">
-            {due && write && (
+            {picks && (
               <input
                 aria-label={'Select ' + r.title}
                 checked={ids.includes(r.id)}
-                onChange={(e) => select(e.target.checked ? [...ids, r.id] : ids.filter((x) => x !== r.id))}
+                onChange={(e) => tick(r.id, e.target.checked)}
                 type="checkbox"
               />
             )}
@@ -184,8 +206,13 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
         </div>
       ))}
       {action && <Decide i={action.i} action={action.what} close={() => set(undefined)} />}
+      {many && <JudgeMany rows={selected} action={many} judged={select} close={() => several(undefined)} />}
       {!rows.length &&
-        (filtered || due ? (
+        (back ? (
+          <Empty>
+            No possibles waiting <Link to={urlFor(back)}>Back to {short(back.display_name)}</Link>
+          </Empty>
+        ) : filtered || due ? (
           <Empty clear={() => change(none)}>
             {due && !filtered ? 'Nothing is due for deletion' : 'No results'}
           </Empty>
@@ -247,11 +274,15 @@ export function Evidence() {
         Evidence
       </Heading>
       <Tabs
-        current={judge ? 'judge' : 'all'}
-        items={{ judge: 'To judge', all: 'All' }}
+        current={params.tab === 'trash' ? 'trash' : judge ? 'judge' : 'all'}
+        items={{ judge: 'To judge', all: 'All', trash: 'Trash' }}
         on={(tab) => change({ ...none, tab, profile_id: params.profile_id, expiring: params.expiring })}
       />
+      {params.tab === 'trash' ? (
+        <Trash />
+      ) : (
       <div className="stack">
+        <ExpiringSoon />
         {judge && <p className="muted">{uncounted}</p>}
         <div className="row narrowed">
           {!judge && (
@@ -332,12 +363,14 @@ export function Evidence() {
           {(r) => <Queue rows={r} judge={judge} due={due} />}
         </Paged>
       </div>
+      )}
     </>
   )
 }
 const when = (e: T.EventCard) => {
   const one = (s: string) =>
     e.precision === 'DAY' ? date(s) : e.precision === 'MONTH' ? month(s) : s.slice(0, 4)
+  if (e.when) return e.when // a time of day, as it was entered and in UTC
   return one(e.starts_on) + (e.ends_on && e.ends_on !== e.starts_on ? ' to ' + one(e.ends_on) : '')
 }
 type Who = { profile_id: string; name: string; part: string; known?: string }
@@ -372,6 +405,9 @@ function EventForm({ e, done }: { e?: T.EventDetail; done: (e: T.EventDetail) =>
           title: v.title,
           starts_on: v.starts_on,
           ends_on: v.ends_on || null,
+          starts_time: v.starts_time || null,
+          ends_time: (v.starts_time && v.ends_time) || null,
+          utc_offset: v.starts_time ? toOffset(v.utc_offset || '+00:00') : null,
           precision: v.precision,
           summary: v.summary,
           location: v.location,
@@ -406,6 +442,25 @@ function EventForm({ e, done }: { e?: T.EventDetail; done: (e: T.EventDetail) =>
         </label>
         <Choice group="precision" title="The date is exact to the" initial={e?.precision ?? 'DAY'} />
         <label>
+          Time of day
+          <input name="starts_time" type="time" defaultValue={e?.starts_time ?? ''} />
+        </label>
+        <label>
+          Ended at
+          <input name="ends_time" type="time" defaultValue={e?.ends_time ?? ''} />
+        </label>
+        <label>
+          UTC offset
+          <input
+            name="utc_offset"
+            className="mono"
+            pattern="[+\-](0\d|1[0-4]):[0-5]\d"
+            placeholder="+00:00"
+            defaultValue={e?.starts_time ? fromOffset(e.utc_offset) : ''}
+            title="The clock the times were read on, such as +02:00. Leave it empty for UTC."
+          />
+        </label>
+        <label>
           Place
           <input name="location" maxLength={300} defaultValue={e?.location} />
         </label>
@@ -427,11 +482,7 @@ function EventForm({ e, done }: { e?: T.EventDetail; done: (e: T.EventDetail) =>
             {!w.profile_id && (
               <label>
                 Name
-                <input
-                  value={w.name}
-                  maxLength={200}
-                  onChange={(x) => change(n, { name: x.target.value })}
-                />
+                <input value={w.name} maxLength={200} onChange={(x) => change(n, { name: x.target.value })} />
               </label>
             )}
             <label>
@@ -515,11 +566,7 @@ export function Events() {
           {['from', 'to'].map((k) => (
             <label key={k}>
               {k === 'from' ? 'From' : 'To'}
-              <input
-                type="date"
-                value={params[k] || ''}
-                onChange={(e) => change({ [k]: e.target.value })}
-              />
+              <input type="date" value={params[k] || ''} onChange={(e) => change({ [k]: e.target.value })} />
             </label>
           ))}
           <label>

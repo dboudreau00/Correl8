@@ -74,12 +74,14 @@ export interface User {
   sections: RestrictedSection[];      // restricted sections this person may open
   must_change_password: boolean;
   fresh: boolean;                     // a code was entered in the last 15 minutes
+  master: boolean;                    // the master administrator: reads the whole ledger. Set from the command line only
 }
 
 /** GET /auth/me. Refresh after each change that could move a badge. */
 export interface Me {
   user: User;
   counts: { alerts: number; possibles: number; reviews: number; tasks: number };
+  notices?: { ledger_broken?: boolean };   // for administrators and reviewers: the last check of the ledger found changes
 }
 
 /** GET /meta. Labels for every code above, so the UI never invents wording. */
@@ -117,6 +119,9 @@ export interface ProfileCard extends ProfileRef {
 
 export interface Alias { id: string; value: string; note: string }
 
+/** Whose an identifier on a profile is. ACTOR: their own. Everything else is somebody's the actor only dealt with. */
+export type HeldBy = "ACTOR" | "EXCHANGE" | "MIXER" | "PAYMENT_SERVICE" | "PERSON" | "OTHER";
+
 export interface Account {
   id: string; type: string; type_label: string; platform: string;
   value: string;                      // as observed
@@ -124,8 +129,37 @@ export interface Account {
   strong: boolean;
   control: "CLAIMED" | "OBSERVED" | "CONFIRMED";
   first_seen: string | null; last_seen: string | null; note: string; item_id: string | null;
-  shared_with: ProfileRef[];          // other profiles holding the same identifier
+  held_by: HeldBy; holder: string;    // `strong` is never true of one that is not their own, and it is shared with nobody
+  belongs_to: string;                 // in words, such as "Example Exchange, an exchange". Empty for their own
+  cluster: string;                    // a label somebody gave to a set of them
+  shared_with: ProfileRef[];          // other profiles holding the same identifier as their own
 }
+
+/** One end of a payment. `profiles` hold it as their own, and `belongs_to` says whose it is where a profile marks it as somebody else's. */
+export interface PaymentEnd {
+  type: string; type_label: string; value: string; norm: string; profiles: ProfileRef[];
+  held_by: HeldBy | null; holder: string; belongs_to: string;
+}
+/** Value that moved between two identifiers. Either end may be on no profile. It counts once an accepted item supports it. */
+export interface Payment {
+  id: string; sender: PaymentEnd | null; receiver: PaymentEnd | null;       // at least one of the two
+  direction: "OUT" | "IN" | "WITHIN" | null;                                // from this profile's side
+  amount: string | null;              // as a string, so that no digit is lost
+  asset: string; chain: string; txid: string | null;
+  paid_at: string | null; precision: "TIME" | "DAY";
+  note: string; classification: Tlp; counts: boolean;
+  recorded_on: ProfileRef;            // the profile it rests on the evidence of
+  items: { id: string; title: string; kind: ItemKind; state: ItemState }[];  // those this reader may open
+  can_write: boolean; created_by: PersonRef; created_at: string;
+}
+/** POST /profiles/{id}/payments/read. What a pasted text says of one payment, to fill the form. Nothing is kept. */
+export interface PaymentDraft {
+  sender: (PaymentEnd & { suggested: SuggestedHolder | null }) | null; receiver: (PaymentEnd & { suggested: SuggestedHolder | null }) | null;
+  amount: string | null; asset: string; chain: string; txid: string | null; paid_at: string | null; precision: "TIME" | "DAY";
+  notes: string[]; recorded: { id: string; profile: ProfileRef }[];          // payments with that transaction id already
+}
+/** What the words around a pasted value say about whose it is. Offered, never taken for granted. */
+export interface SuggestedHolder { held_by: HeldBy; holder: string }
 
 export interface ItemCard {
   id: string; profile_id: string; parent_id: string | null; kind: ItemKind; state: ItemState;
@@ -142,7 +176,26 @@ export interface ItemCard {
   retention_until: string | null;     // possibles, ruled-out items, and the original of what was linked as a dump
   purged_at: string | null; integrity_failed: boolean;
   created_by: PersonRef; created_at: string;
+  exhibit_ref: string;                // the force's own number for it, "" when it has none
+  occurred_offset: number | null;     // minutes east of UTC that occurred_at's time of day was read at. null: only the day is known
+  original_deleted: boolean;          // the clock took the file. The hash, the listing and what matched are what is left
 }
+
+/** One row of an exhibit's history: its own ledger rows, and those of the reports and packs that carry it. */
+export interface CustodyRow extends LedgerRow {
+  hash: string;                       // of the ledger row
+  report: { id: string; type: ReportType; version: number } | null;     // set on "Included in" and "Downloaded" rows
+}
+
+/** What is in the trash: deleted, out of sight everywhere else, and purged on `purge_after` unless it is restored. */
+export interface TrashRow extends ItemCard {
+  profile: ProfileRef;
+  trashed_at: string; trashed_by: PersonRef; trash_reason: string; purge_after: string;
+}
+export interface TrashPage { rows: TrashRow[]; total: number; days: number; can_purge_now: boolean }
+
+export interface KeyInfo { id: string; active: boolean; present: boolean; files: number; check: string | null; matches: boolean | null }
+export interface EvidenceCheck { running: boolean; last: { at: string; by: string; files: number; matched: number; failed: number; unreachable: number } | null }
 
 export interface FoundIdentifier { type: string; type_label: string; value: string; norm: string; strong: boolean; on_profile: boolean; also_on: ProfileRef[] }
 
@@ -152,6 +205,8 @@ export interface ItemDetail extends ItemCard {
   profile: ProfileRef;
   description: string; text: string; text_truncated: boolean;
   sha256: string; blake3: string; size: number; media_type: string; filename: string | null;
+  name_received: string | null;       // the name it came under, when that is not the cleaned `filename`. Hidden characters are written out
+  receipt: string;                    // plain text to hand to whoever brought it: name, size, hashes, time, ledger row and its hash
   acquisition: string; provenance_class: ProvenanceClass | null; authority: string | null;
   written_by_subject: boolean;
   can_write: boolean;                 // this reader may judge, edit and seal it
@@ -163,12 +218,15 @@ export interface ItemDetail extends ItemCard {
           needles: string[]; skipped: string[]; truncated: boolean; original_deleted: boolean } | null;
   used_by: { claim_id: string; label: string; section: ClaimSection; role: "SUPPORTS" | "CONTRADICTS" }[];
   events: { id: string; title: string }[];
-  custody: LedgerRow[];
+  custody: CustodyRow[];              // the newest 100, newest first
+  custody_total: number;
+  custody_first: CustodyRow[];        // the first 5, oldest first, when there are more than 100: who took it in is always shown
 }
 
 export interface ChatMessage { seq: number; speaker_key: string; speaker: string; at: string | null; body: string; reply_to: number | null; incidental: boolean }
 
-export interface ClaimItem { id: string; title: string; kind: ItemKind; state: ItemState; role: "SUPPORTS" | "CONTRADICTS"; note: string }
+export interface ClaimItem { id: string; title: string; kind: ItemKind; state: ItemState; role: "SUPPORTS" | "CONTRADICTS"; note: string;
+  original_deleted?: boolean }        // on a live claim: the clock took the file it names
 
 export interface Claim {
   id: string; section: ClaimSection; label: string; value: string; stance: Stance | null; key_judgement: boolean;
@@ -184,6 +242,7 @@ export interface Claim {
   has_open_contradiction: boolean; contradiction_note: string | null;
   stale: boolean; last_reviewed_at: string;
   observed_at: string | null; valid_from: string | null; valid_to: string | null; classification: Tlp;
+  techniques: string[];               // ATT&CK ids, T1566 or T1566.001. CAPABILITY only
   items: ClaimItem[]; hidden_items: number;   // items above this reader's clearance: show the number only
   created_at: string;
 }
@@ -207,7 +266,7 @@ export interface Gate {
   tab: ProfileTab; can_override: boolean;
 }
 export type ProfileTab =
-  | "overview" | "branding" | "timeline" | "evidence" | "accounts" | "groups" | "writing" | "behaviour" | "ideology"
+  | "overview" | "branding" | "timeline" | "evidence" | "accounts" | "money" | "groups" | "writing" | "behaviour" | "ideology"
   | "attribution" | "reports" | "history";
 
 export interface Assessment { section: "GROUPS" | "STYLE" | "BEHAVIOUR" | "IDEOLOGY"; assessed: boolean; reason: string; by: PersonRef; at: string }
@@ -216,11 +275,12 @@ export interface Assessment { section: "GROUPS" | "STYLE" | "BEHAVIOUR" | "IDEOL
 export interface ProfilePage {
   profile: ProfileCard & {
     summary: string; subject_basis: string; visibility: "TEAM" | "RESTRICTED"; created_at: string; created_by: PersonRef;
+    case_reference: string; legal_basis: string; officer_in_case: string;     // the case file's own names, "" when not given
     reopened_reason: string | null;               // set while work_state is REOPENED
     accounts_reviewed_at: string | null; merged_into: ProfileRef | null; merges: Merge[];
     can_write: boolean; can_manage: boolean;      // manage: change owner, visibility and access, merge
   };
-  aliases: Alias[]; accounts: Account[]; items: ItemCard[]; claims: Claim[]; relationships: Relationship[];
+  aliases: Alias[]; accounts: Account[]; items: ItemCard[]; claims: Claim[]; relationships: Relationship[]; payments: Payment[];
   notes: Note[]; tasks: Task[]; assessments: Assessment[];
   gates: Gate[];                      // for an actor profile report. The "To complete" bar is the ones with ok=false
   versions: Version[]; reports: ReportRow[]; imports: { id: string; source: ImportSource; created_at: string }[];
@@ -241,14 +301,15 @@ export interface BrandAsset extends ItemCard {
 
 export interface TimelineEntry {
   at: string; precision: "time" | "day";
-  kind: "EVENT" | "EVIDENCE" | "ACCOUNT" | "RELATIONSHIP" | "CLAIM" | "NOTE";
+  kind: "EVENT" | "EVIDENCE" | "ACCOUNT" | "RELATIONSHIP" | "CLAIM" | "NOTE" | "PAYMENT";
   title: string; detail: string; confidence: Confidence | null; suggested: boolean;
-  ref: { type: "event" | "item" | "claim" | "relationship" | "account" | "note"; id: string };
+  ref: { type: "event" | "item" | "claim" | "relationship" | "account" | "note" | "payment"; id: string };
 }
 
 export interface Network {
   nodes: { id: string; name: string; kind: ProfileKind | null; profiled: boolean; centre: boolean }[];
-  edges: { id: string; source: string; target: string; label: string; sign: -1 | 0 | 1; suggested: boolean;
+  /** TIE: a relationship. PAYMENT: what one holder paid the other, all of it. SHARED: both hold the same identifier, always `suggested`. */
+  edges: { id: string; kind: "TIE" | "PAYMENT" | "SHARED"; source: string; target: string; label: string; sign: -1 | 0 | 1; suggested: boolean;
            confidence: Confidence | null; from: string | null; to: string | null }[];
   clusters: { ids: string[]; explanation: string }[];         // found by algorithm. Always labelled as a suggestion
 }
@@ -267,6 +328,9 @@ export interface EventCard {
   id: string; title: string; kind: EventKind; starts_on: string; ends_on: string | null; precision: "DAY" | "MONTH" | "YEAR";
   summary: string; location: string; classification: Tlp;
   confidence: Confidence | null; items: number;
+  starts_time: string | null; ends_time: string | null;      // "14:05", local to utc_offset. Only with precision DAY
+  utc_offset: number | null;          // minutes east of UTC. Set whenever a time is
+  when: string;                       // the time of day in words, as entered and in UTC. "" when only the day is known
   participants: { profile: ProfileRef | null; name: string; part: string }[];   // part: "attacker", "victim", "witness", ...
   created_by: PersonRef; updated_at: string;
 }
@@ -280,6 +344,7 @@ export type ImportSource = "ROSTER" | "STAFF_LIST" | "CHAT" | "CONTACT_BLOCK" | 
 export interface ImportBatch {
   id: string; profile: ProfileRef; source: ImportSource; state: "REVIEW" | "APPLIED" | "DISCARDED"; item_id: string;
   created_by: PersonRef; created_at: string; notes: string[];
+  unread: string[];                   // lines no person was read from. POST /imports/{id}/lines puts one right, or leaves it out
   parties: { id: string; name: string; kind: ProfileKind; identifiers: FoundIdentifier[]; evidence: string;
              match: ProfileRef | null; match_reason: string | null;
              decision: "NEW" | "MATCH" | "NAME_ONLY" | "IGNORE" | null; decided: ProfileRef | null }[];
@@ -335,7 +400,11 @@ export interface Version {
   /** What this reader may do. `why` says what stands in the way, e.g. "You can self-review after 14:05 tomorrow." */
   review: { allowed: "INDEPENDENT" | "SELF" | null; why: string };
 }
-export interface VersionDetail extends Version { claims: Claim[]; gates: Gate[]; sections: string[]; withheld: string[]; can_report: ReportType[] }
+export interface VersionDetail extends Version { claims: Claim[]; gates: Gate[]; sections: string[]; withheld: string[]; can_report: ReportType[];
+  cannot_report: { type: ReportType; why: string }[];   // what is missing for a report that the others can be made without
+  /** Graded claims in it that nobody but their author has looked at, those that name somebody first. Approving the version does not review
+   *  them: POST /claims/{id}/review does. `why` says what stands in the way of this reader. */
+  unreviewed: { id: string; label: string; value: string; section: ClaimSection; allowed: boolean; why: string }[] }
 export interface ReportRow {
   id: string; profile: ProfileRef; version: number; type: ReportType; sections: string[]; classification: Tlp;
   sha256: string; size: number; filename: string; locked_until: string; superseded_at: string | null; superseded_reason: string | null;
@@ -347,7 +416,7 @@ export interface ReportRow {
  * `fixed`: the cover with its label, the review line, the evidence register, the confidence scale and the note that this is a selection.
  */
 export type ReportPart =
-  | "SUMMARY" | "KEY_JUDGEMENTS" | "IDENTIFIERS" | "BRANDING" | "TIMELINE" | "GROUPS" | "CAPABILITY" | "STYLE" | "ATTRIBUTION" | "GAPS"   // STANDARD: on
+  | "SUMMARY" | "KEY_JUDGEMENTS" | "IDENTIFIERS" | "BRANDING" | "TIMELINE" | "PAYMENTS" | "GROUPS" | "CAPABILITY" | "STYLE" | "ATTRIBUTION" | "GAPS"   // STANDARD: on
   | "BEHAVIOUR" | "IDEOLOGY" | "IDENTITY" | "REASONING" | "NOTES" | "SOURCES" | "IMAGE_DETAILS" | "REJECTED" | "CUSTODY";           // EXTRA: off
 /** GET /versions/{id}/report-options */
 export interface ReportOptions {
@@ -389,7 +458,14 @@ export interface SearchHits {
   totals: { actors: number; groups: number; events: number; items: number };
 }
 /** POST /search/identifiers for pasted text of any length. */
-export interface IdentifierHit { type: string; type_label: string; value: string; norm: string; strong: boolean; profiles: ProfileRef[]; items: number }
+export interface IdentifierHit {
+  type: string; type_label: string; value: string; norm: string; strong: boolean; profiles: ProfileRef[]; items: number;
+  /** 64 digits that nothing names: one hit for each thing they can be, the likeliest first. Ask which before keeping any. */
+  unsure: boolean;
+  marked: { held_by: HeldBy; holder: string; belongs_to: string; profile: ProfileRef }[];      // profiles that say it is somebody else's
+  payments: { id: string; profile: ProfileRef }[];                                             // for a transaction id
+  suggested: SuggestedHolder | null;
+}
 
 /** `other`: a second profile to compare with. `item_id`: the evidence it is about. Null for what this reader may not open. */
 export interface Alert { id: string; kind: string; message: string; profile: ProfileRef | null; other: ProfileRef | null; item_id: string | null; at: string; read: boolean }
@@ -400,21 +476,54 @@ export interface Home {
   expiring: { total: number; rows: ItemCard[] };              // possibles due for deletion within 14 days
   events: EventCard[]; totals: { actors: number; groups: number; sealed: number; reports: number };
 }
+/** GET /first-steps. What a new installation still has to do, in order. Administrators get the security steps first. Empty for a viewer. */
+export interface FirstSteps {
+  hidden: boolean;                    // this person put the list away. PUT /first-steps {hidden}
+  steps: { key: string; label: string; detail: string; done: boolean; to: string }[];   // `to`: a page of the portal. "#step-x" is the control marked data-step="x"
+}
 export interface SavedView { id: string; name: string; kind: ProfileKind; params: Record<string, string>; shared: boolean; mine: boolean }
 
 // ------------------------------------------------------------------ administration
 
-export interface UserRow { id: string; name: string; email: string; role: Role; clearance: Tlp; sections: RestrictedSection[]; is_active: boolean; last_sign_in: string | null; created_at: string }
+export interface UserRow {
+  id: string; name: string; email: string; role: Role; clearance: Tlp; sections: RestrictedSection[]; is_active: boolean; last_sign_in: string | null; created_at: string;
+  is_master: boolean;
+  last_address: string | null;        // where the last sign-in came from
+  failed_day: number;                 // wrong sign-ins in the last 24 hours
+  locked_until: string | null;        // sign-in is locked until then, for somebody at least; POST /users/{id}/unlock ends it
+}
 /** Shown once, straight after an account is created or reset. It cannot be fetched again. */
 export interface NewCredentials { id: string; password: string; otpauth: string; qr_svg: string; recovery_codes: string[] }
 
-export interface LedgerRow { seq: number; at: string; actor: string; action: string; label: string; object_type: string | null; object_id: string | null; profile: ProfileRef | null; detail: Record<string, unknown> }
-export interface LedgerVerdict { rows: number; anchors: number; intact: boolean; problems: string[]; checked_at: string }
+/** One row of the ledger, as far as this reader may know it. A master administrator gets every field of every row from GET /ledger. */
+export interface LedgerRow {
+  seq: number; at: string; actor: string; action: string; label: string; object_type: string | null; object_id: string | null; profile: ProfileRef | null; detail: Record<string, unknown>;
+  actor_id: string | null;            // null for the product itself, the command line and somebody not signed in
+  actor_email: string | null;         // for administrators and reviewers
+  object: { type: string | null; id: string | null; label: string | null } | null;   // the label only where the reader may open it
+  address: string | null;             // where the request came from, for administrators and reviewers
+  session: string | null;             // the sign-in session that wrote it, for administrators and reviewers
+}
+/** `unanchored` rows lie after the newest copy in locked storage: cut or rewritten, they would pass the check. */
+export interface LedgerVerdict { rows: number; anchors: number; intact: boolean; problems: string[]; checked_at: string; unanchored: number; unanchored_since: string | null; restored: string[] }
+/** GET /ledger/state. `intact` is what the last check said, null when there was none. */
+export interface LedgerState { rows: number; unanchored: number; unanchored_since: string | null; anchor: number | null; anchored_at: string | null; checked_at: string | null; intact: boolean | null }
+/** A ledger export that was made. The file is not kept: compare the one somebody holds by its SHA-256. */
+export interface LedgerExport {
+  id: string; by: { id: string | null; name: string }; at: string; filters: Record<string, unknown>;
+  first_seq: number | null; last_seq: number | null; rows: number;
+  complete: boolean;                  // an unbroken run of rows, which alone shows that none is missing
+  filename: string; sha256: string; size: number; fingerprint: string;
+}
+export interface SigningKey { fingerprint: string; created_at: string; retired_at: string | null }
+/** A profile whose owner's account is switched off. For a master administrator. */
+export interface OwnerlessProfile { id: string; kind: ProfileKind; display_name: string; classification: Tlp; visibility: "TEAM" | "RESTRICTED"; owner_id: string; owner_name: string; listed: number }
 
 export interface Settings {
   policy: { version: string; activated_at: string; text: string };
   declarations: { key: "PROHIBITED_CONTENT_POLICY" | "RESPONSIBLE_PERSON" | "LAWFUL_BASIS"; label: string; help: string; value: string | null; by: PersonRef | null; at: string | null }[];
   health: { key: string; label: string; ok: boolean; detail: string }[];
   calibrations: Calibration[];
-  sessions: { id: string; created_at: string; last_seen_at: string; current: boolean }[];     // this user's own
+  signing_keys: SigningKey[];         // the key that signs packs and ledger exports first, then the retired ones
+  sessions: { id: string; created_at: string; last_seen_at: string; current: boolean; address: string | null }[];     // this user's own
 }

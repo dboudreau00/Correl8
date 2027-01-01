@@ -6,19 +6,22 @@ dump goes when its time is up, as the project map has it, and what matched, the 
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import logging
 import math
 import socket
 import tempfile
 import threading
+from urllib.parse import urlsplit
 
 from correl8 import (
     access,
     accounts,
     alerts,
+    audit,
+    backup,
     claims,
-    crypto,
     events,
     jobs,
     ledger,
@@ -29,7 +32,7 @@ from correl8 import (
 )
 from correl8.config import settings
 from correl8.db import Conn, all_rows, one, transaction, value
-from correl8.errors import invalid
+from correl8.errors import conflict, invalid
 
 log = logging.getLogger("correl8.upkeep")
 #: Locked files re-hashed each day. More when that would take longer than ROUND days to get round all of them.
@@ -48,13 +51,20 @@ DECLARATIONS = {
     "LAWFUL_BASIS": "The legal ground for holding other people's data, such as victims' records found in dumps."}
 
 
-def declare(conn: Conn, user, key: str, words: str) -> None:
-    """Kept for good: a new statement is added beside the old ones, and the latest is the one in force."""
+def declare(conn: Conn, user, key: str, words: str, *, replaces: dt.datetime | None = None) -> None:
+    """Kept for good: a new statement is added beside the old ones, and the latest is the one in force. `replaces` is when the one it
+    takes the place of was made, so that nobody puts one aside without having read it."""
     access.need_admin(user)
     if key not in DECLARATIONS:
         raise invalid("That is not a declaration Correl8 asks for.")
     if len(words.strip()) < 3:
         raise invalid("Write the declaration out. A few words at least.")
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext('declaration'), hashtext(%s))", (key,))
+    now = one(conn, """SELECT d.declared_at, u.name FROM declaration d JOIN app_user u ON u.id = d.declared_by
+                        WHERE d.key = %s ORDER BY d.declared_at DESC LIMIT 1""", (key,))
+    if now and now["declared_at"] != replaces:
+        raise conflict(f"This is on record already: {now['name']} declared it on {now['declared_at']:%Y-%m-%d at %H:%M} UTC. Read it, then "
+                       "change it.")
     conn.execute("INSERT INTO declaration (key, value, declared_by) VALUES (%s, %s, %s)", (key, words.strip(), user.id))
     ledger.record(conn, user, "DECLARATION_MADE", "declaration", None, key=key, value=words.strip())
 
@@ -128,6 +138,12 @@ def _dump_originals() -> None:
     items.drop_dump_originals()
 
 
+def _trash() -> None:
+    """What was deleted by a person and has waited its days is purged, a day after they were told."""
+    from correl8 import items
+    items.purge_trash()
+
+
 def _stale_claims() -> None:
     with transaction() as conn:
         days = policy.current(conn)["content"]["retention"]["stale_claim_days"]
@@ -193,7 +209,7 @@ def daily(payload: dict) -> None:
     """Safe to run twice: alerts are not repeated while unread. One step failing does not skip the others."""
     broken = []
     # The check comes before the anchor, so the anchor covers the row that records it.
-    for step in (_check_ledger, _anchor, _dump_originals, _due_for_deletion, _stale_claims, _end_sessions, _rehash):
+    for step in (_check_ledger, _anchor, _dump_originals, _trash, _due_for_deletion, _stale_claims, _end_sessions, _rehash):
         try:
             step()
         except Exception:  # noqa: BLE001
@@ -257,14 +273,18 @@ def _sandbox(conn: Conn) -> tuple[bool, str]:
 
 
 def _worker(conn: Conn) -> tuple[bool, str]:
-    row = one(conn, """SELECT
+    row = one(conn, f"""SELECT
           (SELECT count(*) FROM job WHERE state = 'QUEUED' AND coalesce(not_before, created_at) < now() - interval '5 minutes') AS waiting,
           (SELECT count(*) FROM job WHERE state = 'FAILED' AND finished_at > now() - interval '1 day') AS failed,
+          (SELECT count(*) FROM job WHERE state = 'RUNNING' AND started_at < now() - interval '{jobs.LONG}') AS long,
           (SELECT max(finished_at) FROM job WHERE state = 'DONE') AS last,
           EXISTS (SELECT 1 FROM job WHERE kind = 'daily' AND created_at > now() - interval '26 hours') AS daily""")
     failed = f" {row['failed']} jobs failed in the last day: see the worker's log." if row["failed"] else ""
     if row["waiting"]:
         return False, f"{row['waiting']} jobs have waited more than five minutes. Start `correl8 worker`.{failed}"
+    if row["long"]:
+        return False, (f"{row['long']} {'job has' if row['long'] == 1 else 'jobs have'} been running for more than ten minutes. A job whose "
+                       f"worker stopped is taken again at once by the next one. If none is running, start `correl8 worker`.{failed}")
     if not row["daily"]:
         return False, f"The daily upkeep has not run in the last day. Start `correl8 worker`.{failed}"
     last = f" The last job finished on {row['last']:%Y-%m-%d at %H:%M} UTC." if row["last"] else ""
@@ -277,7 +297,13 @@ def _anchored(conn: Conn) -> tuple[bool, str]:
                          FROM ledger_anchor a ORDER BY a.seq DESC LIMIT 1""")
     if row is None:
         return False, "No copy of the ledger's head is in locked storage yet. Run `correl8 ledger anchor`."
-    return row["recent"] or row["at_head"], f"Row {row['seq']} was anchored on {row['created_at']:%Y-%m-%d at %H:%M} UTC."
+    # How much is not under a locked copy yet, in numbers. A cut or a rewrite of those rows would pass the check.
+    open_ = ledger.unprotected(conn)
+    waiting = bool(open_["rows"]) and value(conn, "SELECT %s < now() - interval '1 hour'", (open_["since"],))
+    return not waiting, (f"Row {row['seq']} was anchored on {row['created_at']:%Y-%m-%d at %H:%M} UTC. " + (
+        "Every row is under a locked copy." if not open_["rows"] else
+        f"{open_['rows']} {'row' if open_['rows'] == 1 else 'rows'} since then {'is' if open_['rows'] == 1 else 'are'} not yet protected, "
+        f"the oldest from {open_['since']:%Y-%m-%d %H:%M} UTC.") + (" Start `correl8 worker`, or anchor now on Activity." if waiting else ""))
 
 
 def _verified(conn: Conn) -> tuple[bool, str]:
@@ -292,26 +318,43 @@ def _verified(conn: Conn) -> tuple[bool, str]:
 
 
 def _keys(conn: Conn) -> tuple[bool, str]:
+    from correl8 import keys
     s = settings()
-    # One stored file key for each key-encryption key in use: a wrong value shows here, not on the day a file is wanted.
-    for r in all_rows(conn, "SELECT DISTINCT ON (kek_id) kek_id, wrapped_key FROM blob WHERE deleted_at IS NULL ORDER BY kek_id"):
-        try:
-            crypto.unwrap(r["wrapped_key"], r["kek_id"], store._KEY_PURPOSE)
-        except crypto.Tampered:
-            return False, (f"Key {r['kek_id']} is missing or wrong, so files sealed under it cannot be opened. Restore it "
-                           "to CORREL8_KEK or CORREL8_KEK_RETIRED.")
-    return True, f"New files are sealed under key {s.kek_id}. Every key that stored files need is present."
+    said = keys.wrong(conn)             # compared with the check value the database keeps, not found out on the day a file is wanted
+    if said:
+        return False, said
+    away = keys.missing(conn)
+    if away:
+        return False, (f"Key {', '.join(sorted(away))} is missing, so {sum(away.values())} stored files under it cannot be opened. Restore it "
+                       "to CORREL8_KEK_RETIRED.")
+    return True, (f"New files are sealed under key {s.kek_id}, check value {keys.active_check()}. Every key that stored files need is present "
+                  "and is the one the database knows.")
+
+
+def _https(conn: Conn) -> tuple[bool, str]:
+    url = settings().base_url
+    if url.startswith("https://"):
+        return True, f"It is reached at {url}."
+    if urlsplit(url).hostname in ("localhost", "127.0.0.1", "::1"):
+        return True, f"It is reached from this computer only, at {url}. Put it behind HTTPS before anybody uses it from another one."
+    return False, (f"{url} is not encrypted, so passwords and evidence can be read on the way. Put it behind a proxy that speaks HTTPS, and set "
+                   "CORREL8_BASE_URL to the https address.")
 
 
 CHECKS = (("database", "Database", _database), ("storage", "Storage and object lock", _storage),
           ("sandbox", "File reader is offline", _sandbox), ("worker", "Worker", _worker),
           ("anchor", "Last ledger anchor", _anchored), ("ledger", "Last ledger check", _verified),
-          ("keys", "Encryption keys", _keys))
+          ("backup", "Last backup", backup.health_last), ("backup_check", "Last backup check", backup.health_check),
+          ("addresses", "Where people sign in from", audit.health_addresses), ("signing", "Signing key", audit.health_signing),
+          ("keys", "Encryption keys", _keys), ("https", "Encrypted connection", _https))
 
 
-def health(conn: Conn) -> list[dict]:
+def health(conn: Conn, only=None) -> list[dict]:
+    """Every check, or those with a key in `only`."""
     out = []
     for key, label, check in CHECKS:
+        if only is not None and key not in only:
+            continue
         try:
             with conn.transaction():          # one check that fails must not take the next ones with it
                 ok, detail = check(conn)

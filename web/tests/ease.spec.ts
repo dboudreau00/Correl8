@@ -427,8 +427,6 @@ test('a name on a roster is joined to its profile, and a plain list is read as o
   await btn(p, 'Import').click()
   await p.getByLabel('Text', { exact: true }).fill('late_arriva1 - courier\npale_rook - driver')
   await btn(p, 'Review import').click()
-  await expect(p.getByRole('alert')).toContainText('No names were found')
-  await btn(p, 'Read it as a staff list').click()
   await expect(p.getByLabel('Decision for pale_rook')).toHaveValue('NAME_ONLY')
   await btn(p, 'Accept all ties').click()
   await btn(p, 'Create 0 profiles, match 0, add 2 ties').click()

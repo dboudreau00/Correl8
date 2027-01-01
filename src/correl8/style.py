@@ -789,7 +789,7 @@ def calibrations(conn: Conn) -> list[dict]:
 def _known_accounts(conn: Conn, user: User) -> tuple[dict, bool]:
     """{(profile, account id): its speaker names}: accounts somebody confirmed belong to that profile, and whether any is demo data."""
     rows = all_rows(conn, f"""SELECT a.id, a.type, a.norm, a.value, p.id AS who, 'demo' = ANY(p.tags) AS demo FROM account a JOIN profile p ON p.id = a.profile_id
-                               WHERE a.control = 'CONFIRMED' AND p.merged_into_id IS NULL AND p.kind = 'INDIVIDUAL' AND {access.VISIBLE}""", access.params(user))
+                               WHERE a.control = 'CONFIRMED' AND a.held_by = 'ACTOR' AND p.merged_into_id IS NULL AND p.kind = 'INDIVIDUAL' AND {access.VISIBLE}""", access.params(user))
     held: dict = defaultdict(list)
     for s in all_rows(conn, "SELECT DISTINCT profile_id, speaker_key, speaker FROM chat_speaker WHERE profile_id = ANY(%s) AND NOT incidental",
                       (list({r["who"] for r in rows}),)):
@@ -824,7 +824,7 @@ def calibrate(conn: Conn, user: User, language: str, *, synthetic: bool = False)
     units = sorted(units, key=lambda s: s.digest)[:ACCOUNTS]
     shared = {frozenset((r["a"], r["b"])) for r in all_rows(conn, """
         SELECT DISTINCT a.profile_id AS a, b.profile_id AS b FROM account a JOIN account b ON b.type = a.type AND b.norm = a.norm
-         WHERE a.strong AND a.profile_id < b.profile_id AND a.profile_id = ANY(%(w)s) AND b.profile_id = ANY(%(w)s)""", {"w": list({s.who for s in units})})}
+         WHERE a.strong AND b.strong AND a.profile_id < b.profile_id AND a.profile_id = ANY(%(w)s) AND b.profile_id = ANY(%(w)s)""", {"w": list({s.who for s in units})})}
     pairs = [(a, b) for n, a in enumerate(units) for b in units[n + 1:] if frozenset((a.who, b.who)) not in shared]
     same, different = [p for p in pairs if p[0].who == p[1].who], [p for p in pairs if p[0].who != p[1].who]
     missing = []

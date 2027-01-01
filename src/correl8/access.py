@@ -63,6 +63,16 @@ def need_admin(user: User) -> None:
         raise Refused(403, "Only an administrator can do that.")
 
 
+def need_master(user: User) -> None:
+    if not user.master:
+        raise Refused(403, "Only a master administrator can do that. Ask the person who answers for this installation.")
+
+
+def need_auditor(user: User) -> None:
+    if not user.is_auditor:
+        raise Refused(403, "Only an administrator or a reviewer can read the whole ledger.")
+
+
 def need_fresh(user: User) -> None:
     if not user.fresh:
         raise Refused(403, "Enter a new authenticator code to continue.", code="confirm")

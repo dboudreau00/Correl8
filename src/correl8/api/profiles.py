@@ -21,6 +21,7 @@ router = APIRouter()
 
 Tlp = Literal["CLEAR", "GREEN", "AMBER", "AMBER_STRICT", "RED"]
 Control = Literal["CLAIMED", "OBSERVED", "CONFIRMED"]
+HeldBy = Literal["ACTOR", "EXCHANGE", "MIXER", "PAYMENT_SERVICE", "PERSON", "OTHER"]
 Status = Literal["ACTIVE", "DORMANT", "ARRESTED", "RETIRED", "UNKNOWN"]
 Words = Annotated[list[str], Field(max_length=100)]
 Ids = Annotated[list[UUID], Field(max_length=1000)]
@@ -29,6 +30,8 @@ Ids = Annotated[list[UUID], Field(max_length=1000)]
 class Identifier(Body):
     type: str = Field(max_length=40)
     value: str = Field(max_length=2000)
+    held_by: Literal["ACTOR", "EXCHANGE", "MIXER", "PAYMENT_SERVICE", "PERSON", "OTHER"] | None = None
+    holder: str | None = Field(None, max_length=200)
 
 
 class NewProfile(Body):
@@ -42,6 +45,12 @@ class NewProfile(Body):
     languages: Words = Field(default_factory=list)
     identifiers: list[Identifier] = Field(default_factory=list, max_length=200)
     force: bool = False
+    case_reference: str = Field("", max_length=200)
+    legal_basis: str = Field("", max_length=2000)
+    officer_in_case: str = Field("", max_length=200)
+    text: str | None = Field(None, max_length=items.MAX_TEXT)
+    source_url: str | None = Field(None, max_length=2000)
+    written_by_subject: bool = False
 
 
 class Changes(Body):
@@ -58,6 +67,9 @@ class Changes(Body):
     avatar_item_id: UUID | None = None
     first_seen: dt.date | None = None
     last_seen: dt.date | None = None
+    case_reference: str | None = Field(None, max_length=200)
+    legal_basis: str | None = Field(None, max_length=2000)
+    officer_in_case: str | None = Field(None, max_length=200)
 
 
 class Person(Body):
@@ -83,6 +95,9 @@ class NewAccount(Body):
     last_seen: dt.date | None = None
     note: str = Field("", max_length=2000)
     item_id: UUID | None = None
+    held_by: HeldBy | None = None
+    holder: str = Field("", max_length=200)
+    cluster: str = Field("", max_length=80)
 
 
 class AccountChanges(Body):
@@ -91,6 +106,9 @@ class AccountChanges(Body):
     first_seen: dt.date | None = None
     last_seen: dt.date | None = None
     note: str | None = Field(None, max_length=2000)
+    held_by: HeldBy | None = None
+    holder: str | None = Field(None, max_length=200)
+    cluster: str | None = Field(None, max_length=80)
 
 
 class Merge(Body):

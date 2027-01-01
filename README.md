@@ -18,15 +18,64 @@
   <img src="docs/images/overview.webp" alt="An actor's profile: judgements with their grades, branding, identifiers and material waiting to be judged">
 </picture>
 
-Correl8 is a self-hosted workspace for analysts who track cybercriminals. Every actor and every crew has a page. Anything that might concern them can be dropped on it. What you
-conclude is graded, and the grade can never be higher than the evidence under it allows.
+Correl8 is a self-hosted workspace for people who track cybercriminals: threat intelligence teams, police investigators and blockchain investigators. Every actor and every
+crew has a page. Anything that might concern them can be dropped on it. What you conclude is graded, and the grade can never be higher than the evidence under it allows.
 
 **Loose while you work, strict when you finish.** Nobody is asked for a source while thinking. A report is another matter: it comes from a frozen version, names what it rests on, says what
 is not known, and can be checked years later.
 
 > The screenshots show the case that `correl8 demo` makes. Every person, crew, message and picture in it is invented.
 
-[Evidence](#get-evidence-in) · [Branding](#branding) · [Grades](#grades-that-have-to-be-earned) · [Analysis](#see-the-whole-picture) · [Reports](#reports) · [Run it](#run-it) · [Security](#built-to-be-doubted)
+[What you get](#what-you-get) · [Evidence](#get-evidence-in) · [Branding](#branding) · [Grades](#grades-that-have-to-be-earned) · [Analysis](#see-the-whole-picture) · [Money](#follow-the-money) · [Keeping evidence](#keep-it-and-prove-it) · [Reports](#reports) · [Audit log](#the-whole-audit-log) · [Run it](#run-it)
+
+## What you get
+
+One self-hosted program for the whole job: from the first pasted post to a report that stands up to questions. ● marks what each kind of team leans on most.
+
+| | Feature | CTI | Police | Blockchain |
+|---|---|:-:|:-:|:-:|
+| **Profiles** | A page for every actor and every crew: aliases, roles, languages, status, owner, tags | ● | ● | ● |
+| | Duplicate warnings, merge with undo, split, side-by-side compare | ● | ● | ● |
+| | Search by anything pasted: a name, a fragment of an address, a whole message | ● | ● | ● |
+| | Case reference, legal basis, officer in the case, your own exhibit numbers | | ● | ● |
+| **Identifiers** | 35+ kinds recognised in pasted text and reduced to one form: Telegram, Jabber, Tox, Session, Matrix, email, phone, PGP, domains, onion addresses, IPs | ● | ● | ● |
+| | Wallets: Bitcoin, Ethereum, Monero, Tron, Solana, Litecoin, Bitcoin Cash, Lightning, ENS, with checksums verified; transaction ids and file hashes | ● | | ● |
+| | Whose it is: the actor's own, or an exchange, mixer or third party, so a deposit address is never read as the actor's | | ● | ● |
+| | Shared identifiers found across profiles and drawn in the network | ● | ● | ● |
+| **Evidence in** | Drop or paste anywhere: files, screenshots, chat exports, dump archives, text, many links at once | ● | ● | ● |
+| | Untrusted files opened by a reader with no network and no secrets; text read from pictures; metadata kept | ● | ● | ● |
+| | Chats become conversations with a name for every speaker (Telegram, XMPP, Tox, forum threads, CSV) | ● | ● | |
+| | Dumps keep only the rows about your actor, with passwords masked | ● | ● | |
+| | Branding: logos, avatars, banners, thread designs, advertisements, with look-alikes on other profiles pointed out | ● | ● | |
+| **Evidence kept** | Every original hashed twice on arrival, encrypted under its own key, fetched back byte for byte | ● | ● | ● |
+| | Sealing under a storage lock nobody can shorten or lift, the storage administrator included | ● | ● | ● |
+| | Nothing a claim or a finished report rests on can be deleted; deleted items wait 30 days in a trash | ● | ● | ● |
+| | Chain of custody for each exhibit, as a record you can download | | ● | ● |
+| | Automatic encrypted backups to a folder you choose, verified, with a one-command restore | ● | ● | ● |
+| **Analysis** | Claims graded on a fixed scale, with a ceiling worked out from the evidence, and a reason for every grade | ● | ● | ● |
+| | Crews and networks, membership over time, group maps imported from rosters and staff lists | ● | ● | ● |
+| | Payments between wallets with amount, asset, transaction id and time, on the timeline and the network | | ● | ● |
+| | Timeline of events, evidence, accounts and ties | ● | ● | ● |
+| | Typing signature, behaviour indicators with dated quotes, motivation | ● | ● | |
+| | Competing explanations weighed against the same evidence; naming a real person needs a second reviewer | ● | ● | ● |
+| | MITRE ATT&CK technique references on capabilities | ● | | |
+| **Reports** | Full profile, attribution report and one-page summary as PDF/A, from a frozen, reviewed version | ● | ● | ● |
+| | Custom reports: tick the parts, add pictures and stretches of chat as appendices, start from "Court bundle" or "SOC handover" | ● | ● | ● |
+| | Evidence pack that a recipient verifies offline, signed by your installation | | ● | ● |
+| | STIX 2.1 with indicators and techniques, indicator CSV for a SOC, profile CSV | ● | | ● |
+| | Disclosure schedule listing every item with its state, reason and hash | | ● | |
+| **Audit** | Every read, change, export and refusal in a hash-chained ledger, with who, when, from where | ● | ● | ● |
+| | A master administrator who sees the whole log and exports it as a signed file anybody can check offline | ● | ● | ● |
+| | Alerts for what matters: sign-in attacks, account changes, mass exports, failed integrity checks | ● | ● | ● |
+| **Access** | Four roles, clearance by TLP, per-profile access lists, restricted sections for behaviour, ideology and identity | ● | ● | ● |
+| | Password and authenticator code always; what you may not open does not exist for you | ● | ● | ● |
+| **Running it** | One installer with a security step; update, status and uninstall by the same script | ● | ● | ● |
+| | A release package with a prebuilt image: no build tools needed | ● | ● | ● |
+| | Health page, first steps on Home, a Help page and keyboard shortcuts | ● | ● | ● |
+| | Light and dark, works on a phone | ● | ● | ● |
+
+**What it is not.** Correl8 does not look anything up by itself: it never queries a blockchain, a forum or a chat service, and nothing leaves your machine. It runs on one x86-64
+machine with Docker, for one team. It is the place to keep, weigh and report what your people collect. [Know before you rely on it](#know-before-you-rely-on-it) lists its limits.
 
 ## Get evidence in
 
@@ -83,10 +132,39 @@ Paste a message into the search field and every identifier in it is recognised, 
 
 ![Pasted text, with its identifiers matched to profiles](docs/images/search.webp)
 
+## Follow the money
+
+Record who paid whom: amount, asset, chain, transaction and time. Paste a transaction and two addresses and the form fills itself. A payment sits on both timelines, is an arrow in the
+network, and is printed in reports, CSV and STIX. It counts once accepted evidence shows it.
+
+![Payments of an actor, with both ends named](docs/images/money.webp)
+
+Every wallet says **whose it is**: the actor's own, or an exchange's, a mixer's, a payment service's, somebody else's. A deposit address at an exchange is never read as the actor's wallet, and
+never links two people. Bitcoin, Ethereum, Monero, Tron, Solana, Litecoin, Bitcoin Cash and Lightning addresses are checked by their own checksum, so a typing slip is refused.
+
+![An actor's identifiers, each with its holder](docs/images/accounts.webp)
+
+## Keep it, and prove it
+
+Every original is hashed twice when it arrives, encrypted under a key of its own, and can be fetched back byte for byte. Sealing puts it under a lock nobody can lift. Nothing that a claim or a
+finished report rests on can be deleted by anybody. What you do delete waits 30 days in a trash, out of sight, and can be restored.
+
+| The custody of one exhibit | The trash |
+|---|---|
+| ![The custody record of a sealed exhibit](docs/images/custody.webp) | ![Deleted items, with who, when, why and the date they go](docs/images/trash.webp) |
+
+Each exhibit carries its whole history: who took it in, who opened it, every report and pack it went into and who downloaded those. Download it as a custody record with row hashes, and a
+disclosure schedule for the whole profile. A profile holds your case reference, legal basis and officer in the case, and an item your own exhibit number.
+
+**Backups are made for you,** into a folder you choose, encrypted with your key and checked after they are written. One command brings a whole installation back on a new machine, locks and
+audit log included.
+
 ## Reports
 
-Standard reports are one click: a full profile, an attribution report, a single page, CSV, STIX 2.1, or an evidence pack that checks its own hashes. When you need something else, **build your own**. Tick the
-parts you want, pick pictures, chats and texts as appendices, put them in order, and see the outline as you go. Everything beyond the standard parts is off until you ask for it.
+Standard reports are one click: a full profile, an attribution report, a single page, CSV, STIX 2.1 with indicators and ATT&CK techniques, an indicators CSV for a SOC, or an evidence pack. The
+pack is signed by your installation, and whoever receives it checks it offline with the script inside. When you need something else, **build your own**, starting from "Court bundle",
+"SOC handover" or nothing. Tick the parts you want, pick pictures, chats and texts as appendices, put them in order, and see the outline as you go. Everything beyond the standard parts
+is off until you ask for it.
 
 ![The report builder, with chosen appendices and a live outline](docs/images/builder.webp)
 
@@ -109,42 +187,94 @@ Every report carries its label, its review, the hash of the version it came from
 |---|---|
 | ![What waits for you today](docs/images/home.webp) **Home.** What waits, and what changed. | ![The list of actors](docs/images/actors.webp) **Actors.** Every profile, with filters and CSV. |
 | ![Judging a possible](docs/images/judge.webp) **Judging.** One question, one reason. | ![Versions and finished reports](docs/images/reports.webp) **Reports.** Versions and every file made from them. |
-| ![The state of each service](docs/images/health.webp) **Health.** Storage lock, file reader, ledger and keys. | ![The sign-in page](docs/images/sign-in.webp) **Sign-in.** Password and a code, always. |
+| ![The state of each service](docs/images/health.webp) **Health.** Storage lock, file reader, ledger, keys and backups. | ![The sign-in page](docs/images/sign-in.webp) **Sign-in.** Password and a code, always. |
+| ![The Help page](docs/images/help.webp) **Help.** The flow in six steps, the words, every shortcut. Press `?`. | ![The list of users](docs/images/users.webp) **Users.** Roles, clearance, last sign-in, and who the master is. |
 
 </details>
+
+## The whole audit log
+
+The person who answers for the system sees all of it. Every read, change, export and refused request is a row: who, when, what, from where, in which session. The **master administrator**
+reads every row whole, also of cases they may not open, and each reading is itself a row. Ready-made views answer the usual questions: sign-ins, exports and downloads, deletions, changes to
+accounts, refusals.
+
+![The activity log, with its views and the check of its integrity](docs/images/activity.webp)
+
+The log leaves the screen as a signed file. `correl8 ledger export`, or Export on Activity, writes a ZIP with every row, the locked anchors and a script that recomputes the chain on any
+computer, with no Correl8 needed. Administrators are alerted to what matters: a locked sign-in, a change to an administrator, many exports or deletions by one person, a failed check.
 
 ## Built to be doubted
 
 - **Sealed means sealed.** Evidence and reports sit under a storage lock that nobody can shorten, the storage administrator included.
-- **Everything leaves a trace.** Reads, changes and exports go into a hash-chained ledger that is checked against copies in locked storage.
+- **Everything leaves a trace.** The ledger is hash-chained and checked against copies in locked storage, made within two minutes of a row that matters. It says how many rows are not yet protected.
+- **Signed hand-over.** Packs and exports carry the signature of your installation, whose fingerprint is on the cover of every report.
 - **The rules are in the database,** not only in the code: an author cannot review their own work, a possible cannot support a grade, and Correl8's own output never counts as evidence.
 - **What you may not open does not exist.** No name, count or error gives a closed profile away.
-- **Encrypted at rest,** each file under its own key. Sign-in always takes a second factor.
+- **Encrypted at rest,** each file under its own key, and the server refuses to start with the wrong one. Sign-in always takes a second factor.
 
-![The ledger, checked and intact](docs/images/activity.webp)
-
-Version 0.1 has not been audited by anybody outside the project. [SECURITY.md](SECURITY.md) says what is known and how to report a problem.
+Version 0.2 has not been audited by anybody outside the project. [SECURITY.md](SECURITY.md) says what is known and how to report a problem.
 
 ## Run it
 
-You need Docker with Compose on an x86-64 machine, with Linux or with Windows and WSL2. The storage image is not built for ARM.
+You need an x86-64 computer with at least 2 GB of memory (8 GB recommended), 5 GB of free disk, and Docker with Compose 2.17 or later. The storage image is not built for ARM.
+
+**On Windows, run Correl8 inside WSL2.** Open your Ubuntu window and type every command there. Keep the folder in your Linux home (`~`), not under `/mnt/c`.
+
+On Ubuntu, Docker is installed once with:
+
+```sh
+sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2
+sudo usermod -aG docker $USER      # then close the terminal and open a new one
+```
+
+### From a release package (recommended)
+
+Take the newest version from the [Releases page](https://github.com/dboudreau00/Correl8/releases) and put its number in the first line:
+
+```sh
+V=0.2.0
+curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/correl8-$V.tar.gz
+curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/SHA256SUMS
+sha256sum -c SHA256SUMS && tar xzf correl8-$V.tar.gz && cd correl8 && ./install.sh
+```
+
+The second check must say `OK`. It shows that the download arrived whole. The package names the program image by its digest, so that exact image is what runs.
+
+### From the source
 
 ```sh
 git clone https://github.com/dboudreau00/Correl8.git && cd Correl8
-docker build -t correl8:local .
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/srv correl8:local correl8 setup      # writes .env with new secrets
-docker compose up -d --wait
-docker compose run --rm app correl8 create-user --email you@example.test --name "Your name" --role ADMIN --clearance RED \
-  --section BEHAVIOUR --section IDEOLOGY --section IDENTITY
+./install.sh
 ```
 
-Put the `otpauth://` address it prints into an authenticator app, such as Aegis or any other that takes TOTP codes. Open http://localhost:8080, sign in with the temporary password
-and choose your own. Home tells you what to declare before files are accepted.
+This builds the image on your machine, which takes a few minutes the first time.
 
-**To look around first,** run `docker compose run --rm app correl8 demo` instead of `create-user`. It makes the case in the screenshots and prints three accounts. Use a throwaway deployment: it
-locks files that cannot be deleted before their date.
+### What the installer asks
 
-> **Keep a copy of `CORREL8_KEK` from `.env` somewhere safe.** Without that key no stored file can ever be opened.
+1. **Who can reach it:** this machine only (the default), or other machines through your own HTTPS reverse proxy. Plain HTTP over a network is not offered.
+2. **Backups:** the folder, how often and how many copies. They are made by themselves from then on, encrypted with your key, and checked after they are written.
+3. **The key:** you confirm that you have stored a copy of `CORREL8_KEK` away from this machine.
+4. **The first administrator:** an email and a name. The temporary password, the authenticator code and the recovery codes are shown once.
+
+Then open http://localhost:8080, sign in and choose your own password. Record the declarations under Settings before files are accepted, and add a colleague who can review: nobody approves their own work.
+
+**To look around first,** run `./install.sh --demo`. It makes the case in the screenshots and prints three accounts. It is a throwaway: it locks files that cannot be deleted before their date. Remove it with `./install.sh --uninstall`.
+
+| Command | Does |
+|---|---|
+| `./install.sh` | Installs. Run again, it starts what is stopped and changes nothing else |
+| `./install.sh --status` | Says what is running and how it is set up |
+| `./install.sh --configure` | Changes the address, port or backup settings |
+| `./install.sh --update` | Makes a backup, then moves to a new version and keeps the data. From a package, unpack the new one over the same folder first; from source, `git pull` first |
+| `./install.sh --restore FOLDER` | Brings a whole installation back on a new machine from a backup folder and the key you stored: evidence, locks and audit log |
+| `./install.sh --uninstall` | Asks twice, then destroys the program's data, sealed evidence included |
+
+`./install.sh --help` lists the options for installing without being asked.
+
+> **Keep a copy of `CORREL8_KEK` from `.env` somewhere safe, apart from the backups.** Without that key no stored file and no backup can ever be opened. The installer prints the key's
+> check value at that question: write it on the copy. Settings, Health shows the value the database expects.
+
+The first administrator is the **master administrator**: the one who reads the whole audit log and whom no other administrator can demote.
 
 <details>
 <summary><b>What runs, and what each part can see</b></summary>
@@ -154,24 +284,31 @@ locks files that cannot be deleted before their date.
 | `app` | The API and the portal | Database (as a role that can only add to the ledger), storage, key |
 | `worker` | Queued work and the daily upkeep | The same |
 | `parser` | Opens untrusted files | No network, no secrets, only the shared spool |
+| `backup` | Makes and checks the backups | Database, storage, key, and the backup folder |
 | `migrate` | Applies schema changes, then stops | The database owner |
 | `postgres`, `minio` | Data and files | Not published outside the compose network |
 
 </details>
 
 <details>
-<summary><b>Commands</b></summary>
+<summary><b>Commands inside the program</b></summary>
+
+Run them with `docker compose exec app correl8 ...` in the install folder.
 
 | Command | Does |
 |---|---|
-| `correl8 setup` | Writes `.env`, readable by you alone. Never overwrites one |
+| `correl8 setup` | Writes `.env`, readable by you alone. Never overwrites one. `install.sh` calls it for you |
 | `correl8 migrate` | Creates or updates the database and the buckets |
-| `correl8 create-user`, `unlock-user` | Makes an account and prints its sign-in details once; opens one that wrong codes have locked |
+| `correl8 create-user`, `unlock-user`, `reset-user` | Makes an account and prints its sign-in details once; opens one that wrong codes have locked; gives one new sign-in details |
+| `correl8 master --email ...` | Makes somebody a master administrator, or with `--remove` takes that away. Run it in the migrate container: `docker compose run --rm migrate correl8 master ...` |
+| `correl8 backup run`, `list`, `verify` | Makes a backup now, lists them, reads the newest from end to end. Run them in the `backup` container |
+| `correl8 evidence verify --all` | Hashes every stored file again and records the result |
+| `correl8 ledger export --out -` | Writes the ledger, or part of it, as a signed ZIP that is checked without Correl8. From the install folder: `docker compose exec -T app correl8 ledger export --out - > ledger.zip` |
 | `correl8 serve`, `worker`, `parser` | The three services |
 | `correl8 ledger verify` | Recomputes the ledger and compares it with its anchors. Exit 1 if anything was changed |
 | `correl8 ledger anchor` | Copies the head of the ledger to locked storage |
 | `correl8 policy load FILE` | Loads a new edition of the rules reports are held to |
-| `correl8 rotate-keys` | Wraps every file key again under a new `CORREL8_KEK` and `CORREL8_KEK_ID` |
+| `correl8 rotate-keys` | Wraps every file key again under a new `CORREL8_KEK` and `CORREL8_KEK_ID`. Run it in the migrate container. It lists anything that did not open: keep the old key while it lists any |
 | `correl8 demo` | Fills an empty database with the invented case |
 
 </details>
@@ -179,9 +316,12 @@ locks files that cannot be deleted before their date.
 ## Know before you rely on it
 
 - **The typing signature has never been measured on real writing.** Until an administrator calibrates it on accounts whose owner is known, every comparison answers "inconclusive".
-- **Backups are yours to arrange:** the `database` volume, the `files` volume and, kept apart from both, the key.
+- **Backups are made for you, and moving them off the machine is yours to do.** Copy the backup folder to another disk now and then, and keep the key apart from it: without the key nobody can open a backup, and neither can you. Anything deleted stays in older backups until they are thinned out.
 - **The app holds the storage root credential.** The lock holds against it, but unsealed material does not have that protection. Give it a narrower one if the machine is shared.
 - **Link capture is off** unless `CORREL8_CAPTURE_PROXY` points at a separate exit (an `http://` proxy) and Playwright with Chromium is installed. Without it a link is kept as a reference.
+- **Behind a reverse proxy, set `CORREL8_TRUSTED_PROXIES=1`** (the installer does when you choose that). Without it every request is recorded with the proxy's address, and Settings, Health says so.
+- **Rows written since the last locked copy of the ledger** could be cut or rewritten by whoever holds the database owner's password. That window is minutes, and its size is shown.
+- **A damaged file in the backup folder stops a restore** of every backup that holds it, and says which file. Keep a second copy of the folder on another disk.
 - **MinIO must stay on its private network.** The release used here has known holes, which [SECURITY.md](SECURITY.md) names.
 - **It names suspects and holds other people's data.** Have a lawful basis and a policy before the first real case. Nothing here is legal advice.
 

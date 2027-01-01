@@ -30,14 +30,15 @@ def refs(conn: Conn, user: User, ids) -> dict:
 
 
 def holders(conn: Conn, user: User, pairs, *, other_than=None) -> dict:
-    """{(type, norm): [ProfileRef]} of readable, unmerged profiles that hold each identifier."""
+    """{(type, norm): [ProfileRef]} of readable, unmerged profiles that hold each identifier as their own. Those that only say
+    whose it is are in `ownership.marked`."""
     pairs = list({(t, n) for t, n in pairs})
     out: dict = {p: [] for p in pairs}
     if pairs:
         for r in all_rows(conn, f"""SELECT a.type, a.norm, p.id, p.kind, p.display_name, p.classification
                                       FROM unnest(%(t)s::text[], %(n)s::text[]) AS w(type, norm)
                                       JOIN account a ON a.type = w.type AND a.norm = w.norm JOIN profile p ON p.id = a.profile_id
-                                     WHERE p.merged_into_id IS NULL AND p.id IS DISTINCT FROM %(x)s::uuid AND {access.VISIBLE}
+                                     WHERE p.merged_into_id IS NULL AND a.held_by = 'ACTOR' AND p.id IS DISTINCT FROM %(x)s::uuid AND {access.VISIBLE}
                                        AND {access.ACCOUNT_SEEN}
                                      ORDER BY p.display_name""",
                           access.params(user, t=[p[0] for p in pairs], n=[p[1] for p in pairs], x=other_than)):
@@ -63,6 +64,7 @@ def item_cards(conn: Conn, rows: list[dict], user: User | None = None) -> list[d
                (SELECT count(*) FROM item_identifier f WHERE f.item_id = i.id) AS identifiers,
                (SELECT count(*) FROM item s JOIN profile p ON p.id = s.profile_id
                  WHERE s.origin_group = i.origin_group AND s.id <> i.id AND {seen}) AS shared
+               , (SELECT b.deleted_at IS NOT NULL FROM blob b WHERE b.id = coalesce(i.sealed_blob_id, i.blob_id)) AS original_deleted
           FROM item i WHERE i.id = ANY(%(ids)s)""", access.params(user, ids=ids) if user else {"ids": ids})}
     out = []
     for r in rows:
@@ -76,7 +78,10 @@ def item_cards(conn: Conn, rows: list[dict], user: User | None = None) -> list[d
             "children": n["children"], "identifiers": n["identifiers"], "sources_shared_with": n["shared"],
             # What was linked as a dump is on the clock as well: its original goes, and the matches stay.
             "retention_until": r["retention_until"] if not gone and r["state"] != "SEALED" else None,
-            "integrity_failed": r["integrity_failed_at"] is not None, "created_by": person(r["created_by"], r["created_by_name"])})
+            "integrity_failed": r["integrity_failed_at"] is not None, "created_by": person(r["created_by"], r["created_by_name"]),
+            # The force's own number for it, the offset its time of day was read at, and whether the clock took its original.
+            "exhibit_ref": r.get("exhibit_ref") or "", "occurred_offset": r.get("occurred_offset"),
+            "original_deleted": bool(n["original_deleted"]) and not gone})
     return out
 
 
@@ -86,16 +91,20 @@ def claim(row: dict) -> dict:
         **{k: row[k] for k in ("id", "section", "label", "value", "stance", "key_judgement", "confidence", "reliability", "credibility",
                                "basis", "rationale", "graded_at", "cap", "cap_reasons", "to_raise", "may_raise", "lowered_from",
                                "lowered_reason", "has_open_contradiction", "contradiction_note", "stale", "last_reviewed_at", "observed_at",
-                               "valid_from", "valid_to", "classification", "hidden_items", "created_at")},
+                               "valid_from", "valid_to", "classification", "techniques", "hidden_items", "created_at")},
         "graded_by": person(row["graded_by"], row.get("graded_by_name")),
         "second_review": person(row["second_review_by"], row.get("second_review_name")),
-        "items": [{k: i[k] for k in ("id", "title", "kind", "state", "role", "note")} for i in row["items"]]}
+        # original_deleted: the clock took the file this claim names, and its hash, listing and matches are what is left.
+        "items": [{k: i[k] for k in ("id", "title", "kind", "state", "role", "note")} | {"original_deleted": bool(i.get("original_deleted"))}
+                  for i in row["items"]]}
 
 
 def ledger_rows(conn: Conn, user: User, rows: list[dict]) -> list[dict]:
     """LedgerRow. A profile the reader may not open is left out of the row, not the row out of the list."""
+    from correl8 import audit
     from correl8.vocab import ACTIONS
     known = refs(conn, user, [r["profile_id"] for r in rows])
-    return [{"seq": r["seq"], "at": r["at"], "actor": r["actor_name"], "action": r["action"],
+    # `audit.dressed` adds who exactly, what the object is called and, for auditors, where from: each as far as this reader may know.
+    return audit.dressed(conn, user, [{"seq": r["seq"], "at": r["at"], "actor": r["actor_name"], "action": r["action"],
              "label": ACTIONS.get(r["action"], r["action"].replace("_", " ").capitalize()), "object_type": r["object_type"],
-             "object_id": r["object_id"], "profile": known.get(r["profile_id"]), "detail": r["detail"]} for r in rows]
+             "object_id": r["object_id"], "profile": known.get(r["profile_id"]), "detail": r["detail"]} for r in rows], rows)

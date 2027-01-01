@@ -21,7 +21,7 @@ from correl8.jsonutil import plain
 from correl8.vocab import LABELS
 
 #: In the order they are printed, with the section of the claims each one holds.
-STANDARD = {"SUMMARY": None, "KEY_JUDGEMENTS": None, "IDENTIFIERS": "OVERVIEW", "BRANDING": None, "TIMELINE": "ACTIVITY", "GROUPS": "GROUPS",
+STANDARD = {"SUMMARY": None, "KEY_JUDGEMENTS": None, "IDENTIFIERS": "OVERVIEW", "BRANDING": None, "TIMELINE": "ACTIVITY", "PAYMENTS": None, "GROUPS": "GROUPS",
             "CAPABILITY": "CAPABILITY", "STYLE": "STYLE", "ATTRIBUTION": "ATTRIBUTION", "GAPS": None}
 EXTRA = {"BEHAVIOUR": "BEHAVIOUR", "IDEOLOGY": "IDEOLOGY", "IDENTITY": "IDENTITY", "REASONING": None, "NOTES": None, "SOURCES": None,
          "IMAGE_DETAILS": None, "REJECTED": None, "CUSTODY": None}
@@ -103,11 +103,12 @@ def _parts(user: User, v: dict, version: dict, content: dict, offer: dict | None
     shut = "" if versions.cleared(user, c["classification"], c["sections"]) else "This version holds material you are not cleared for."
     inside = lambda section: sum(x["section"] == section for x in c["claims"])  # noqa: E731
     counts = {"KEY_JUDGEMENTS": len(c["key_judgements"]), "IDENTIFIERS": len(c["accounts"]) + len(c["aliases"]), "BRANDING": len(c["branding"]),
-              "TIMELINE": len(c["events"]) + inside("ACTIVITY"), "GROUPS": len(c["relationships"]), "CAPABILITY": inside("CAPABILITY"),
+              "TIMELINE": len(c["events"]) + inside("ACTIVITY"), "PAYMENTS": len(c["payments"] or ()), "GROUPS": len(c["relationships"]), "CAPABILITY": inside("CAPABILITY"),
               "STYLE": len(c["fingerprints"]), "ATTRIBUTION": len(c["hypotheses"]) + inside("ATTRIBUTION"), "NOTES": len(notes),
               "REJECTED": len(c["rejected"]),
               "IMAGE_DETAILS": sum(i["kind"] == "IMAGE" for i in items.values())}
     nothing = {"BRANDING": "" if "branding" in content else "This version is from before pictures were kept with it. Attach them instead.",
+               "PAYMENTS": "" if "payments" in content else "This version is from before payments were kept with it.",
                "NOTES": "This version holds none." if offer else "This version is from before notes were kept with it.",
                "REJECTED": "This version holds none.", "IMAGE_DETAILS": "There is no picture to attach."}
     out = []
@@ -168,7 +169,7 @@ def make(conn: Conn, user: User, version_id, *, title: str, recipient: str = "",
                      + " are included. The reason is printed and recorded.")
     if wrong:
         raise invalid("This report cannot be made as it was put together.", wrong)
-    part = _selected(content, parts)
+    part = _selected(versions.with_reviews(conn, content), parts)
     chats, withheld = _transcripts(conn, asked, names), _withheld(conn, names, asked)
     room = max(_SHORT, min(_TEXT, _WORDS // max(1, len(asked) - len(chats))))
     part["appendices"] = [_appendix(conn, n, a, chats.get(n), "IMAGE_DETAILS" in parts, room) for n, a in enumerate(asked)]
@@ -238,7 +239,7 @@ def _selected(content: dict, parts) -> dict:
     if not key:
         c["key_judgements"], c["claims"] = [], [x | {"key_judgement": False} for x in c["claims"]]
     kept = {x["id"] for x in c["claims"]}
-    for part, names in (("IDENTIFIERS", ("accounts", "aliases")), ("TIMELINE", ("events",)), ("STYLE", ("fingerprints", "comparisons")),
+    for part, names in (("IDENTIFIERS", ("accounts", "aliases")), ("TIMELINE", ("events",)), ("PAYMENTS", ("payments",)), ("STYLE", ("fingerprints", "comparisons")),
                         ("ATTRIBUTION", ("hypotheses",)), ("REJECTED", ("rejected",))):
         if part not in parts:
             c |= {name: [] for name in names}

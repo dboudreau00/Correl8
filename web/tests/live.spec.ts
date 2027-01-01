@@ -134,10 +134,9 @@ test('files wait for the declarations', async ({ browser }) => {
   await expect(p.locator('main .panel')).toHaveCount(3)
   for (let n = 0; n < 3; n++) {
     const panel = p.locator('main .panel').nth(n)
-    if (!(await panel.getByText('Not declared').count())) continue
-    await btn(panel, 'Declare').click()
-    await dialog(p).locator('textarea').fill('Invented data about invented people.')
-    await dialog(p).getByRole('button', { name: 'Declare' }).click()
+    if (!(await panel.locator('textarea').count())) continue
+    await panel.locator('textarea').fill('Invented data about invented people.')
+    await panel.getByRole('button', { name: /^Declare/ }).click()
     await confirmed(p, 'lead', () => expect(panel).toContainText('Invented data'))
   }
   expect((await get<T.Meta>(p, '/meta')).files_accepted).toBe(true)
@@ -152,6 +151,8 @@ test('create an actor and a group, and meet the duplicate warning', async ({ bro
   await p
     .getByLabel('Identifiers', { exact: true })
     .fill(jabber + '\n48123' + Date.now().toString().slice(-4))
+  // Typed here and found nowhere, so it is no evidence.
+  await p.getByLabel('Keep this text as evidence').uncheck()
   await btn(p, 'Create actor').click()
   await expect(p.getByRole('alert')).toContainText('Say what kind of identifier')
   await p.getByLabel(/^Type of/).selectOption({ label: 'ICQ number' })
@@ -434,7 +435,7 @@ test('weigh two hypotheses, submit, have somebody else approve, and download', a
     .locator('.line', { hasText: actor })
     .getByRole('link', { name: /^Version/ })
     .click()
-  await expect(r.getByText('Sells access to networks')).toBeVisible()
+  await expect(r.getByText('Sells access to networks').first()).toBeVisible()
   await btn(r, 'Approve').click()
   await r.getByLabel('Note').fill('Both explanations were weighed')
   await dialog(r).getByRole('button', { name: 'Approve' }).click()
@@ -443,7 +444,7 @@ test('weigh two hypotheses, submit, have somebody else approve, and download', a
   await p.goto(versionUrl)
   await expect(p.getByText('Complete', { exact: true })).toBeVisible()
   await btn(p, 'Report').click()
-  await p.getByLabel('Type').selectOption('ATTRIBUTION')
+  await expect(p.getByLabel('Attribution report')).toBeChecked()
   await btn(p, 'Create report').click()
   await expect(p.locator('.line', { hasText: '-attribution.pdf' })).toBeVisible({ timeout: 60_000 })
   const [file] = await Promise.all([
@@ -473,7 +474,7 @@ test('import a group map, with every party and tie decided', async ({ browser })
   await p.reload()
   await expect(p.getByLabel('Decision for ' + made)).toHaveValue('NEW')
   await btn(p, 'Accept all ties').click()
-  await p.getByRole('button', { name: /^Create 1 profiles/ }).click()
+  await p.getByRole('button', { name: /^Create 1 profile,/ }).click()
   await expect(p.locator('h1')).toHaveText(group)
   const roster = p.locator('.panel', { hasText: 'Roster' }).last()
   for (const name of [actor, plain, made]) await expect(roster).toContainText(name)
@@ -604,7 +605,8 @@ test('the ledger checks out, and an account is made and shown once', async ({ br
   await expect(p.locator('tbody tr').first()).toContainText('Item sealed')
   await p.goto('/users')
   await btn(p, 'Add user').click()
-  await p.getByLabel('Name', { exact: true }).fill('Fern Hollow')
+  // A name is one person's, so each run has its own.
+  await p.getByLabel('Name', { exact: true }).fill('Fern Hollow ' + run)
   await p.getByLabel('Email').fill('fern.' + run + '@example.test')
   await dialog(p).getByRole('button', { name: 'Add user' }).click()
   await confirmed(p, 'lead', () => expect(p.getByText('This will not be shown again')).toBeVisible())
@@ -614,7 +616,7 @@ test('the ledger checks out, and an account is made and shown once', async ({ br
   await expect(p.getByText('fern.' + run)).toBeVisible()
   for (const tab of ['policy', 'health', 'calibration']) {
     await p.goto('/settings?tab=' + tab)
-    await expect(p.locator('main .panel')).toBeVisible()
+    await expect(p.locator('main .panel').first()).toBeVisible()
     await expect(p.getByRole('alert')).toHaveCount(0)
   }
 })

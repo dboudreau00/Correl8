@@ -19,18 +19,26 @@ export const meta: T.Meta = {
   link_capture: false,
   source_url: 'https://github.com/dboudreau00/Correl8',
 }
-const roles: T.Role[] = ['ADMIN', 'ANALYST', 'REVIEWER', 'VIEWER', 'ANALYST', 'ADMIN']
+const roles: T.Role[] = ['ADMIN', 'ANALYST', 'REVIEWER', 'VIEWER', 'ANALYST', 'ADMIN', 'ADMIN']
 export const users: T.UserRow[] = roles.map((role, i) => ({
   id: id(),
   role,
-  name: ['Dana Birch', 'Ari Reed', 'Nell Vale', 'Bo Flint', 'Sam Quill', 'Kim Frost'][i],
-  email: ['admin', 'analyst', 'reviewer', 'viewer', 'change', 'intake'][i] + '@example.test',
+  name: ['Dana Birch', 'Ari Reed', 'Nell Vale', 'Bo Flint', 'Sam Quill', 'Kim Frost', 'Robin Vane'][i],
+  email: ['admin', 'analyst', 'reviewer', 'viewer', 'change', 'intake', 'first'][i] + '@example.test',
   clearance: i === 3 ? 'AMBER' : 'RED',
   sections: i === 3 ? [] : ['BEHAVIOUR', 'IDEOLOGY', 'IDENTITY'],
   is_active: true,
   last_sign_in: time(-1),
   created_at: time(-90),
+  // The first account is the master administrator, as on a real installation.
+  is_master: i === 0,
+  last_address: '192.0.2.' + (10 + i),
+  failed_day: i === 3 ? 5 : 0,
+  locked_until: i === 3 ? time(0.01) : null,
 }))
+/** For these two nobody has declared anything yet, and the last one is the first ever to sign in. */
+export const undeclared = (u: { email: string }) => /^(intake|first)@/.test(u.email)
+export const isFirst = (u: { id: string }) => u.id === users[6].id
 export const person = (u: T.PersonRef): T.PersonRef => ({ id: u.id, name: u.name })
 export const dana = person(users[0])
 export function ref({ id, display_name, kind, classification }: T.ProfileRef): T.ProfileRef {
@@ -46,7 +54,13 @@ export const kindOf = (value: string) =>
         ? 'TELEGRAM_USER'
         : /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:example|test)$/i.test(value)
           ? 'DOMAIN'
-          : undefined
+          : // Wallets by their look alone. The server works out their checksums as well.
+            (/^bc1[a-z0-9]{20,60}$/.test(value) && 'BTC_ADDR') ||
+            (/^0x[0-9a-f]{40}$/i.test(value) && 'ETH_ADDR') ||
+            (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value) && 'TRON_ADDR') ||
+            (/^0x[0-9a-f]{64}$/i.test(value) && 'TXID') ||
+            (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(value) && 'IPV4') ||
+            undefined
 export function account(value: string, type = kindOf(value) ?? 'TELEGRAM_USER'): T.Account {
   const t = meta.identifier_types.find((t) => t.key === type)!
   return {
@@ -62,6 +76,10 @@ export function account(value: string, type = kindOf(value) ?? 'TELEGRAM_USER'):
     last_seen: null,
     note: '',
     item_id: null,
+    held_by: 'ACTOR',
+    holder: '',
+    belongs_to: '',
+    cluster: '',
     shared_with: [],
   }
 }
@@ -97,6 +115,9 @@ export function profile(
     visibility: 'TEAM',
     created_at: time(-90),
     created_by: dana,
+    case_reference: '',
+    legal_basis: '',
+    officer_in_case: '',
     reopened_reason: null,
     accounts_reviewed_at: null,
     merged_into: null,
@@ -111,6 +132,7 @@ export function profile(
     items: [],
     claims: [],
     relationships: [],
+    payments: [],
     notes: [],
     tasks: [],
     assessments: [],
@@ -241,14 +263,20 @@ export const ledger: T.LedgerRow[] = [
     seq: i + 1,
     at: time(i - 5),
     actor: dana.name,
+    actor_id: dana.id,
+    actor_email: users[0].email,
     action: action as string,
     label: label as string,
     profile: ref(forge.profile),
     object_type: 'profile',
     object_id: forge.profile.id,
+    object: { type: 'profile', id: forge.profile.id, label: forge.profile.display_name },
+    address: '192.0.2.10',
+    session: null,
     detail: detail as Record<string, unknown>,
   }))
   .reverse()
+export const custody = (row: T.LedgerRow): T.CustodyRow => ({ ...row, hash: 'demo-row-hash-' + row.seq, report: null })
 export const details = new Map<string, T.ItemDetail>()
 export function item(
   a: T.ProfilePage,
@@ -289,6 +317,9 @@ export function item(
     integrity_failed: false,
     created_by: dana,
     created_at: created,
+    exhibit_ref: '',
+    occurred_offset: null,
+    original_deleted: false,
   }
   a.items.unshift(c)
   const d: T.ItemDetail = {
@@ -302,6 +333,8 @@ export function item(
     size: 128,
     media_type: 'text/plain',
     filename: ['FILE', 'DUMP', 'IMAGE'].includes(kind) ? title : null,
+    name_received: null,
+    receipt: 'Correl8 intake receipt\nItem: ' + title + '\nSize: 128 bytes\nSHA-256: demo-sha256-' + c.id + '\nLedger row: 2\n',
     acquisition: ['FILE', 'DUMP', 'IMAGE', 'CHAT'].includes(kind) ? 'MANUAL_UPLOAD' : 'PASTED',
     provenance_class: kind === 'CHAT' ? 'OPEN_GROUP' : null,
     authority: null,
@@ -315,7 +348,9 @@ export function item(
     dump: null,
     used_by: [],
     events: [],
-    custody: ledger.slice(-2),
+    custody: ledger.slice(-2).map(custody),
+    custody_total: 2,
+    custody_first: [],
   }
   details.set(c.id, d)
   return c
@@ -410,6 +445,7 @@ export function claim(
     valid_from: null,
     valid_to: null,
     classification: 'AMBER',
+    techniques: [],
     items: support ? [{ ...support, role: 'SUPPORTS', note: '' }] : [],
     hidden_items: 0,
     created_at: time(-7),
@@ -492,6 +528,10 @@ export const events: T.EventDetail[] = [
   classification: 'AMBER',
   confidence: 'MODERATE',
   items: 1,
+  starts_time: null,
+  ends_time: null,
+  utc_offset: null,
+  when: '',
   participants: [
     { profile: ref(pages[i].profile), name: pages[i].profile.display_name, part: 'Participant' },
     { profile: null, name: 'tin_echo', part: 'Witness' },
@@ -528,6 +568,8 @@ export function version(a: T.ProfilePage, author = dana): T.VersionDetail {
     sections: [...new Set(a.claims.map((c) => c.section))],
     withheld: [],
     can_report: [],
+    cannot_report: [],
+    unreviewed: [],
   }
 }
 port.claims.push(

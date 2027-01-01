@@ -24,9 +24,14 @@
     <dt>From</dt><dd>Version {{ v.number }}, frozen {{ v.created_at | time }} by {{ v.author.name }}{{ part.newer(v) }}</dd>
     <dt>Review of the version</dt><dd>{{ part.review_line(v, approved, working) }}</dd>
     <dt>Policy</dt><dd>{{ v.policy_version }}</dd>
+    {% if p.get("case_reference") %}<dt>Case reference</dt><dd>{{ p.case_reference }}</dd>{% endif %}
+    {% if p.get("officer_in_case") %}<dt>Officer in the case</dt><dd>{{ p.officer_in_case }}</dd>{% endif %}
+    {% if p.get("legal_basis") %}<dt>Legal basis</dt><dd class="pre">{{ p.legal_basis }}</dd>{% endif %}
     {% if custom.restricted %}<dt>Restricted sections</dt><dd>{% for s in custom.restricted %}{{ word("report_part", s) }}{{ "" if loop.last else ", " }}{% endfor %}. Included, because: {{ include_reason }}</dd>{% endif %}
     {% if custom.named %}<dt>Names of people who are not subjects</dt><dd>Shown in some of the chats, because: {{ include_reason }}</dd>{% endif %}
     <dt>Version hash</dt><dd class="mono">{{ v.content_sha256 }}</dd>
+    {% if v.seal is defined %}<dt>Signing key</dt><dd class="mono">{{ v.seal.fingerprint }}</dd>
+    {% if v.seal.ledger_head %}<dt>Ledger head</dt><dd class="mono">row {{ v.seal.ledger_head.seq }}, {{ v.seal.ledger_head.hash }}</dd>{% endif %}{% endif %}
   </dl>
   <p class="note">Links and domains are written so that they do not open. Hidden characters in a name are written out as [U+...].</p>
 </section>
@@ -67,7 +72,7 @@
 <p><b>Why this is a subject:</b> <span class="pre">{{ p.subject_basis }}</span></p></div>
 {% endif %}
 {% for key, print in (("KEY_JUDGEMENTS", say.key_judgements), ("IDENTIFIERS", say.identity), ("BRANDING", say.branding), ("TIMELINE", say.timeline),
-                      ("GROUPS", say.ties), ("CAPABILITY", say.capability), ("STYLE", say.writing)) if key in has %}
+                      ("PAYMENTS", say.payments), ("GROUPS", say.ties), ("CAPABILITY", say.capability), ("STYLE", say.writing)) if key in has %}
 <div id="{{ key }}">{{ print() }}</div>
 {% endfor %}
 {% if "BEHAVIOUR" in has or "IDEOLOGY" in has %}<div id="CONDUCT">{{ say.conduct() }}</div>{% endif %}

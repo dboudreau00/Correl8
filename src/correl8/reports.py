@@ -20,7 +20,21 @@ from importlib.resources import files
 from jinja2 import Environment, FunctionLoader, StrictUndefined
 from markupsafe import Markup
 
-from correl8 import access, alerts, crypto, exports, gates, groups, ledger, store, versions, views
+from correl8 import (
+    access,
+    alerts,
+    crypto,
+    exports,
+    gates,
+    groups,
+    ledger,
+    ownership,
+    payments,
+    store,
+    versions,
+    views,
+    when,
+)
 from correl8.accounts import TLP, User
 from correl8.db import Conn, all_rows, one, value
 from correl8.errors import Refused, conflict, invalid, not_found
@@ -70,6 +84,8 @@ def _when(v, with_time: bool = False) -> str:
 def _event_day(e: dict) -> str:
     first = dt.date.fromisoformat(e["starts_on"])
     said = {"YEAR": f"{first:%Y}", "MONTH": f"{first:%B %Y}"}.get(e["precision"], _when(e["starts_on"]))
+    if e.get("starts_time"):        # a time of day, as it was entered and in UTC
+        return when.event_times(e)
     return f"{said} to {_when(e['ends_on'])}" if e["ends_on"] and e["ends_on"] != e["starts_on"] else said
 
 
@@ -84,7 +100,9 @@ def _env() -> Environment:
     env = Environment(loader=FunctionLoader(source), autoescape=True, undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True,
                       finalize=lambda v: v if isinstance(v, Markup) else show(v))
     env.filters |= {"day": _when, "time": lambda v: _when(v, True), "event_day": _event_day, "zip": zip}
-    env.globals |= {"word": _word, "dimensions": DIMENSIONS, "motivations": MOTIVATIONS, "labels": LABELS}
+    env.globals["moment"] = when.moment
+    env.globals |= {"word": _word, "dimensions": DIMENSIONS, "motivations": MOTIVATIONS, "labels": LABELS, "belongs": ownership.belongs,
+                    "how_much": payments.how_much, "end_of": payments.in_report}
     return env
 
 
@@ -123,6 +141,9 @@ def select(content: dict, include, *, identity: bool = True, top: str = "RED", b
     c["hypotheses"] = [h for h in c["hypotheses"] if identity or not h["names_person"]]
     c["relationships"] = [r for r in c["relationships"] if (not r["claim_id"] or r["claim_elsewhere"] or r["claim_id"] in kept) and low([r]) and low([r["other"]])]
     c["accounts"], c["events"], c["rejected"] = low(c["accounts"]), low(c["events"]), low(c["rejected"])
+    c["payments"] = low(c["payments"]) if "payments" in c else None       # None: a version from before they were kept with it
+    for end in (x[side] for x in c["payments"] or () for side in ("sender", "receiver") if x[side]):
+        end["profiles"] = low(end["profiles"])
     c["fingerprints"], c["comparisons"] = low(c["fingerprints"]), [x for x in low(c["comparisons"]) if low([x["other"]])]
     c["branding"] = low(c.get("branding", [])) if branding else []       # versions from before it was kept have none
     c["claims"] = groups.named_in(c["claims"], c["relationships"])
@@ -141,7 +162,8 @@ def cited(c: dict) -> set:
     """Ids of the exhibits that something in this content rests on."""
     return {i["id"] for x in c["claims"] for i in x["items"]} | {i for e in c["events"] for i in e["items"]} \
         | {a["item_id"] for a in c["accounts"]} | {i for h in c["hypotheses"] for i in h["stances"]} \
-        | {q["item_id"] for x in c["indicators"] for q in x["excerpts"]} | {b["id"] for b in c["branding"]}
+        | {q["item_id"] for x in c["indicators"] for q in x["excerpts"]} | {b["id"] for b in c["branding"]} \
+        | {i for p in c["payments"] or () for i in p["items"]}
 
 
 def judgements(content: dict) -> list[dict]:
@@ -245,6 +267,16 @@ def possible(conn: Conn, user: User, v: dict, content: dict) -> list[str]:
     return [t for t in _types_for(v) if (t != "STIX" or not stix.refusals(content)) and (t != "EVIDENCE_PACK" or plain["exhibits"])] + custom
 
 
+def refused(v: dict, content: dict, offered: list[str]) -> list[dict]:
+    """[{type, why}] of the reports that the others of this version can be made beside. `offered` is what `possible` gave: when it
+    holds no report at all, the reason is another one, and is said elsewhere."""
+    from correl8 import stix
+    if "ONE_PAGE" not in offered:
+        return []
+    why = {"STIX": " ".join(stix.refusals(content)), "EVIDENCE_PACK": "Nothing in this version rests on evidence."}
+    return [{"type": t, "why": why[t]} for t in _types_for(v) if t not in offered and t in why]
+
+
 def make(conn: Conn, user: User, version_id, *, type_: str, include=(), include_reason: str = "") -> dict:
     """Build one file from a completed version and lock it away. Call it inside `gates.remembering`."""
     from correl8 import stix
@@ -279,7 +311,7 @@ def make(conn: Conn, user: User, version_id, *, type_: str, include=(), include_
             raise conflict("This version cannot be exported as STIX.", stop)
         part = select(content, include, identity=False, top=stix.TOP, branding=False)
     else:
-        part = select(content, include, branding=type_ in _BRANDED)
+        part = select(versions.with_reviews(conn, content), include, branding=type_ in _BRANDED)
     return _store(conn, user, v, part, type_, reason if include else "")
 
 
@@ -301,12 +333,15 @@ def _store(conn: Conn, user: User, v: dict, content: dict, type_: str, reason: s
     checked = gates.rehash(conn, [e["id"] for e in content["exhibits"]]) if type_ not in ("WORKING", "STIX") else []
     ours: dict = {}
     now = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    from correl8 import audit
+    # The signing key's fingerprint and the head of the ledger at this moment, for the cover and the pack's manifest.
+    version["seal"] = audit.seal(conn)
     if type_ == "STIX":
         ours["bundle.json"] = stix.bundle(version, content)
         received = store.receive(io.BytesIO(ours["bundle.json"]))
     elif type_ == "EVIDENCE_PACK":
         exports.hold_back(conn, content["exhibits"])
-        readme = _env().get_template("pack_readme.txt").render(v=version, c=content, p=content["profile"], now=now)
+        readme = _env().get_template("pack_readme.txt").render(v=version, c=content, p=exports.case_file(conn, content), now=now)
         received, ours = exports.evidence_pack(conn, version, content, readme)
     else:
         version["latest"] = v["latest"]

@@ -59,9 +59,10 @@ which the backend serves at `/`. The contract is shared with the backend: change
 **Top bar.** `--topbar` high and always visible. The search field takes the remaining width, up to 720 px. `/` and Ctrl/⌘+K focus it.
 
 - From two characters, wait 200 ms, then open a panel grouped Actors, Groups, Events, Evidence, with "See all 34" links to `/search?q=`. Show `match` as the reason for each hit.
-- If the text holds identifiers, or several lines are pasted, put **Identifiers** first: each one normalised, marked strong or weak, with the profiles that already hold it, or "Not on any profile" and a Create actor button.
+- If the text holds identifiers, or several lines are pasted, put **Identifiers** first: each one normalised, marked strong or weak, with the profiles that already hold it, or "Not on any profile" with Create actor and Add to an existing profile. One that a profile marks as somebody else's says whose it is, and one that can be several things says "Could be this".
 - Up and Down move, Enter opens, Escape closes and returns focus. Use the ARIA combobox pattern.
-- **New** offers Actor, Group, Event, and Evidence on the open profile. **Bell** opens the alerts panel. **User menu**: name, role, clearance, theme, change password, sign out.
+- **New** offers Actor, Group, Event, and Evidence on the open profile. **Bell** opens the alerts panel. **User menu**: name, role, clearance, theme, help, change password, sign out.
+- `?` opens Help from any page, unless somebody is typing or a dialog is open.
 
 ## 4. Look
 
@@ -98,6 +99,7 @@ Toasts are only for success that is otherwise invisible ("Copied"). Never for er
 Email, password and code on one form. One failure message, whatever was wrong. If `must_change_password`, go to a "Choose a new password" step first (12 characters or more). Offer "Use a recovery code".
 
 ### Home, `/`
+While an installation is new, **First steps** come first: `GET /first-steps`, in order, the next one marked, ticked from real data, each a link to the exact place. It can be put away, and Help brings it back.
 What needs me today, in this order; hide a block that is empty: Reopened profiles, Reviews waiting for me, My tasks, Possibles (oldest first), Due for deletion within 14 days, Recent events, Recently updated profiles.
 
 ### Actors, `/actors`, and Groups, `/groups`
@@ -109,6 +111,7 @@ One screen, two kinds. Table by default, cards as an option, both remembered.
 
 ### New actor or group (dialog)
 Name, then "Why is this a subject?" (required, at least 10 characters, with the help text "One line. Nobody is profiled without a reason."), classification, aliases, and a box to paste identifiers. Call `/profiles/similar` while the name is typed and list matches inline. A 409 `duplicate` shows `similar` with "Open" on each and "Create anyway".
+A post or a list is read as it is pasted. "Keep this text as evidence" is ticked unless a single handle was typed. What was recognised can be unticked: a post also names other people. A single word is asked about, a sentence is left out, and "Leave all out" settles the rest. Why it was refused stays in view above the button.
 
 ### Profile, `/actors/:id` and `/groups/:id`
 The heart of the product.
@@ -133,6 +136,7 @@ The heart of the product.
 - **Possibles tray**, 300 px, on every tab. Accepts files, pasted text and URLs anywhere on it. Each card: kind, title, excerpt, age, days until deletion once under 14, and three actions: **Link**, **Seal**, **Rule out**. Link and Seal ask "Is this about this actor?" (confidence) and "Why?" (one line). Rule out asks why. Collapses to a tab under 1100 px.
 - **To complete bar**, pinned to the bottom: gates with `ok: false`. Each one jumps to its `tab`. Expands to the full list. Where `or_reason` applies, offer "Not assessed, because...". When all pass it reads "Ready to submit".
 - The header stays visible, shrunk to one line, on scroll.
+- A claim that is still to be graded is graded on the overview, and a tie on its own line too.
 - If `lowered_from` is set on any claim, or the profile is `REOPENED`, say so in a banner under the header with the reason.
 
 | Tab | Content |
@@ -140,7 +144,8 @@ The heart of the product.
 | **Overview** | Summary (edit in place). Key judgements first, then the other claims by section. Each claim: label, value, confidence, stance when set, and flags for "Nothing supports this yet", "Contradicted", "Stale", "Could be raised". Add a claim by typing a label and value and pressing Enter: no grade is asked for. Side column: identifiers, groups, tasks, notes |
 | **Timeline** | One line of time, newest first, grouped by month. Filter by entry kind. Day-only entries show no clock time |
 | **Evidence** | All items with filters by state and kind. Dump matches sit under their dump. Pinned first |
-| **Accounts** | Identifiers grouped strong then weak. `shared_with` is shown as "Also on bit_lathe" with Compare. "Mark accounts as reviewed" |
+| **Accounts** | Identifiers grouped strong, weak, and belonging to others, which say whose they are. `shared_with` is shown as "Also on bit_lathe" with Compare. "Mark accounts as reviewed". Paste identifiers, Label a set, Copy all and the two exports above the list, with a filter for the labels. See below |
+| **Money** | Payments, newest first: amount, time in UTC, who is at each end, the transaction, and what it rests on. One that nothing accepted supports is dashed and reads "Does not count yet" |
 | **Groups** | For an actor: memberships with role and dates, then other ties, hostile ones apart. For a group: roster by role with dates, brand history, rivals. Network chart above. Import button. Suggested ties are dashed with Accept and Remove |
 | **Writing** | Typing signature. See below |
 | **Behaviour** | Indicators by dimension, each with an Observed or Inferred label, its excerpts as dated quotes, and "Evidence against" given equal weight. The add form will not submit under three excerpts and a counter-evidence line. State once: "Observations, not a diagnosis" |
@@ -153,7 +158,13 @@ The heart of the product.
 
 **Writing tab.** Show how much text there is against the minimum. Habits as a plain list with real examples, activity hours as a 24-bar strip in UTC, and comparisons as a **band in words, never a percentage**. Beside every result print the calibration in a sentence: "When two different people were compared, this band came up 3 times in 200." If `calibration` is null or `synthetic`, say "Not measured on real accounts yet". `INSUFFICIENT_TEXT` is a normal answer, not an error.
 
-**Network chart.** Force layout in SVG. Solid lines asserted, dashed suggested, hostile ties marked with a cross-stroke as well as colour. Hollow nodes have no profile. Click selects and shows the tie's label, dates and confidence; double-click opens the profile. Give the same content as a table for keyboard and screen reader users. Clusters are a faint outline labelled "Suggested cluster" with the explanation. Fit to view past 60 nodes and show labels on hover only.
+**Network chart.** Force layout in SVG. Solid lines asserted, dashed suggested, hostile ties marked with a cross-stroke as well as colour. An arrow is money, with the sum beside it, and a wallet two profiles hold is a dashed line. Lines between the same two lie side by side. Hollow nodes have no profile. Click selects and shows the tie's label, dates and confidence; double-click opens the profile. Give the same content as a table for keyboard and screen reader users. Clusters are a faint outline labelled "Suggested cluster" with the explanation. Fit to view past 60 nodes and show labels on hover only.
+
+**Whose is it?** is asked wherever an identifier is added: their own, an exchange's, a mixer's, a payment service's, another person's or somebody else's, with a name where it is known. What the
+words around a pasted value say is filled in and can be changed. One that is not their own is never called strong or weak: it reads "Belongs to Example Exchange, an exchange".
+
+**Record payment** starts with one box to paste into. What is read fills the fields, and each end says at once who holds it. An address nobody holds can be given a holder there. The pasted text
+can be kept as evidence and judged in the same step. A transaction that is on record already is pointed out before anything is saved.
 
 ### Item drawer, `?item=:id`
 State and actions at the top; the question "Is this about this actor?" with its answer; content; "Used by" claims; identifiers found, each with "Add to profile"; details (source, hashes, size, lock date); custody log.
@@ -165,6 +176,7 @@ State and actions at the top; the question "Is this about this actor?" with its 
 - **Sealed:** a clear "Sealed, locked until 9 Dec 2027". Seal is the one action to slow down for: say that nobody, administrators included, can undo it or shorten the lock.
 
 ### Import review, `/imports/:id`
+The dialog guesses the source from the text and shows an example of each. On an actor's page a list takes a group name, which is matched or made without another question. Lines nobody was read from stand on top, each with a name and a role to fill in, or to be left out. The text itself can be linked here, so that its ties can be graded at once.
 Parties on top, ties below. For each party: **New profile**, **Match** (with the suggested profile and why), **Name only** (stays as a name on the group), **Ignore**. Default to Match when a strong identifier matches, otherwise to Name only, never to New. Bulk actions on selected rows. Apply is disabled until everything is decided, and then says what it will do: "Create 3 profiles, match 5, add 14 ties".
 
 ### Compare, `/compare?a=&b=`
@@ -174,13 +186,14 @@ Two columns with what they share in the middle: identifiers, aliases, sources, g
 Things that happened, across all profiles: attacks, leaks, disputes, arrests, takedowns, rebrands. List and timeline views, filters by kind, date and participant. The drawer or page `/events/:id` shows participants with their part, evidence, confidence. A participant may be a plain name with no profile.
 
 ### Evidence, `/evidence`
-Two tabs. **To judge**: possibles across profiles, oldest first, quick to work through by keyboard (J/K to move, L link, S seal, R rule out). **All**: searchable list. A filter for "Due for deletion" with a reviewed, bulk delete that lists what will go.
+Two tabs. **To judge**: possibles across profiles, oldest first, quick to work through by keyboard (J/K to move, X tick, L link, S seal, R rule out). What is ticked is linked or ruled out with one confidence and one reason. Sealing is always one at a time. **All**: searchable list. A filter for "Due for deletion" with a reviewed, bulk delete that lists what will go.
 
 ### Reports, `/reports`
 Every report I may open, and a "To review" tab. The review page `/versions/:id` shows the frozen version, not the live profile: claims, gates, overrides with reasons, then Approve or Return with a note. `review.why` explains when the button is not available.
+**Not covered by approval** lists the graded claims only their author has looked at, those that name somebody first, each with "Mark as reviewed" or why this reader cannot. Requirements that were signed past are listed once, under Overrides.
 
-**Submit dialog:** choose Actor profile or Attribution report; whether to include the identity section (with the warning that a named person needs an independent reviewer); then the gates. Failing gates marked `can_override` take a written reason, which is printed in the report.
-**Report dialog:** type, whether to include behaviour and ideology and why (off by default), and the classification it will carry.
+**Submit dialog:** choose Actor profile or Attribution report; whether to include the identity section (with the warning that a named person needs an independent reviewer); then the gates. Failing gates marked `can_override` take a written reason, which is printed in the report. What was not assessed can share one reason; a requirement that is not met never does. "Ask for a second reviewer" is offered where the rules do not ask for one, and remembered in this browser.
+**Report dialog:** which reports, several at once, those that cannot be made with the reason; whether to include behaviour and ideology and why (off by default), and the classification it will carry.
 
 ### Users, `/users` (admin)
 Table; add and edit in a drawer. After create or reset, show `NewCredentials` once: password, QR code, recovery codes, with copy and print, and "This will not be shown again".
@@ -190,6 +203,10 @@ The ledger, newest first, with filters. A "Check integrity" button that shows th
 
 ### Settings, `/settings`
 **My account** (password, recovery codes, sessions, theme), then for admins **Policy** (the current file as text, with an editor and each problem listed on failure), **Declarations** (what must be stated before files are accepted, and by whom), **Health**, **Calibration**.
+What is not declared yet is a field and a button. What is declared shows its words, and Change says whose it replaces.
+
+### Help, `/help`
+The work in six steps, the product's words, and every keyboard shortcut. Explanations live here and in the first steps, never on a working screen. A new shortcut is added to this page in the same change.
 
 ## 7. States every screen needs
 
@@ -232,7 +249,7 @@ WCAG 2.2 AA. Everything works by keyboard, focus is always visible (2 px `--acce
 ## 11. Taking evidence in
 
 One dialog, reached from everywhere: the button, the Possibles tray, a drop or paste anywhere on a profile, Home, the Evidence page, the New menu and a claim. One row for each
-thing, with its kind guessed and open to change. A row that fails stays with its reason and never stops the others. Without an open profile it asks whose it is first.
+thing, with its kind guessed and open to change. Link gives one box that takes many addresses, one on each line. A row that fails stays with its reason and never stops the others. Without an open profile it asks whose it is first.
 A file dropped on a claim asks the two questions every piece of evidence has to answer, and is attached when they are answered. The confidence is never preset.
 
 ## 12. Branding
@@ -243,4 +260,4 @@ profile says so, dashed and marked Suggested.
 ## 13. Custom report
 
 A page of its own beside the standard reports. What a standard report holds is ticked, everything else is not. Pictures, chats (whole, a stretch, or some speakers), texts and dump
-matches become appendices in the order chosen. An outline shows what will be printed, and what will be printed as left out.
+matches become appendices in the order chosen. "Court bundle" and "SOC handover" are starting points: they tick parts, and the first attaches everything the claims rest on. Neither ticks a restricted section. An outline shows what will be printed, and what will be printed as left out.

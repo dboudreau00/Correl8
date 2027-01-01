@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import io
 import os
 import shutil
 import tempfile
@@ -27,16 +28,19 @@ from minio.error import MinioException, S3Error
 from minio.retention import Retention
 from urllib3.exceptions import HTTPError
 
-from correl8 import crypto, outside
+from correl8 import crypto, keys, outside
 from correl8.config import settings
-from correl8.db import Conn, all_rows, one, transaction
+from correl8.db import Conn, all_rows, one, transaction, value
 from correl8.errors import Refused
 
 POSSIBLES, SEALED, REPORTS = "possibles", "sealed", "reports"
 LOCKED = (SEALED, REPORTS)
 _KEY_PURPOSE = b"correl8/file-key/v1"
-_ANCHORS = "ledger-anchors/"
-DELETED = "That file was deleted under its retention rule. Its hash and history remain."
+ANCHORS = "ledger-anchors/"
+RESTORES = "ledger-restores/"
+#: Held by a backup while it copies, so that no file goes between the copy of the database and its own.
+COPYING = 824005
+DELETED = "That file was deleted. Its hash and history remain."
 #: The only answers that mean a file is not there. Every other error says something about the server, not about the file.
 _GONE = {"NoSuchKey", "NoSuchVersion"}
 
@@ -99,7 +103,8 @@ class Received:
     blake3: bytes
 
 
-def receive(source: BinaryIO, limit: int | None = None) -> Received:
+def receive(source: BinaryIO, limit: int | None = None, *, empty: bool = False) -> Received:
+    """`empty` takes a file of no bytes for what it is. Without it that is refused: far more often it is an upload that failed."""
     limit = limit or settings().max_upload_bytes
     sha, b3, size = hashlib.sha256(), blake3.blake3(), 0
     fd, path = tempfile.mkstemp(prefix="c8-in-")
@@ -112,8 +117,9 @@ def receive(source: BinaryIO, limit: int | None = None) -> Received:
                 sha.update(chunk)
                 b3.update(chunk)
                 out.write(chunk)
-        if size == 0:
-            raise Refused(400, "That file is empty.")
+        if size == 0 and not empty:
+            raise Refused(400, "That file is empty: it has no bytes. If the file really is empty and that is what you mean to record, "
+                          "tick “This file is empty” and add it again.", code="empty_file")
     except BaseException:
         os.unlink(path)
         raise
@@ -125,6 +131,9 @@ def put(conn: Conn, received: Received, *, where: str, media_type: str, filename
     """Encrypt, store, read back, and record. The caller still owns the local file."""
     if where in LOCKED and locked_until is None:
         raise ValueError("a locked bucket needs a lock date")
+    said = keys.wrong(conn)             # before a byte is stored: under a wrong key it would never open again
+    if said:
+        raise Refused(503, said, code="wrong_key")
     key = os.urandom(32)
     object_key = f"{dt.datetime.now(dt.UTC):%Y/%m}/{uuid.uuid4()}"
     with tempfile.TemporaryFile(prefix="c8-out-") as sealed:
@@ -236,6 +245,29 @@ def seal(conn: Conn, blob: dict, *, until: dt.datetime, actor_id) -> dict:
         os.unlink(path)
 
 
+def put_copy_back(blob: dict, received: Received) -> None:
+    """Store bytes again where an unlocked file was lost or damaged: the same place, the same key, so its record does not
+    change. The caller has compared both hashes with the record. Read back before it counts."""
+    if blob["bucket"] != POSSIBLES or received.sha256 != bytes(blob["sha256"]):
+        raise ValueError("only the unlocked copy of a file is put back, and only with the bytes on record")
+    try:
+        key = crypto.unwrap(blob["wrapped_key"], blob["kek_id"], _KEY_PURPOSE)
+    except crypto.Tampered as exc:
+        raise Away(f"This server cannot open the file's key with {blob['kek_id']}, so the file was not put back. Ask an administrator "
+                   "to check CORREL8_KEK and CORREL8_KEK_RETIRED.") from exc
+    with tempfile.TemporaryFile(prefix="c8-out-") as sealed:
+        with open(received.path, "rb") as plain:
+            size = crypto.encrypt_stream(plain, sealed, key)
+        sealed.seek(0)
+        with _asking():
+            outside.changed("storage")
+            client().put_object(bucket(POSSIBLES), blob["object_key"], sealed, size, content_type="application/octet-stream")
+    try:
+        _verify(POSSIBLES, blob["object_key"], blob["version_id"], key, received.sha256)
+    except crypto.Tampered as exc:
+        raise Refused(502, "The storage server returned different bytes than it was given. Nothing was put back.") from exc
+
+
 def extend_lock(conn: Conn, blob: dict, until: dt.datetime) -> None:
     with _asking():
         outside.changed("storage")
@@ -251,7 +283,13 @@ def delete(conn: Conn, blob: dict) -> None:
 
 
 def remove_deleted(limit: int = 2000) -> int:
-    """Take away the bytes of files on record as deleted. Safe to repeat: whatever fails is tried again the next time."""
+    """Take away the bytes of files on record as deleted. Safe to repeat: whatever fails is tried again the next time. While a
+    backup copies nothing goes, and the backup asks for this again when it is done."""
+    with transaction() as guard:
+        return _remove_deleted(limit) if value(guard, "SELECT pg_try_advisory_xact_lock_shared(%s)", (COPYING,)) else 0
+
+
+def _remove_deleted(limit: int) -> int:
     with transaction() as conn:
         # In no order, so that a few files storage will not let go cannot hold up the rest.
         due = all_rows(conn, "SELECT * FROM blob WHERE deleted_at IS NOT NULL AND removed_at IS NULL ORDER BY random() LIMIT %s", (limit,))
@@ -289,8 +327,7 @@ def sweep(older_than: int = 3600) -> None:
 # -- ledger anchors -------------------------------------------------------------------------------------------
 
 def write_anchor(seq: int, body: bytes) -> str:
-    import io
-    key = f"{_ANCHORS}{seq:012d}.json"
+    key = f"{ANCHORS}{seq:012d}.json"
     until = dt.datetime.now(dt.UTC).replace(microsecond=0) + dt.timedelta(days=3650)
     with _asking():
         outside.changed("storage")
@@ -299,15 +336,25 @@ def write_anchor(seq: int, body: bytes) -> str:
     return key
 
 
-def read_anchor(key: str) -> bytes | None:
-    """The FIRST version written. A later one under the same key cannot replace it."""
+def read_anchor(key: str, skip: frozenset | set = frozenset()) -> bytes | None:
+    """The FIRST version written. A later one under the same key cannot replace it. `skip` holds the versions a recorded
+    restore left behind."""
     with _asking():
-        versions = [o for o in client().list_objects(bucket(REPORTS), prefix=key, include_version=True)
-                    if o.object_name == key and not o.is_delete_marker]
-        if not versions:
-            return None
-        first = min(versions, key=lambda o: o.last_modified)
-        response = client().get_object(bucket(REPORTS), key, version_id=first.version_id)
+        versions = [v for v in anchor_versions(key) if v[0] == key and v[1] not in skip]
+        return read_version(REPORTS, key, versions[0][1]) if versions else None
+
+
+def anchor_versions(prefix: str = ANCHORS) -> list[tuple[str, str]]:
+    """(key, version) of every locked copy under this name, the oldest first."""
+    with _asking():
+        found = [o for o in client().list_objects(bucket(REPORTS), prefix=prefix, recursive=True, include_version=True)
+                 if not o.is_delete_marker]
+    return [(o.object_name, o.version_id) for o in sorted(found, key=lambda o: o.last_modified)]
+
+
+def read_version(where: str, key: str, version_id: str | None) -> bytes:
+    with _asking():
+        response = client().get_object(bucket(where), key, version_id=version_id)
         try:
             return response.read()
         finally:
@@ -317,5 +364,65 @@ def read_anchor(key: str) -> bytes | None:
 
 def list_anchors() -> set[str]:
     with _asking():
-        return {o.object_name for o in client().list_objects(bucket(REPORTS), prefix=_ANCHORS, recursive=True,
+        return {o.object_name for o in client().list_objects(bucket(REPORTS), prefix=ANCHORS, recursive=True,
                                                              include_version=True)}
+
+
+# -- backup and restore ---------------------------------------------------------------------------------------
+
+def write_restore(name: str, body: bytes, until: dt.datetime | None = None) -> str:
+    """A locked record that the ledger was put back from a backup."""
+    key = f"{RESTORES}{name}.json"
+    put_back(REPORTS, key, io.BytesIO(body), len(body), until or dt.datetime.now(dt.UTC) + dt.timedelta(days=3650))
+    return key
+
+
+def restores() -> dict[str, bytes]:
+    """Every such record, by its key. As with an anchor, only the first version counts."""
+    found: dict[str, str] = {}
+    for key, version in anchor_versions(RESTORES):
+        found.setdefault(key, version)
+    return {key: read_version(REPORTS, key, version) for key, version in found.items()}
+
+
+def look(where: str, key: str, version_id: str | None) -> tuple[int, dt.datetime | None]:
+    """The size of a stored file and the date it is locked until, as storage has them. `crypto.Tampered` when it is gone."""
+    with _asking():
+        seen = client().stat_object(bucket(where), key, version_id=version_id)
+    until = seen.metadata.get("x-amz-object-lock-retain-until-date")
+    compliant = seen.metadata.get("x-amz-object-lock-mode") == COMPLIANCE
+    return seen.size, dt.datetime.fromisoformat(until) if until and compliant else None
+
+
+def raw(blob: dict) -> Iterator[bytes]:
+    """The stored bytes as they are, still encrypted."""
+    with _asking():
+        response = client().get_object(bucket(blob["bucket"]), blob["object_key"], version_id=blob["version_id"])
+    try:
+        reader = _Reader(response)
+        while chunk := reader.read(1024 * 1024):
+            yield chunk
+    finally:
+        response.close()
+        response.release_conn()
+
+
+def put_back(where: str, key: str, source: BinaryIO, size: int, until: dt.datetime | None) -> str | None:
+    """Store bytes that are already encrypted under the name they had. Returns the version storage gave them."""
+    with _asking():
+        outside.changed("storage")
+        return client().put_object(bucket(where), key, source, size, content_type="application/octet-stream",
+                                   retention=Retention(COMPLIANCE, until) if until else None).version_id
+
+
+def everything() -> Iterator[tuple[str, str, str | None]]:
+    """(bucket, key, version) of all there is, whatever a delete marker hides."""
+    for where in (POSSIBLES, *LOCKED):
+        with _asking():
+            for o in client().list_objects(bucket(where), recursive=True, include_version=True):
+                if not o.is_delete_marker:
+                    yield where, o.object_name, o.version_id if where in LOCKED else None
+
+
+def file_key(blob: dict) -> bytes:
+    return crypto.unwrap(blob["wrapped_key"], blob["kek_id"], _KEY_PURPOSE)

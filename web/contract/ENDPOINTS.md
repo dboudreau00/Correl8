@@ -26,6 +26,7 @@ code, `POST /auth/confirm`, then repeat the request.
 | DELETE | `/auth/sessions/{id}` | | 204 |
 | GET | `/meta` | | `Meta` |
 | GET | `/home` | | `Home` |
+| GET, PUT | `/first-steps` | `{hidden}` | `FirstSteps` |
 | GET | `/people` | | `PersonRef[]`, for owner and assignee pickers |
 
 ## Profiles
@@ -35,19 +36,24 @@ code, `POST /auth/confirm`, then repeat the request.
 | GET | `/profiles` | `kind, q, status, work_state, role, language, tag, platform, motivation, group, owner, confidence` (at or above), `min_completeness, active_since, sort` (`updated`, `name`, `last_seen`, `completeness`; prefix `-` to reverse). Sorting or filtering by completeness is refused above 10,000 matches | `Page<ProfileCard>` |
 | GET | `/profiles.csv` | the same filters | CSV |
 | GET | `/profiles/similar` | `name, kind` | `ProfileCard[]`, for the check while typing a new name |
-| POST | `/profiles` | `{kind, display_name, subject_basis, classification, visibility?, aliases?, roles?, languages?, identifiers?: {type, value}[], force?}` | `{id}`. 409 `duplicate` unless `force` |
+| POST | `/profiles` | `{kind, display_name, subject_basis, classification, visibility?, aliases?, roles?, languages?, identifiers?: {type, value, held_by?, holder?}[], text?, source_url?, written_by_subject?, force?, case_reference?, legal_basis?, officer_in_case?}` | `{id}`. 409 `duplicate` unless `force`. `text` is kept as a possible, and the identifiers in it rest on it |
 | GET | `/profiles/{id}` | | `ProfilePage` |
-| PATCH | `/profiles/{id}` | any of `display_name, summary, subject_basis, status, roles, languages, tags, classification, visibility, owner_id, avatar_item_id, first_seen, last_seen` | 204 |
+| PATCH | `/profiles/{id}` | any of `display_name, summary, subject_basis, status, roles, languages, tags, classification, visibility, owner_id, avatar_item_id, first_seen, last_seen, case_reference, legal_basis, officer_in_case` | 204 |
 | GET | `/profiles/{id}/avatar` | | image |
 | GET | `/profiles/{id}/branding` | | `Branding`: avatars, logos, banners, thread designs, advertisements and sites, with look-alikes |
 | GET | `/profiles/{id}/timeline` | | `TimelineEntry[]`, newest first |
 | GET | `/profiles/{id}/network` | `depth` 1 or 2 | `Network` |
 | GET | `/profiles/{id}/history` | `limit, offset` | `Page<LedgerRow>` |
-| GET | `/profiles/{id}/export.csv` | `table`: `identifiers, claims, evidence, timeline, relationships` | CSV |
+| GET | `/profiles/{id}/export.csv` | `table`: `identifiers, claims, evidence, timeline, relationships, payments, indicators` (what a detection tool can match on, each row with a defanged value and its TLP label) | CSV |
 | GET, PUT | `/profiles/{id}/access` | `{people: {user_id, can_write}[]}` | `{people: (PersonRef & {can_write})[]}` |
 | POST, DELETE | `/profiles/{id}/aliases`, `/aliases/{id}` | `{value, note?}` | `Alias` |
-| POST | `/profiles/{id}/accounts` | `{type, value, platform?, control?, first_seen?, last_seen?, note?, item_id?}` | `Account`. 400 when the value cannot be that type |
-| PATCH, DELETE | `/accounts/{id}` | `{platform?, control?, first_seen?, last_seen?, note?}` | |
+| POST | `/profiles/{id}/accounts` | `{type, value, platform?, control?, first_seen?, last_seen?, note?, item_id?, held_by?, holder?, cluster?}` | `Account`. 400 when the value cannot be that type, or its checksum is wrong. 409 when it is there as somebody else's than `held_by` says. A `WALLET` has its chain in front: `Cardano:addr1...` |
+| POST | `/profiles/{id}/accounts/paste` | `{text, accounts: {type, value, held_by?, holder?}[], cluster?, relevance?, reason?}` | `{item: {id, title, state}, added, changed, unchanged}`. Keeps the text as an item they rest on, and accepts it when `relevance` and `reason` are given. All of them or none |
+| PATCH, DELETE | `/accounts/{id}` | `{platform?, control?, first_seen?, last_seen?, note?, held_by?, holder?, cluster?}` | Saying that it is somebody else's marks the reports that said otherwise superseded |
+| PUT | `/profiles/{id}/clusters` | `{cluster, account_ids}` | `Account[]`, all of the profile's. An empty `cluster` takes the label off |
+| POST | `/profiles/{id}/payments` | `{sender, receiver, amount?, asset?, chain?, txid?, paid_at?, precision?, note?, classification?, item_ids?, text?, relevance?, reason?}`. An end is `{type?, value, held_by?, holder?}` or null | `Payment`. With `held_by` the profile keeps whose the end is. `text` is kept as an item it rests on. 409 when it is on record already, or when it belongs on a profile that fewer people may open |
+| POST | `/profiles/{id}/payments/read` | `{text}` | `PaymentDraft`. Nothing is kept |
+| PATCH, DELETE | `/payments/{id}` | the same fields without `text` | `Payment`, 204 |
 | POST | `/profiles/{id}/accounts/reviewed` | | 204 |
 | POST, DELETE | `/profiles/{id}/notes`, `/notes/{id}` | `{body}` | `Note` |
 | POST | `/profiles/{id}/tasks` | `{title, due?, assignee_id?}` | `Task` |
@@ -65,17 +71,28 @@ code, `POST /auth/confirm`, then repeat the request.
 | Method | Path | Body or query | Returns |
 |---|---|---|---|
 | GET | `/items` | `state, kind, profile_id, q, mine, expiring, added_from, added_to, branding` (a `BrandingKind`, or `any`) | `Page<ItemCard & {profile}>` |
-| POST | `/profiles/{id}/items/upload` | multipart: `file, kind` (`IMAGE, CHAT, DUMP, FILE`)`, title?, description?, occurred_at?, source_url?, classification?, provenance_class?, authority?, password?, branding?` (`BrandingKind`, for an `IMAGE` only) | `ItemCard`, `processing: "PENDING"`. 451 `declaration_needed`. 409 with `existing` when the profile already has the file |
-| POST | `/profiles/{id}/items/text` | `{title?, body, occurred_at?, written_by_subject?, provenance_class?, source_url?}` | `ItemCard`. No title: the first line, at most 80 characters |
+| POST | `/profiles/{id}/items/upload` | multipart: `file, kind` (`IMAGE, CHAT, DUMP, FILE`)`, title?, description?, occurred_at?, occurred_offset?, exhibit_ref?, allow_empty?, source_url?, classification?, provenance_class?, authority?, password?, branding?` (`BrandingKind`, for an `IMAGE` only) | `ItemCard`, `processing: "PENDING"`. 451 `declaration_needed`. 400 `empty_file` for a file of no bytes unless `allow_empty`. 409 with `existing` when the profile already has the file |
+| POST | `/profiles/{id}/items/text` | `{title?, body, occurred_at?, occurred_offset?, exhibit_ref?, written_by_subject?, provenance_class?, source_url?}` | `ItemCard`. No title: the first line, at most 80 characters |
 | POST | `/profiles/{id}/items/link` | `{url, title?, note?, force?}` | `ItemCard`. 409 with `existing` when the profile has that address, unless `force` |
 | GET | `/items/{id}` | | `ItemDetail`. Poll every 2 s while `processing` is `PENDING` |
-| PATCH | `/items/{id}` | `{title?, description?, pinned?, occurred_at?, classification?, written_by_subject?, branding?, kind?, provenance_class?, authority?, source_url?}` | sealed items accept `pinned` and `branding` only. `branding: null` takes a picture off the Branding tab. A new `kind` has the file read again |
+| PATCH | `/items/{id}` | `{title?, description?, pinned?, occurred_at?, occurred_offset?, exhibit_ref?, classification?, written_by_subject?, branding?, kind?, provenance_class?, authority?, source_url?}` | sealed items accept `pinned`, `branding` and `exhibit_ref` only. `branding: null` takes a picture off the Branding tab. A new `kind` has the file read again |
 | GET | `/items/{id}/processing` | | `{processing, processing_note}`. For polling: it is not recorded as opening the item |
 | POST | `/items/{id}/move` | `{profile_id, reason}` | `{item: ItemCard, lowered: string[], identifiers_removed: string[]}`. It arrives as a possible, because it has to be judged for the new profile. The old profile loses the identifiers read from it. Not for sealed items |
 | POST | `/items/{id}/state` | `{state: "LINKED" \| "RULED_OUT" \| "POSSIBLE", relevance?, reason}` | `{item: ItemCard, lowered: string[]}`: labels of claims that dropped |
 | POST | `/items/{id}/seal` | `{days?, relevance?, reason?, accept_third_party_data?}` | `ItemCard`. 409 `third_party_data` without the last flag for a dump, and for any file that is an archive, was a dump or has not been read |
 | POST | `/items/{id}/retention` | `{until, reason}` | |
-| POST | `/items/purge` ⟲ | `{ids, reason}` | `{purged: number, refused: {id, why}[]}` |
+| POST | `/items/trash` | `{ids, reason}` | `{trashed: number, refused: {id, why}[], purge_after}`. Deleting: out of sight at once, restorable until `purge_after`. Refused for what is linked, sealed, being read, or rested on by a claim, an event, an explanation, an identifier, a version or a report |
+| GET | `/items/trash` | `profile_id, limit, offset` | `TrashPage`, for whoever could open the items |
+| POST | `/items/restore` | `{ids}` | `{restored: number, refused: {id, why}[]}`. Back exactly as it was |
+| POST | `/items/purge` ⟲ | `{ids, reason}` | `{purged: number, refused: {id, why}[]}`. Purge now, from the trash only, for administrators. The daily job purges the rest on its date |
+| GET | `/items/{id}/custody` | `limit, offset` | `Page<CustodyRow>`, oldest first: every row, with the reports and packs that carry the exhibit and who downloaded them |
+| GET | `/items/{id}/custody.csv`, `/items/{id}/custody.pdf` | | the custody record of one exhibit, with the hash of every row. Recorded |
+| POST | `/items/{id}/repair` ⟲ | multipart: `file` | `ItemCard`. Administrators. Puts a lost or damaged file back from a copy whose SHA-256 and BLAKE3 are those on record |
+| GET | `/profiles/{id}/disclosure.csv`, `/profiles/{id}/disclosure.pdf` | | the disclosure schedule: every item of the profile with state, reason and hashes. Recorded |
+| POST | `/versions/{id}/seal-cited` | | `{sealed: number, left: {id, title, why}[], remaining: number}`. Seals what the version cites and is only linked. A dump keeps its own confirmation |
+| GET | `/evidence/check` | | `EvidenceCheck`. Administrators |
+| POST | `/evidence/check` ⟲ | | 202, `EvidenceCheck`. Hashes every stored file again and records the result |
+| GET | `/evidence/keys` | | `KeyInfo[]`. Administrators. Names and check values, never a key |
 | POST | `/items/{id}/verify` | | `{matches: boolean}` |
 | GET | `/items/{id}/image` | | re-encoded WebP, safe to show |
 | GET | `/items/{id}/download` | | the original, always as an attachment. Recorded in the ledger |
@@ -88,8 +105,8 @@ code, `POST /auth/confirm`, then repeat the request.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/profiles/{id}/claims` | `{section, label, value, stance?, key_judgement?, valid_from?, valid_to?, item_ids?}` | `Claim`, ungraded |
-| PATCH | `/claims/{id}` | `{label?, value?, stance?, key_judgement?, contradiction_note?}` | rewording clears the grade |
+| POST | `/profiles/{id}/claims` | `{section, label, value, stance?, key_judgement?, valid_from?, valid_to?, item_ids?, techniques?}` | `Claim`, ungraded. `techniques` are ATT&CK ids, for `CAPABILITY` only |
+| PATCH | `/claims/{id}` | `{label?, value?, stance?, key_judgement?, contradiction_note?, techniques?}` | rewording clears the grade, and so do other techniques |
 | POST | `/claims/{id}/grade` | `{confidence, reliability, credibility, basis, rationale}` | `Claim`. 409 above the cap, with reasons |
 | PUT, DELETE | `/claims/{id}/items/{item_id}` | `{role, note?}` | `Claim` |
 | POST | `/claims/{id}/review` | | `Claim`. By a reviewer who did not grade it |
@@ -97,9 +114,10 @@ code, `POST /auth/confirm`, then repeat the request.
 | POST | `/claims/{id}/withdraw` | `{reason}` | 204 |
 | POST | `/profiles/{id}/relationships` | `{type, direction, other_id?, other_name?, role?, valid_from?, valid_to?, item_ids?}` | `Relationship` with its own ungraded claim |
 | PATCH, DELETE | `/relationships/{id}` | `{role?, valid_from?, valid_to?, suggested?: false, other_id?}` | `suggested: false` accepts a suggestion. `other_id` joins an end that is only a name to its profile |
-| POST | `/profiles/{id}/imports` | `{source, item_id?, text?, person?}` | `ImportBatch` |
+| POST | `/profiles/{id}/imports` | `{source, item_id?, text?, person?, group?}` | `ImportBatch`. `group`: whose list it is, on an actor's page |
 | GET | `/imports/{id}` | | `ImportBatch` |
 | PUT | `/imports/{id}/decisions` | `{parties?: {id, decision, profile_id?}[], ties?: {id, decision}[]}` | `ImportBatch` |
+| POST | `/imports/{id}/lines` | `{line, name: string \| null, role?}` | `ImportBatch`. One of `unread`, as a name with its tie, or left out |
 | POST | `/imports/{id}/apply`, `/imports/{id}/discard` | | `{created: number, matched: number, ties: number}`. 409 while anything is undecided |
 
 ## Events
@@ -107,7 +125,7 @@ code, `POST /auth/confirm`, then repeat the request.
 | Method | Path | Body or query | Returns |
 |---|---|---|---|
 | GET | `/events` | `from, to, kind, profile_id, q, sort` | `Page<EventCard>` |
-| POST | `/events` | `{title, kind, starts_on, ends_on?, precision, summary?, location?, classification, participants: {profile_id?, name?, part}[], item_ids?}` | `EventDetail` |
+| POST | `/events` | `{title, kind, starts_on, ends_on?, precision, summary?, location?, classification, participants: {profile_id?, name?, part}[], item_ids?, starts_time?, ends_time?, utc_offset?}` | `EventDetail`. A time of day needs `utc_offset`, in minutes |
 | GET, PATCH | `/events/{id}` | as above | `EventDetail` |
 | DELETE | `/events/{id}` | | 204 |
 | POST | `/events/{id}/grade` | `{confidence, reliability, credibility, rationale}` | `EventDetail` |
@@ -133,7 +151,7 @@ code, `POST /auth/confirm`, then repeat the request.
 | Method | Path | Body or query | Returns |
 |---|---|---|---|
 | GET | `/profiles/{id}/gates` | `purpose` (`ACTOR, ATTRIBUTION, STIX, WORKING`), `include_identity` | `Gate[]` |
-| POST | `/profiles/{id}/versions` | `{purpose, include_identity, overrides: {gate, reason}[]}` | `Version`. 409 with what is missing |
+| POST | `/profiles/{id}/versions` | `{purpose, include_identity, overrides: {gate, reason}[], request_review?}` | `Version`. 409 with what is missing |
 | GET | `/versions/{id}` | | `VersionDetail` |
 | POST | `/versions/{id}/review` ⟲ | `{decision, note}` | `Version` |
 | POST | `/versions/{id}/reports` | `{type, include: ("BEHAVIOUR" \| "IDEOLOGY")[], include_reason?}` | `ReportRow` |
@@ -152,8 +170,15 @@ code, `POST /auth/confirm`, then repeat the request.
 | GET, POST | `/users` | `{name, email, role, clearance, sections}` ⟲ | `UserRow[]`, `NewCredentials`. Admin |
 | PATCH | `/users/{id}` ⟲ | `{role?, clearance?, sections?, is_active?}` | `UserRow` |
 | POST | `/users/{id}/reset` ⟲ | | `NewCredentials` |
-| GET | `/ledger` | `action, actor, profile_id, from, to` | `Page<LedgerRow>`. Admin and reviewer |
+| POST | `/users/{id}/unlock` ⟲ | | `UserRow`. Ends a sign-in lock. Admin |
+| GET | `/ledger` | `action` (repeat for more), `view, actor, profile_id, object_id, address, session, from, to` | `Page<LedgerRow>`. Admin and reviewer, each row as far as their clearance goes. A master administrator gets every row whole. 400 for a filter it does not know. Reading it is recorded |
+| GET | `/ledger/state` | | `LedgerState`. Admin and reviewer |
 | POST | `/ledger/verify` | | `LedgerVerdict` |
-| GET | `/settings` | | `Settings` |
+| POST | `/ledger/anchor` | | `LedgerState & {anchored: number \| null}`. Copies the head to locked storage now. Admin |
+| GET | `/ledger/export` ⟲ | the filters of `/ledger` | a ZIP, as an attachment, with `X-Correl8-SHA256`. Master administrator |
+| GET | `/ledger/exports` | `limit, offset` | `Page<LedgerExport>`. Master administrator |
+| GET | `/profiles/ownerless` | | `OwnerlessProfile[]`. Master administrator |
+| POST | `/profiles/{id}/owner` ⟲ | `{reason, owner_id?}` | `{id, owner: PersonRef}`. Only while the owner's account is off. Master administrator |
+| GET | `/settings` | | `Settings`. `health` is for administrators, and has a line each for `backup` and `backup_check`: when they were and how they went. Backups are made, listed and restored on the command line only |
 | POST | `/settings/policy` ⟲ | `{text}` | `Settings`. 400 with each problem |
-| POST | `/settings/declarations` ⟲ | `{key, value}` | `Settings` |
+| POST | `/settings/declarations` ⟲ | `{key, value, replaces?}` | `Settings`. 409 when there is one already, unless `replaces` is its `at` |

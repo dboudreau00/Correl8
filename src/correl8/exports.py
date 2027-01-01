@@ -17,7 +17,7 @@ from urllib.parse import quote
 from fastapi.responses import Response
 
 from correl8 import crypto, store
-from correl8.db import Conn, all_rows, transaction
+from correl8.db import Conn, all_rows, one, transaction
 from correl8.errors import conflict
 from correl8.jsonutil import dumps
 
@@ -112,15 +112,16 @@ def hold_back(conn: Conn, exhibits: list[dict]) -> None:
     gone = {str(r["id"]) for r in all_rows(conn, """SELECT i.id FROM item i JOIN blob b ON b.id = coalesce(i.sealed_blob_id, i.blob_id)
                                                      WHERE i.id = ANY(%s::uuid[]) AND b.deleted_at IS NOT NULL""", ([e["id"] for e in exhibits],))}
     for e in exhibits:
-        e["held_back"] = "The original was deleted under its retention rule. Its hash remains." if e["id"] in gone else \
+        e["held_back"] = "The original was deleted when its time was up. Its hash remains." if e["id"] in gone else \
             "The original dump holds other people's data, so it stays in Correl8." if e["kind"] == "DUMP" else None
 
 
 def evidence_pack(conn: Conn, version: dict, content: dict, readme: str) -> tuple[store.Received, dict[str, bytes]]:
     """A ZIP of the cited exhibits, their custody log, a manifest of hashes, and a script that checks it, with the files in
     it that are ours and not evidence. `hold_back` has been called. The caller removes the ZIP."""
+    from correl8 import items, when
     from correl8.reports import show
-    exhibits = content["exhibits"]
+    exhibits, case = with_references(conn, content["exhibits"]), case_file(conn, content)
     if not exhibits:
         raise conflict("This version cites no evidence, so there is nothing to pack.")
     blobs = {str(r["item_id"]): r for r in all_rows(conn, """
@@ -151,24 +152,57 @@ def evidence_pack(conn: Conn, version: dict, content: dict, readme: str) -> tupl
                         os.unlink(local)
                     sums[name] = e["sha256"]
                 entries.append({"exhibit": e["number"], "file": None if why else name, "held_back": why, "item_id": e["id"],
+                                "exhibit_ref": e.get("exhibit_ref") or "", "occurred_offset": e.get("occurred_offset"),
+                                "note": items.NOT_CAPTURED if e.get("address_only") else "",
                                 **{k: e[k] for k in ("title", "kind", "state", "classification", "sha256", "blake3", "size", "media_type",
                                                      "filename", "source_url", "captured_at", "occurred_at", "sealed_at", "locked_until")}})
             register = [[e["number"], show(e["title"]), e["kind"], e["state"], e["classification"], show(e["filename"] or ""),
-                         show(e["source_url"] or ""), e["captured_at"], e["sealed_at"], e["size"], e["sha256"], e["blake3"]] for e in exhibits]
+                         show(e["source_url"] or ""), e["captured_at"], e["sealed_at"], e["size"], e["sha256"], e["blake3"],
+                         show(e.get("exhibit_ref") or ""), when.moment(e["occurred_at"], e.get("occurred_offset")),
+                         items.NOT_CAPTURED if e.get("address_only") else "", show(case.get("case_reference") or ""),
+                         show(case.get("officer_in_case") or "")] for e in exhibits]
             add("register.csv", csv_bytes(["Exhibit", "Title", "Kind", "State", "Classification", "Original name", "Source", "Captured",
-                                           "Sealed", "Bytes", "SHA-256", "BLAKE3"], register))
+                                           "Sealed", "Bytes", "SHA-256", "BLAKE3", "Exhibit reference", "Date of the material", "Note",
+                                           "Case reference", "Officer in the case"], register))
             add("custody.csv", csv_bytes(["Ledger row", "Time", "Exhibit", "By", "Action", "Detail", "Row hash"], custody(conn, exhibits)))
-            add("manifest.json", json.dumps(json.loads(dumps({
-                "made_by": "Correl8", "profile": content["profile"]["id"], "version": version["number"], "version_id": version["id"],
-                "version_sha256": version["content_sha256"], "policy": content["policy"], "classification": content["classification"],
-                "exhibits": entries})), indent=2, ensure_ascii=True).encode())
             add("README.txt", readme.encode())
             add("verify.py", (files("correl8") / "templates" / "verify_pack.py").read_bytes())
+            # The manifest comes last and is signed: it names the hash of every other file, so one signature covers the pack.
+            from correl8 import signing
+            manifest = json.dumps(json.loads(dumps({
+                "made_by": "Correl8", "profile": content["profile"]["id"], "version": version["number"], "version_id": version["id"],
+                "case": {k: case.get(k) or "" for k in CASE} | ({"entered_after_the_version": True} if case.get("case_entered_later") else {}),
+                "version_sha256": version["content_sha256"], "policy": content["policy"], "classification": content["classification"],
+                "exhibits": entries, **{k: version["seal"][k] for k in ("ledger_head",) if version.get("seal")},
+                "signed_by": signing.current(conn).fingerprint, "files": dict(sorted(sums.items()))})), indent=2, ensure_ascii=True).encode()
+            add("manifest.json", manifest)
+            for name, data in signing.envelope(conn, manifest)[1].items():
+                add(name, data)
             add("SHA256SUMS", "".join(f"{sums[n]}  {n}\n" for n in sorted(sums)).encode())
         with open(path, "rb") as f:
             return store.receive(f, PACK_LIMIT), ours
     finally:
         os.unlink(path)
+
+
+CASE = ("case_reference", "legal_basis", "officer_in_case")
+
+
+def case_file(conn: Conn, content: dict) -> dict:
+    """The profile as the version froze it, with the case file's references as they are now where it was frozen without any. They
+    say which case a pack belongs to and nothing about the actor, so a pack made later carries them, marked as entered later."""
+    p = content["profile"]
+    if any(p.get(k) for k in CASE):
+        return p
+    now = one(conn, "SELECT case_reference, legal_basis, officer_in_case FROM profile WHERE id = %s", (p["id"],))
+    return p | now | {"case_entered_later": True} if now and any(now.values()) else p
+
+
+def with_references(conn: Conn, exhibits: list[dict]) -> list[dict]:
+    """The exhibits, each with the reference it has now where it was frozen without one: a reference can be given to sealed evidence too."""
+    now = {str(r["id"]): r["exhibit_ref"] for r in all_rows(conn, "SELECT id, exhibit_ref FROM item WHERE id = ANY(%s::uuid[]) AND exhibit_ref <> ''",
+                                                            ([e["id"] for e in exhibits],))}
+    return [e | {"exhibit_ref": now[str(e["id"])]} if not e.get("exhibit_ref") and str(e["id"]) in now else e for e in exhibits]
 
 
 def _plainly(said) -> str:

@@ -720,6 +720,36 @@ function ChosenList({
 
 // ------------------------------------------------------------------ templates
 
+// What two kinds of reader usually need. A restricted section is never ticked by either: somebody has to say why it is in.
+// A court follows the money, so its bundle has the payments. A SOC matches on the wallets, which are among the identifiers,
+// and is not handed who paid whom.
+const starting: { name: string; parts: T.ReportPart[]; cited: boolean }[] = [
+  {
+    name: 'Court bundle',
+    parts: [
+      'SUMMARY',
+      'KEY_JUDGEMENTS',
+      'IDENTIFIERS',
+      'TIMELINE',
+      'PAYMENTS',
+      'GROUPS',
+      'CAPABILITY',
+      'ATTRIBUTION',
+      'GAPS',
+      'REASONING',
+      'SOURCES',
+      'IMAGE_DETAILS',
+      'REJECTED',
+      'CUSTODY',
+    ],
+    cited: true,
+  },
+  {
+    name: 'SOC handover',
+    parts: ['SUMMARY', 'KEY_JUDGEMENTS', 'IDENTIFIERS', 'TIMELINE', 'CAPABILITY', 'GAPS'],
+    cited: false,
+  },
+]
 type Words = Pick<T.ReportTemplate, 'recipient' | 'introduction'>
 /** What a saved choice keeps besides its parts. Shared with everyone, it keeps them only when they are ticked again. */
 function Kept({ words }: { words: Words }) {
@@ -771,12 +801,14 @@ function Kept({ words }: { words: Words }) {
 }
 function Templates({
   rows,
+  begin,
   apply,
   save,
   holds,
   words,
 }: {
   rows: T.ReportTemplate[]
+  begin: (s: (typeof starting)[number]) => void
   apply: (t: T.ReportTemplate) => void
   save: (name: string, shared: boolean, words: boolean) => Promise<unknown>
   holds: string
@@ -784,6 +816,13 @@ function Templates({
 }) {
   return (
     <div className="between templates">
+      <div className="row" role="group" aria-label="Starting points">
+        {starting.map((s) => (
+          <span key={s.name}>
+            <button onClick={() => begin(s)}>{s.name}</button>
+          </span>
+        ))}
+      </div>
       <div className="row" role="group" aria-label="Templates">
         {rows.map((t) => (
           <span key={t.id}>
@@ -993,6 +1032,35 @@ function Builder({ v, o }: { v: T.VersionDetail; o: T.ReportOptions }) {
       t.name + ' applied. ' + (fresh.length ? many(fresh.length, 'appendix', 'appendices') + ' added.' : ''),
     )
   }
+  // Everything the claims rest on, or nothing. What was chosen by hand, with a note or a stretch of a chat, stays.
+  function begin(s: (typeof starting)[number]) {
+    const mine = picked.filter((x) => x.note.trim() || x.range || x.chat?.show_incidental),
+      fits = s.cited
+        ? o.appendices.filter((c) => c.cited && !mine.some((x) => x.item_id === c.item_id))
+        : [],
+      long = fits.filter((c) => (c.chat?.messages ?? 0) > mostMessages),
+      fresh = fits.filter((c) => !long.includes(c)).slice(0, mostAppendices - mine.length)
+    setKeys(s.parts.filter((k) => o.parts.find((p) => p.key === k)?.available))
+    setPicked([
+      ...mine,
+      ...fresh.map((c) => ({
+        item_id: c.item_id,
+        note: '',
+        chat: c.chat ? { from_seq: null, to_seq: null, speakers: null, show_incidental: false } : null,
+        range: null,
+        count: c.chat?.messages ?? 0,
+      })),
+    ])
+    tell(
+      s.name +
+        ' chosen. ' +
+        many(mine.length + fresh.length, 'appendix', 'appendices') +
+        '.' +
+        (long.length
+          ? ' Too long to attach whole: ' + long.map((c) => c.title).join(', ') + '. Choose a part of it below.'
+          : ''),
+    )
+  }
   const kinds = [...new Set(rows.map(({ c }) => (c.branding ? 'BRANDING' : c.kind)))]
   const summary = [many(parts.length, 'part'), many(rows.length, 'appendix', 'appendices')].join(', ')
   return (
@@ -1001,6 +1069,7 @@ function Builder({ v, o }: { v: T.VersionDetail; o: T.ReportOptions }) {
         {working && <p className="warning">A working copy. Every page is watermarked.</p>}
         <Templates
           rows={o.templates}
+          begin={begin}
           apply={apply}
           holds={
             many(parts.length, 'part') +

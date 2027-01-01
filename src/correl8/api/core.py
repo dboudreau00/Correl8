@@ -18,6 +18,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Annotated
+from urllib.parse import parse_qs
 
 import psycopg
 from fastapi import Depends, FastAPI, Query, Request
@@ -27,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
-from correl8 import access, accounts, outside, store
+from correl8 import access, accounts, audit, ledger, outside, store
 from correl8.accounts import User
 from correl8.db import Conn, transaction
 from correl8.errors import Refused, invalid
@@ -106,6 +107,10 @@ def _who(request: Request) -> User:
             user = accounts.session_user(conn, token)
     if user is None:
         raise Refused(401, "Sign in to continue.", code="unauthenticated")
+    came = ledger.origin()
+    if came is not None:        # every row of this request says which session wrote it, and a refusal says whose request it was
+        came.user = user
+        came.stamp["session"] = str(user.session_id)
     if request.method not in SAFE and not hmac.compare_digest(
             request.headers.get("x-csrf-token", "").encode(), csrf_for(token).encode()):
         raise Refused(403, "This page is out of date. Reload it and try again.")
@@ -118,6 +123,7 @@ def _signed(request: Request) -> Iterator[Ctx]:
     user = _who(request)
     with transaction() as conn:
         yield Ctx(conn, user, request)
+        audit.after(conn, user, request)       # only when the route answered: a read that wrote no row gets its row here
 
 
 def _fresh(request: Request) -> Iterator[Ctx]:
@@ -125,6 +131,13 @@ def _fresh(request: Request) -> Iterator[Ctx]:
     access.need_fresh(user)
     with transaction() as conn:
         yield Ctx(conn, user, request)
+        audit.after(conn, user, request)
+
+
+def _who_fresh(request: Request) -> User:
+    user = _who(request)
+    access.need_fresh(user)
+    return user
 
 
 #: A signed-in person and an open transaction.
@@ -133,6 +146,8 @@ Signed = Annotated[Ctx, Depends(_signed, scope="function")]
 Fresh = Annotated[Ctx, Depends(_fresh, scope="function")]
 #: Who is asking, without a transaction: for routes that must commit something before they refuse.
 Who = Annotated[User, Depends(_who)]
+#: The same with a fresh code, for routes that commit in steps of their own.
+FreshWho = Annotated[User, Depends(_who_fresh)]
 
 
 @dataclass
@@ -180,7 +195,10 @@ def problem(status: int, code: str, message: str, reasons=(), **more) -> Json:
 
 def install_errors(app: FastAPI) -> None:
     @app.exception_handler(Refused)
-    def _refused(_, exc: Refused):
+    def _refused(request: Request, exc: Refused):
+        # The transaction of the request is over and rolled back. That somebody was refused is kept in one of its own.
+        audit.refused(request.method, request.url.path, getattr(request.scope.get("route"), "path", None), exc.status, exc.code,
+                      request.cookies.get(SESSION, ""))
         return problem(exc.status, exc.code, exc.message, exc.reasons, **getattr(exc, "more", {}))
 
     @app.exception_handler(RequestValidationError)
@@ -251,7 +269,7 @@ class Guard:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        path, started, seen, over = scope["path"], False, 0, False
+        path, started, seen, over, came = scope["path"], False, 0, False, None
         uploading = path.endswith("/items/upload")
         limit = self.max_upload + 1024 * 1024 if uploading else min(SMALL, 64 * 1024) if path == _SIGN_IN else SMALL
         #: What was read of the body, to read it again on a second run. An upload is not kept, and not run twice.
@@ -291,6 +309,8 @@ class Guard:
                 answer = problem(400, "invalid", "The address holds a NUL character. Remove it and try again.")
                 await answer(scope, receive, sending)
             else:
+                if path.startswith("/api/"):
+                    came = _begin(scope)
                 if path.startswith("/api/") and scope["method"] not in SAFE and path != _SIGN_IN:
                     scope["correl8.user"] = await run_in_threadpool(_who, Request(scope))
                 with outside.watching() as done_outside:
@@ -305,6 +325,8 @@ class Guard:
         except _TooLarge:
             pass
         except Refused as exc:                # only from _who: every other one was answered further in
+            await run_in_threadpool(audit.refused, scope["method"], path, audit.template_for(scope["method"], path), exc.status, exc.code,
+                                    Request(scope).cookies.get(SESSION, ""))
             answer = problem(exc.status, exc.code, exc.message, exc.reasons)
             await answer(scope, receive, sending)
         except _CROSSED:
@@ -325,6 +347,22 @@ class Guard:
             if not started:
                 answer = problem(413, "invalid", f"That is larger than the {limit // (1024 * 1024)} MB this accepts.")
                 await answer(scope, receive, sending)
+        if came is not None and came.matters:
+            # The answer is out. A row that matters does not wait for the worker's next turn to be under a locked copy.
+            await run_in_threadpool(ledger.protect_quietly)
+
+
+def _begin(scope) -> ledger.Origin:
+    """Where this request's ledger rows will say they came from, and what it searched for. The session is added by `_who`."""
+    try:
+        asked = parse_qs(scope.get("query_string", b"").decode("utf-8", "replace"), max_num_fields=60)
+    except ValueError:
+        asked = {}
+    came = ledger.begin(address=accounts._network(client_ip(Request(scope))))
+    if scope["method"] == "GET":
+        words = asked.get("name") if scope["path"].endswith("/profiles/similar") else asked.get("q")
+        came.q = " ".join((words or [""])[0].split())[:300]
+    return came
 
 
 class _TooLarge(Exception):

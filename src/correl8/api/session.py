@@ -6,12 +6,14 @@ from uuid import UUID
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from correl8 import accounts, ledger, security
+from correl8 import accounts, keys, ledger, security
 from correl8.api.core import CSRF, SESSION, Body, Fresh, Signed, Who, client_ip, csrf_for, done, ok
 from correl8.db import transaction, value
 from correl8.errors import Refused, not_found
 
 router = APIRouter()
+#: Marks a browser an account has signed in from. It opens nothing: it only keeps a stranger's wrong tries apart from its owner's.
+KNOWN = "__Host-c8-known"
 
 
 class SignIn(Body):
@@ -34,7 +36,8 @@ def me(conn, user) -> dict:
     from correl8 import access
     seen = f"JOIN profile p ON p.id = x.profile_id AND p.merged_into_id IS NULL AND {access.VISIBLE}"
     count = lambda sql: value(conn, sql, p)  # noqa: E731
-    return {"user": user.public(), "counts": {
+    from correl8 import audit
+    return {"user": user.public(), "notices": audit.notices(conn, user), "counts": {
         "alerts": count("SELECT count(*) FROM alert WHERE user_id = %(uid)s AND read_at IS NULL"),
         "possibles": count(f"SELECT count(*) FROM item x {seen} WHERE x.state = 'POSSIBLE' AND x.purged_at IS NULL "
                            "AND x.classification <= %(clearance)s::tlp"),
@@ -49,18 +52,25 @@ def _reviews(conn, user) -> int:
 
 @router.post("/auth/sign-in")
 def sign_in(request: Request, body: SignIn):
-    address = client_ip(request)
+    address, device = client_ip(request), request.cookies.get(KNOWN, "")[:100]
     with transaction() as conn:
-        stored, worth_it = accounts.before_sign_in(conn, body.email, address)
+        stopped = keys.sign_in_stopped(conn)
+    if stopped:                            # said to everybody alike, so it gives nothing away about an account
+        raise Refused(503, stopped, code="wrong_key")
+    with transaction() as conn:
+        stored, worth_it = accounts.before_sign_in(conn, body.email, address, device)
     checked = (stored, security.check_password(stored, body.password)) if worth_it else None
     with transaction() as conn:            # commits either way: failures have to be counted
-        opened = accounts.sign_in(conn, body.email, body.password, body.code, address, checked)
+        opened = accounts.sign_in(conn, body.email, body.password, body.code, address, checked, device)
     if opened is None:
         raise Refused(401, "That did not match an account. Check the email, the password and the code. After five wrong "
                       "tries nothing more is accepted from you for 15 minutes.", code="unauthenticated")
     token = opened[0]
     with transaction() as conn:
         answer = ok(me(conn, accounts.session_user(conn, token)))
+        known = accounts.remember_device(conn, opened[1]["id"], device)
+    if known:
+        answer.set_cookie(KNOWN, known, secure=True, httponly=True, samesite="strict", path="/", max_age=int(accounts.DEVICE.total_seconds()))
     for name, content, hidden in ((SESSION, token, True), (CSRF, csrf_for(token), False)):
         answer.set_cookie(name, content, secure=True, httponly=hidden, samesite="strict", path="/",
                           max_age=int(accounts.ABSOLUTE.total_seconds()))

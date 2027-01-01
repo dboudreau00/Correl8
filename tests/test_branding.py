@@ -28,7 +28,11 @@ KINDS = {"AVATAR": "Avatar", "LOGO": "Logo", "BANNER": "Banner", "THREAD": "Thre
 def alone(tx, _database):
     """Every test looks at its own pictures. Those of the tests before it are deleted ones."""
     with tx() as conn:
-        conn.execute("UPDATE item SET purged_at = now() WHERE kind = 'IMAGE' AND purged_at IS NULL")
+        # Not one that a finished report of an earlier test cites: the database keeps those. Without its mark it looks like nothing.
+        conn.execute("""UPDATE item i SET dhash = NULL, branding = NULL WHERE kind = 'IMAGE' AND purged_at IS NULL
+                           AND EXISTS (SELECT 1 FROM report_holds h WHERE h.object_id = i.id)""")
+        conn.execute("""UPDATE item i SET purged_at = now() WHERE kind = 'IMAGE' AND purged_at IS NULL
+                           AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.object_id = i.id)""")
 
 
 # -- pictures -------------------------------------------------------------------------------------------------

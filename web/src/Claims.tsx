@@ -13,6 +13,7 @@ import {
   ItemLink,
   ItemTitle,
   keep,
+  kept,
   KindIcon,
   Options,
   Panel,
@@ -24,6 +25,7 @@ import {
   refresh,
   request,
   short,
+  split,
   TlpChip,
   useSession,
   Why,
@@ -34,21 +36,38 @@ const levels = ['LOW', 'MODERATE', 'HIGH']
 type Grade = Pick<T.Claim, 'confidence' | 'reliability' | 'credibility' | 'rationale'> & {
   basis?: T.Basis | null
 }
+type Source = Pick<Grade, 'reliability' | 'credibility' | 'basis'>
 export function GradeForm({
   now,
   cap,
   path,
   done,
+  about = path,
 }: {
   now: Grade
   cap?: Pick<T.Claim, 'cap' | 'cap_reasons' | 'to_raise'>
   path: string
   done: () => void
+  about?: string
 }) {
   const { label } = useSession(),
-    top = cap ? levels.indexOf(cap.cap || '') : 2
+    top = cap ? levels.indexOf(cap.cap || '') : 2,
+    // The same source gets the same grade, so the last ones are a click away. How sure somebody is, is never filled in.
+    [past] = useState(() => kept<Source>('graded ' + about)),
+    [source, take] = useState<Source & { n: number }>({ ...now, n: 0 }),
+    based = 'basis' in now
   return (
-    <Form label="Save grade" save={(v) => request(path, v)} disabled={top < 0} done={done}>
+    <Form
+      label="Save grade"
+      save={async (v) => {
+        await request(path, v)
+        const { reliability, credibility, basis } = v
+        keep('graded ' + about, { reliability, credibility, basis }, 3, (a, b) => JSON.stringify(a) === JSON.stringify(b))
+        keep(reasons('Grade', about), v.rationale, 3)
+      }}
+      disabled={top < 0}
+      done={done}
+    >
       <label>
         Is this true?
         <select
@@ -87,21 +106,51 @@ export function GradeForm({
           )}
         </div>
       )}
-      <div className="grid">
-        <Choice group="reliability" title="Reliability of the source" initial={now.reliability} codes />
+      {!!past.length && (
+        <div className="why">
+          <div className="row" role="group" aria-label="Sources graded before">
+            {past.map((s) => {
+              const words = s.reliability! + s.credibility! + (based && s.basis ? ' · ' + label('basis', s.basis) : '')
+              return (
+                <button key={words} type="button" title={words} onClick={() => take({ ...s, n: source.n + 1 })}>
+                  {words}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+      <div className="grid" key={source.n}>
+        <Choice group="reliability" title="Reliability of the source" initial={source.reliability} codes />
         <Choice
           group="credibility"
           title="Credibility of the information"
-          initial={now.credibility}
+          initial={source.credibility}
           codes
         />
+        {based && (
+          <div className="whole">
+            <Choice group="basis" title="Basis" initial={source.basis} />
+          </div>
+        )}
       </div>
-      {'basis' in now && <Choice group="basis" title="Basis" initial={now.basis} />}
-      <label>
-        Reason
-        <input name="rationale" defaultValue={now.rationale} required pattern=".*\S.*" />
-      </label>
+      <Why label="Reason" name="rationale" from={reasons('Grade', about)} first={now.rationale} />
     </Form>
+  )
+}
+function Techniques({ now = [] }: { now?: string[] }) {
+  return (
+    <label>
+      ATT&amp;CK techniques
+      <input
+        name="techniques"
+        className="mono"
+        defaultValue={now.join(', ')}
+        placeholder="T1566.001, T1204"
+        pattern="\s*([Tt]\d{4}(\.\d{3})?\s*(,\s*|$))*"
+        title="Ids such as T1566, or T1566.001 for a sub-technique, with commas between them"
+      />
+    </label>
   )
 }
 function Edit({ c }: { c: T.Claim }) {
@@ -115,7 +164,13 @@ function Edit({ c }: { c: T.Claim }) {
           save={(v) =>
             request(
               '/claims/' + c.id,
-              { label: v.label, value: v.value, stance: v.stance || undefined, key_judgement: !!v.key },
+              {
+                label: v.label,
+                value: v.value,
+                stance: v.stance || undefined,
+                key_judgement: !!v.key,
+                techniques: c.section === 'CAPABILITY' ? split(v.techniques) : undefined,
+              },
               'PATCH',
             )
           }
@@ -133,6 +188,7 @@ function Edit({ c }: { c: T.Claim }) {
             Value
             <textarea name="value" required defaultValue={c.value} />
           </label>
+          {c.section === 'CAPABILITY' && <Techniques now={c.techniques} />}
           <label>
             Stance
             <select name="stance" defaultValue={c.stance ?? ''}>
@@ -339,6 +395,21 @@ function Support({ c, p, items }: { c: T.Claim; p: T.ProfileRef; items: T.ItemCa
     </Popup>
   )
 }
+// For a reviewer who did not grade it.
+function Second({ c, write }: { c: T.Claim; write: boolean }) {
+  const { user, reviewer } = useSession()
+  return (
+    write &&
+    reviewer &&
+    c.confidence &&
+    !c.second_review &&
+    c.graded_by?.id !== user.id && (
+      <div className="row">
+        <Action doIt={() => request('/claims/' + c.id + '/review', {})}>Mark as reviewed</Action>
+      </div>
+    )
+  )
+}
 // The grade, and everything behind it.
 export function ClaimGrade({
   c,
@@ -355,7 +426,7 @@ export function ClaimGrade({
   label?: string
   step?: string
 }) {
-  const { label, user, reviewer } = useSession(),
+  const { label } = useSession(),
     root = '/claims/' + c.id,
     // The form below says both beside the choice they limit.
     said = write && c.cap !== 'HIGH'
@@ -374,8 +445,11 @@ export function ClaimGrade({
               <p>{c.rationale}</p>
               <small>
                 Graded by {c.graded_by?.name}, {date(c.graded_at)}
-                {c.second_review && ' · Reviewed by ' + c.second_review.name}
+                {c.second_review
+                  ? ' · Reviewed by ' + c.second_review.name
+                  : ' · Not reviewed by a second person'}
               </small>
+              <Second c={c} write={write} />
             </div>
           )}
           {(['SUPPORTS', 'CONTRADICTS'] as const).map((role) => {
@@ -387,7 +461,9 @@ export function ClaimGrade({
                   <div className="between support" key={i.id}>
                     <span>
                       <ItemLink i={i} />{' '}
-                      <small>{[label('state', i.state), i.note].filter(Boolean).join(' · ')}</small>
+                      <small>
+                        {[label('state', i.state), i.original_deleted && 'Original deleted', i.note].filter(Boolean).join(' · ')}
+                      </small>
                     </span>
                     {write && (
                       <Action doIt={() => request(root + '/items/' + i.id, undefined, 'DELETE')}>
@@ -424,13 +500,10 @@ export function ClaimGrade({
               ))}
             </div>
           )}
-          {write && <GradeForm path={root + '/grade'} now={c} cap={c} done={close} />}
+          {write && <GradeForm path={root + '/grade'} now={c} cap={c} done={close} about={p?.id} />}
           {write && (
             <div className="row foot">
               <Edit c={c} />
-              {reviewer && c.confidence && !c.second_review && c.graded_by?.id !== user.id && (
-                <Action doIt={() => request(root + '/review', {})}>Mark as reviewed</Action>
-              )}
               <Confirm
                 label="Withdraw"
                 title={'Withdraw ' + c.label}
@@ -521,6 +594,11 @@ export function ClaimRow({
         </Dialog>
       )}
       <div className="row">
+        {c.techniques.map((t) => (
+          <code key={t} title="MITRE ATT&CK technique">
+            {t}
+          </code>
+        ))}
         {a.classification !== c.classification && <TlpChip value={c.classification} />}
         {c.stance && <span className="chip">{label('stance', c.stance)}</span>}
         {!supported && !c.hidden_items && <small>Nothing supports this yet</small>}
@@ -536,6 +614,7 @@ export function ClaimRow({
           <>
             <Support c={c} p={a} items={items} />
             {supported && !c.confidence && <ClaimGrade c={c} write p={a} items={items} label="Grade" />}
+            {c.section === 'IDENTITY' && <Second c={c} write />}
             {c.stale && <Action doIt={() => request(root + '/current', {})}>Mark current</Action>}
             {c.has_open_contradiction && (
               <Popup title="Contradiction" label="Address contradiction" step="contradictions">
@@ -555,18 +634,26 @@ export function ClaimRow({
     </article>
   )
 }
-function AddClaim({ p }: { p: T.ProfileCard }) {
+function AddClaim({ p, items }: { p: T.ProfileCard; items: T.ItemCard[] }) {
   const { user, meta } = useSession(),
-    [section, set] = useState('OVERVIEW')
+    [section, set] = useState('OVERVIEW'),
+    accepted = items.filter(usable).sort((x, y) => y.created_at.localeCompare(x.created_at))
   return (
     <Form
       label="Add claim"
-      save={(v) => request('/profiles/' + p.id + '/claims', { ...v, key_judgement: !!v.key_judgement })}
+      save={({ rests_on, ...v }) =>
+        request('/profiles/' + p.id + '/claims', {
+          ...v,
+          key_judgement: !!v.key_judgement,
+          techniques: split(v.techniques ?? ''),
+          ...(rests_on && { item_ids: [rests_on] }),
+        })
+      }
     >
       <div className="grid">
         <label>
           Label
-          <input required name="label" maxLength={120} placeholder="Role" />
+          <input required name="label" maxLength={120} placeholder="Role" data-step="first_claim" />
         </label>
         <label>
           Value
@@ -587,8 +674,22 @@ function AddClaim({ p }: { p: T.ProfileCard }) {
             />
           </select>
         </label>
+        {section === 'CAPABILITY' && <Techniques />}
         {section === 'IDEOLOGY' && (
           <Choice group="stance" title="Stance" values={['STATED', 'INFERRED']} initial="STATED" />
+        )}
+        {!!accepted.length && (
+          <label className="reston">
+            Rests on
+            <select name="rests_on">
+              <option value="">Nothing yet</option>
+              {accepted.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {short(i.title)}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         <label>
           <input type="checkbox" name="key_judgement" />
@@ -616,7 +717,7 @@ export function Claims({ a }: { a: T.ProfilePage }) {
             action={a.claims.length > 0 && <button onClick={() => add(false)}>Close</button>}
           >
             <div className="pad">
-              <AddClaim p={p} />
+              <AddClaim p={p} items={a.items} />
             </div>
           </Panel>
         )

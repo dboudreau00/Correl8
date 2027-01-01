@@ -3,31 +3,36 @@ from __future__ import annotations
 
 import datetime as dt
 import io
-from typing import Annotated
 from uuid import UUID
 
 import segno
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse
 from pydantic import ConfigDict, Field
+from starlette.background import BackgroundTask
 
 from correl8 import (
     __version__,
     access,
     accounts,
     alerts,
+    audit,
     capture,
+    exports,
+    handover,
     identifiers,
     ledger,
     policy,
     profiles,
+    signing,
     store,
     upkeep,
     views,
     vocab,
 )
-from correl8.api.core import Body, Fresh, Paged, Signed, done, moment, ok
+from correl8.api.core import Body, Fresh, FreshWho, Paged, Signed, Who, done, moment, ok
 from correl8.config import settings
-from correl8.db import Conn, all_rows, value
+from correl8.db import Conn, all_rows, transaction, value
 from correl8.errors import Refused, invalid
 
 router = APIRouter()
@@ -173,58 +178,126 @@ def reset_user(ctx: Fresh, id: UUID):
     return ok(_credentials(accounts.reset(ctx.conn, ctx.user, id)))
 
 
+@router.post("/users/{id}/unlock")
+def unlock_user(ctx: Fresh, id: UUID):
+    """End a sign-in lock, for a colleague who was locked out by their own or somebody else's wrong tries."""
+    access.need_admin(ctx.user)
+    accounts.unlock(ctx.conn, ctx.user, user_id=id)
+    return ok(_row(ctx.conn, id))
+
+
+# -- profiles whose owner has left ----------------------------------------------------------------------------
+
+class TakeOver(Body):
+    reason: str = Field(min_length=1, max_length=2000)
+    owner_id: UUID | None = None
+
+
+# Named before "/profiles/{id}" is reached, in a router that comes first.
+@router.get("/profiles/ownerless")
+def ownerless(ctx: Signed):
+    return ok(audit.ownerless(ctx.conn, ctx.user))
+
+
+@router.post("/profiles/{id}/owner")
+def take_over(ctx: Fresh, id: UUID, body: TakeOver):
+    return ok(audit.take_over(ctx.conn, ctx.user, id, body.reason, body.owner_id))
+
+
 # -- the ledger -----------------------------------------------------------------------------------------------
 
-def _need_auditor(user) -> None:
-    if user.role not in ("ADMIN", "REVIEWER"):
-        raise Refused(403, "Only an administrator or a reviewer can read the whole ledger.")
+_FILTERS = ("action", "view", "actor", "profile_id", "object_id", "address", "session", "from", "to")
+
+
+def _asked(request: Request, conn: Conn, user, *, more: tuple = ()) -> tuple[str, dict, dict]:
+    """The condition, its parameters and the filters in words, from the query. A name this does not know is refused: a
+    mistyped filter that quietly returned everything would be read as an answer."""
+    q = request.query_params
+    unknown = sorted(set(q.keys()) - set(_FILTERS) - set(more))
+    if unknown:
+        raise invalid(f"This list has no filter called {', '.join(unknown)[:200]}.", [f"It takes: {', '.join(_FILTERS)}."])
+    if any(len(v) > 300 for v in q.values()) or len(q.getlist("action")) > 200:
+        raise invalid("One of those filters is too long.")
+
+    def uuid_of(name: str) -> UUID | None:
+        try:
+            return UUID(q[name]) if q.get(name) else None
+        except ValueError:
+            raise invalid(f"{name} must be an id.") from None
+
+    start, end = q.get("from"), q.get("to")
+    clause, p = audit.where(conn, user, actions=[a for a in q.getlist("action") if a], view=q.get("view") or None, actor=q.get("actor") or None,
+                            profile_id=uuid_of("profile_id"), object_id=uuid_of("object_id"), address=q.get("address") or None,
+                            session=q.get("session") or None, start=moment(start, end=False) if start else None,
+                            end=moment(end, end=True) if end else None, end_whole_day=bool(end) and len(end) == 10)
+    said = {k: (q.getlist(k) if k == "action" else q[k]) for k in _FILTERS if q.get(k)}
+    return clause, p, said
 
 
 @router.get("/ledger")
-def ledger_list(ctx: Signed, page: Paged, action: Annotated[str | None, Query(max_length=60)] = None,
-                actor: Annotated[str | None, Query(max_length=200)] = None, profile_id: UUID | None = None,
-                start: Annotated[str | None, Query(alias="from", max_length=40)] = None,
-                end: Annotated[str | None, Query(alias="to", max_length=40)] = None):
-    _need_auditor(ctx.user)
-    where, p = ["true"], {"limit": page.limit, "offset": page.offset}
-    if profile_id:
-        access.open_profile(ctx.conn, ctx.user, profile_id)
-        where.append("profile_id = %(profile)s")
-        p["profile"] = profile_id
-    if action:
-        where.append("action = %(action)s")
-        p["action"] = action
-    if actor:                                     # an id from /people, or part of a name
-        try:
-            p["actor"] = UUID(actor)
-            where.append("actor_id = %(actor)s")
-        except ValueError:
-            p["actor"] = actor
-            where.append("strpos(lower(actor_name), lower(%(actor)s)) > 0")
-    if start:
-        where.append("at >= %(start)s")
-        p["start"] = moment(start, end=False)
-    if end:
-        where.append("at < %(end)s" if len(end) == 10 else "at <= %(end)s")
-        p["end"] = moment(end, end=True)
-    clause = " AND ".join(where)
+def ledger_list(ctx: Signed, request: Request, page: Paged):
+    """For a master administrator every row whole. For other auditors each row as far as their clearance goes."""
+    access.need_auditor(ctx.user)
+    clause, p, _ = _asked(request, ctx.conn, ctx.user, more=("limit", "offset"))
+    p |= {"limit": page.limit, "offset": page.offset}
     total = value(ctx.conn, f"SELECT count(*) FROM ledger WHERE {clause}", p)
     rows = all_rows(ctx.conn, f"SELECT * FROM ledger WHERE {clause} ORDER BY seq DESC LIMIT %(limit)s OFFSET %(offset)s", p)
-    return ok({"total": total, "rows": profiles.ledger_words(ctx.conn, ctx.user, rows)})
+    shown = audit.whole(ctx.conn, rows) if ctx.user.master else profiles.ledger_words(ctx.conn, ctx.user, rows)
+    return ok({"total": total, "rows": shown})
+
+
+@router.get("/ledger/state")
+def ledger_state(ctx: Signed):
+    access.need_auditor(ctx.user)
+    return ok(audit.state(ctx.conn))
 
 
 @router.post("/ledger/verify")
 def verify_ledger(ctx: Signed):
-    _need_auditor(ctx.user)
+    access.need_auditor(ctx.user)
     try:
         v = ledger.verify(ctx.conn)
     except store.Away:
         raise Refused(503, "The storage server did not answer, so the ledger could not be compared with its anchors. "
                            "Check that it is running, then try again.") from None
-    ledger.record(ctx.conn, ctx.user, "LEDGER_VERIFIED", intact=v.intact, rows=v.rows, anchors=v.anchors,
-                  problems=len(v.problems))
-    return ok({"rows": v.rows, "anchors": v.anchors, "intact": v.intact, "problems": v.problems,
-               "checked_at": dt.datetime.now(dt.UTC)})
+    audit.failed_check(ctx.conn, v)
+    ledger.record(ctx.conn, ctx.user, "LEDGER_VERIFIED", **v.summary())
+    return ok(v.public() | {"checked_at": dt.datetime.now(dt.UTC)})
+
+
+@router.post("/ledger/anchor")
+def anchor_ledger(user: Who):
+    """Copy the head of the chain to locked storage now. In transactions of its own: what is anchored must be committed."""
+    access.need_admin(user)
+    try:
+        seq = ledger.protect(force=True)
+    except store.Away:
+        raise Refused(503, "The storage server did not answer, so nothing was anchored. Check that it is running, then try again.") from None
+    with transaction() as conn:
+        if seq:
+            ledger.record(conn, user, "LEDGER_ANCHORED", row=seq)
+        return ok(audit.state(conn) | {"anchored": seq})
+
+
+@router.get("/ledger/export")
+def export_ledger(user: FreshWho, request: Request):
+    """The rows these filters choose, or all of them, as a signed ZIP. The master administrator's, with a fresh code."""
+    access.need_master(user)
+    with transaction() as conn:
+        clause, p, said = _asked(request, conn, user)
+        made = handover.export(conn, user, clause, p, said)
+    try:
+        ledger.protect(force=True)     # the row that says what left is under a locked copy before the file is
+    except Exception:  # noqa: BLE001 - the worker anchors it at its next turn
+        pass
+    return FileResponse(made["path"], media_type="application/zip", background=BackgroundTask(handover.discard, made["path"]),
+                        headers=exports.attachment(made["filename"]) | {"x-correl8-sha256": made["sha256"]})
+
+
+@router.get("/ledger/exports")
+def ledger_exports(ctx: Signed, page: Paged):
+    access.need_master(ctx.user)
+    return ok(handover.listing(ctx.conn, page.limit, page.offset))
 
 
 # -- settings -------------------------------------------------------------------------------------------------
@@ -243,14 +316,21 @@ def _declarations(conn: Conn) -> list[dict]:
 
 def _settings(conn: Conn, user) -> dict:
     from correl8 import style
+    if user.is_admin:
+        signing.current(conn)        # made on first use, and an administrator opening Settings is one
     row = policy.current(conn)
-    sessions = all_rows(conn, """SELECT id, created_at, last_seen_at, id = %s AS current FROM session
-                                  WHERE user_id = %s AND revoked_at IS NULL AND expires_at > now() AND last_seen_at > now() - %s
-                                  ORDER BY last_seen_at DESC""", (user.session_id, user.id, accounts.IDLE))
+    sessions = all_rows(conn, """SELECT s.id, s.created_at, s.last_seen_at, s.id = %s AS current,
+                                        (SELECT l.detail->>'address' FROM ledger l WHERE l.actor_id = s.user_id AND l.action = 'SIGNED_IN'
+                                            AND l.detail->>'session' = s.id::text ORDER BY l.seq DESC LIMIT 1) AS address
+                                   FROM session s
+                                  WHERE s.user_id = %s AND s.revoked_at IS NULL AND s.expires_at > now() AND s.last_seen_at > now() - %s
+                                  ORDER BY s.last_seen_at DESC""", (user.session_id, user.id, accounts.IDLE))
     return {"policy": {"version": row["version"], "activated_at": row["activated_at"], "text": upkeep.policy_text(conn, row)},
             "declarations": _declarations(conn),
             "health": upkeep.health(conn) if user.is_admin else [],    # how the system is put together is the admin's
             "calibrations": style.calibrations(conn),
+            # Every key that ever signed a pack or an export, the one in use first. Anybody may check a file they were given.
+            "signing_keys": [k.shown() for k in signing.every(conn)],
             "sessions": sessions}
 
 
@@ -268,6 +348,7 @@ class PolicyText(Body):
 class Declaration(Body):
     key: str = Field(max_length=40)
     value: str = Field(max_length=2000)
+    replaces: dt.datetime | None = None
 
 
 @router.post("/settings/policy")
@@ -279,5 +360,5 @@ def set_policy(ctx: Fresh, body: PolicyText):
 
 @router.post("/settings/declarations")
 def declare(ctx: Fresh, body: Declaration):
-    upkeep.declare(ctx.conn, ctx.user, body.key, body.value)
+    upkeep.declare(ctx.conn, ctx.user, body.key, body.value, replaces=body.replaces)
     return ok(_settings(ctx.conn, ctx.user))

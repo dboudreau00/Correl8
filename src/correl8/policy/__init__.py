@@ -20,6 +20,8 @@ _NUMBERS = {("retention", "possible_days"): (1, 3650), ("retention", "sealed_day
             ("review", "self_review_after_hours"): (1, 8760), ("caps", "no_independent_sources"): (2, 20),
             ("style", "minimum_words"): (250, 100000), ("style", "sufficient_words"): (250, 1000000),
             ("style", "minimum_background"): (3, 1000)}
+#: Days a deleted item waits in the trash before it is purged, where the edition in force does not say.
+TRASH_DAYS = 30
 _CAPS = ("self_claim", "one_source", "all_unsealed", "open_contradiction", "style_only", "inference")
 
 
@@ -35,6 +37,9 @@ def parse(text: str) -> dict:
         v = p.get(table, {}).get(key)
         if type(v) is not int or not low <= v <= high:      # true is an int to isinstance
             problems.append(f"{table}.{key} must be a whole number from {low} to {high}")
+    trash = p.get("retention", {}).get("trash_days", TRASH_DAYS)        # an edition from before the trash has none, and means the default
+    if type(trash) is not int or not 1 <= trash <= 3650:
+        problems.append("retention.trash_days must be a whole number from 1 to 3650")
     for key in _CAPS:
         if p.get("caps", {}).get(key) not in ("LOW", "MODERATE"):
             problems.append(f"caps.{key} must be LOW or MODERATE")

@@ -31,6 +31,8 @@ LABELS: dict[str, dict[str, str]] = {
     "basis": {"DIRECT_OBSERVATION": "Seen directly", "THIRD_PARTY_REPORT": "Reported by someone else", "ANALYST_INFERENCE": "Worked out by an analyst",
               "SELF_CLAIM": "The actor's own statement about themselves", "LEGAL_PROCESS": "Obtained through legal process"},
     "control": {"CLAIMED": "They say it is theirs", "OBSERVED": "Seen in use", "CONFIRMED": "Confirmed"},
+    "held_by": {"ACTOR": "Their own", "EXCHANGE": "An exchange's", "MIXER": "A mixer's", "PAYMENT_SERVICE": "A payment service's",
+                "PERSON": "Another person's", "OTHER": "Somebody else's"},
     "event_kind": {"ATTACK": "Attack", "LEAK": "Leak", "SALE": "Sale", "DISPUTE": "Dispute", "BAN": "Ban", "ARREST": "Arrest", "TAKEDOWN": "Takedown",
                    "REBRAND": "Rebrand", "SPLIT": "Split", "RECRUITMENT": "Recruitment", "MEETING": "Meeting", "OTHER": "Other"},
     "precision": {"DAY": "Day", "MONTH": "Month", "YEAR": "Year"},
@@ -39,7 +41,7 @@ LABELS: dict[str, dict[str, str]] = {
     "report_type": {"WORKING": "Working export", "ONE_PAGE": "One-page summary", "ACTOR": "Actor profile", "ATTRIBUTION": "Attribution report",
                     "STIX": "STIX 2.1 bundle", "EVIDENCE_PACK": "Evidence pack", "CUSTOM": "Custom report"},
     "report_part": {"SUMMARY": "Summary", "KEY_JUDGEMENTS": "Key judgements", "IDENTIFIERS": "Handles, accounts and identifiers", "BRANDING": "Branding",
-                    "TIMELINE": "Activity timeline", "GROUPS": "Groups and associates", "CAPABILITY": "Capability and methods",
+                    "TIMELINE": "Activity timeline", "PAYMENTS": "Payments", "GROUPS": "Groups and associates", "CAPABILITY": "Capability and methods",
                     "STYLE": "Typing signature", "ATTRIBUTION": "Attribution", "GAPS": "What is not known", "BEHAVIOUR": "Behaviour",
                     "IDEOLOGY": "Ideology and motivation", "IDENTITY": "Real identity", "REASONING": "Reasoning behind each claim",
                     "NOTES": "Analyst notes", "SOURCES": "Where the evidence came from", "IMAGE_DETAILS": "Picture details",
@@ -67,7 +69,8 @@ LABELS |= {short: LABELS[name] for short, name in {
     "kind": "item_kind", "state": "item_state", "classification": "tlp", "section": "claim_section", "event": "event_kind", "band": "style_band",
     "source": "import_source", "provenance": "provenance_class", "rank": "motivation_rank", "judgement": "hypothesis_stance",
     "report": "report_type"}.items()}
-LABELS["timeline"] = {"EVENT": "Event", "EVIDENCE": "Evidence", "ACCOUNT": "Account", "RELATIONSHIP": "Relationship", "CLAIM": "Claim", "NOTE": "Note"}
+LABELS["timeline"] = {"EVENT": "Event", "EVIDENCE": "Evidence", "ACCOUNT": "Account", "RELATIONSHIP": "Relationship", "CLAIM": "Claim", "NOTE": "Note",
+                      "PAYMENT": "Payment"}
 
 _PEOPLE, _KINDS = {"IDENTITY", "PERSON"}, {"INDIVIDUAL", "GROUP"}
 
@@ -102,11 +105,17 @@ ACTIONS: dict[str, str] = {
     "SIGNED_IN": "Signed in", "SIGNED_OUT": "Signed out", "SIGN_IN_FAILED": "Sign-in failed", "CONFIRM_FAILED": "Wrong confirmation code",
     "CONFIRMED_AGAIN": "Entered a fresh code", "PASSWORD_CHANGED": "Password changed", "RECOVERY_CODES_ISSUED": "New recovery codes",
     "SESSION_ENDED": "Session ended", "ACCOUNT_CREATED": "Account created", "ACCOUNT_CHANGED": "Account changed",
-    "ACCOUNT_RESET": "Sign-in details reset",
+    "ACCOUNT_RESET": "Sign-in details reset", "MASTER_GRANTED": "Made a master administrator", "MASTER_REMOVED": "No longer a master administrator",
+    "ACCESS_REFUSED": "Request refused", "USERS_LISTED": "Account list read",
     # the deployment
     "POLICY_LOADED": "Rules file loaded", "DECLARATION_MADE": "Declaration recorded", "LEDGER_VERIFIED": "Ledger checked",
+    "BACKUP_MADE": "Backup made", "BACKUP_FAILED": "Backup failed", "BACKUP_VERIFIED": "Backup checked", "BACKUPS_REMOVED": "Old backups removed",
+    "BACKUP_SETTINGS": "Backup schedule set", "LEDGER_RESTORED": "Restored from a backup", "FILE_RESTORED": "File put back from a backup",
+    "LEDGER_READ": "Activity log read", "LEDGER_EXPORTED": "Activity log exported", "LEDGER_ANCHORED": "Ledger anchored by hand",
+    "SIGNING_KEY_MADE": "Signing key made",
     # profiles
-    "HOME_OPENED": "Home page opened", "PROFILE_CREATED": "Profile created", "PROFILE_OPENED": "Profile opened",
+    "HOME_OPENED": "Home page opened", "FIRST_STEPS_HIDDEN": "First steps put away", "FIRST_STEPS_SHOWN": "First steps brought back",
+    "PROFILE_CREATED": "Profile created", "PROFILE_OPENED": "Profile opened",
     "PROFILE_CHANGED": "Profile changed", "ACCESS_CHANGED": "Access changed", "PROFILE_MERGED": "Profiles merged",
     "MERGE_UNDONE": "Merge undone", "PROFILE_SPLIT": "Profile split", "PROFILE_REOPENED": "Profile reopened",
     "PROFILE_EXPORTED": "Table exported", "PROFILES_EXPORTED": "Profile list exported", "PROFILES_COMPARED": "Profiles compared",
@@ -114,14 +123,20 @@ ACTIONS: dict[str, str] = {
     "NOTE_ADDED": "Note added", "NOTE_REMOVED": "Note removed", "TASK_ADDED": "Task added", "TASK_CHANGED": "Task changed",
     "VIEW_SAVED": "View saved", "VIEW_REMOVED": "View removed",
     "IDENTIFIERS_SEARCHED": "Identifiers looked up", "EVIDENCE_SEARCHED": "Evidence searched",
+    "PROFILES_LISTED": "Profile list read", "EVENTS_LISTED": "Event list read", "REPORTS_LISTED": "Report list read",
+    "SEARCHED": "Searched", "OWNER_TAKEN": "Profile given to a new owner",
     # accounts on a profile. ACCOUNT_CHANGED, above, is recorded for these and for sign-in accounts alike
     "ACCOUNT_ADDED": "Account added to a profile", "ACCOUNT_REMOVED": "Account removed from a profile",
+    "PAYMENT_ADDED": "Payment recorded", "PAYMENT_CHANGED": "Payment changed", "PAYMENT_REMOVED": "Payment removed",
     # evidence
     "ITEM_ADDED": "Item added", "ITEM_READ": "Item read by the file reader", "ITEM_READ_FAILED": "Item could not be read",
     "ITEM_OPENED": "Item opened", "ITEM_IMAGE_SHOWN": "Picture shown", "ITEM_DOWNLOADED": "Original downloaded",
     "ITEM_CHANGED": "Item changed", "ITEM_MOVED": "Item moved to another profile", "ITEM_LINKED": "Item accepted", "ITEM_RULED_OUT": "Item ruled out",
     "ITEM_RETURNED_TO_POSSIBLE": "Item put back as possible", "ITEM_SEALED": "Item sealed", "SEAL_LENGTHENED": "Lock lengthened",
-    "ITEM_RETENTION_SET": "Kept longer", "ITEM_PURGED": "Item deleted", "DUMP_ORIGINAL_DELETED": "Dump original deleted",
+    "ITEM_RETENTION_SET": "Kept longer", "ITEM_PURGED": "Item purged, its file destroyed", "DUMP_ORIGINAL_DELETED": "Dump original deleted",
+    "ITEM_DELETE_REFUSED": "Deletion refused", "ITEM_TRASHED": "Item deleted, in the trash", "ITEM_RESTORED": "Item restored from the trash", "ITEM_FILE_RESTORED": "File put back from a copy",
+    "EVIDENCE_VERIFY_ASKED": "Check of every file asked for", "EVIDENCE_VERIFIED_ALL": "Every stored file checked",
+    "CUSTODY_EXPORTED": "Custody record exported", "DISCLOSURE_SCHEDULE_EXPORTED": "Disclosure schedule exported",
     "DUMP_SEARCHED_AGAIN": "Dump searched again", "ITEM_SOURCE_SET": "Source grouping changed", "ITEM_VERIFIED": "File checked",
     "ITEM_INTEGRITY_FAILED": "File did not match its hash", "CHAT_READ": "Chat read", "CHAT_SPEAKER_SET": "Speaker identified",
     "LINK_CAPTURED": "Link captured", "LINK_CAPTURE_REFUSED": "Link not captured",
@@ -135,7 +150,7 @@ ACTIONS: dict[str, str] = {
     "RELATIONSHIP_ADDED": "Relationship added", "RELATIONSHIP_SUGGESTED": "Relationship suggested",
     "RELATIONSHIP_ACCEPTED": "Suggestion accepted", "RELATIONSHIP_CHANGED": "Relationship changed",
     "RELATIONSHIP_REMOVED": "Relationship removed", "NETWORK_VIEWED": "Network viewed", "IMPORT_STARTED": "Group map import started",
-    "IMPORT_VIEWED": "Group map import opened", "IMPORT_DECIDED": "Group map reviewed", "IMPORT_APPLIED": "Group map applied",
+    "IMPORT_VIEWED": "Group map import opened", "IMPORT_DECIDED": "Group map reviewed", "IMPORT_LINE_SETTLED": "Line of a group map corrected", "IMPORT_APPLIED": "Group map applied",
     "IMPORT_DISCARDED": "Group map discarded",
     # analysis
     "STYLE_VIEWED": "Typing signature opened", "STYLE_FINGERPRINTED": "Typing signature run", "STYLE_COMPARED": "Writing compared",

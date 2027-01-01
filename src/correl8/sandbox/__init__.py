@@ -259,6 +259,7 @@ def serve(spool: Path) -> None:
         if time.monotonic() - cleared > 60 or not cleared:
             clear_stale(spool)
             cleared = time.monotonic()
+            Path(tempfile.gettempdir(), "correl8-parser.alive").touch()      # the container's health check
         if not busy:
             time.sleep(0.15)
 

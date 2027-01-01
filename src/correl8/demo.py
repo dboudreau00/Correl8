@@ -28,6 +28,7 @@ from correl8 import (
     items,
     jobs,
     ledger,
+    payments,
     profiles,
     reports,
     search,
@@ -42,7 +43,9 @@ from correl8.errors import conflict
 
 _ACTOR, _MAKER, _GROUP = "vexmarrow", "quillfen", "Copper Lantern"
 _JABBER, _MAIL = "vexmarrow@jabber.example.test", "vexmarrow@mail.example.test"
-_WALLET = "bc1qexampleexampleexampleexample"             # not an address anybody holds
+#: Addresses that add up, as the forms ask for, and that nobody holds: each comes from the hash of a made-up phrase.
+_WALLET = "bc1q6k3ac2llejfx0dd4fk7lpjg7rszdefws62ja02"
+_TRON = {_ACTOR: "TQYiCdC11f89qkNTGvePcdBbZPZ124JLMz", _MAKER: "TNCy3pJgNPhmzQ51xqZiWBTchtnbQ7DtUE", "exchange": "TVrBc1WiVu3kRVYuE3Ctp7ueGZ1F9GesLy"}
 _TOX = "C0FFEE" * 10 + "D00D"
 _PEOPLE = {_ACTOR: "user999999999999101", _MAKER: "user999999999999202", "drossel": "user999999999999303"}   # as the chat export names them
 
@@ -244,9 +247,10 @@ def _grade(analyst, claim_id, confidence: str, basis: str, why: str) -> None:
     _do(claims.grade, analyst, claim_id, confidence=confidence, reliability="B", credibility="2", basis=basis, rationale=why)
 
 
-def _claim(analyst, profile_id, section: str, label: str, says: str, support: list, stance: str, grade: tuple, key: bool = False) -> None:
+def _claim(analyst, profile_id, section: str, label: str, says: str, support: list, stance: str, grade: tuple, key: bool = False,
+           techniques=()) -> None:
     claim = _do(claims.create, analyst, profile_id, section=section, label=label, value_=says, items=support, stance=stance,
-                key_judgement=key)
+                key_judgement=key, techniques=techniques)
     _grade(analyst, claim["id"], *grade)
 
 
@@ -257,7 +261,7 @@ def _analysis(analyst, p: dict, e: dict) -> None:
     _claim(analyst, who, "ACTIVITY", "Sells through", "A forum guarantor, and refuses private deals", [e["second"], e["dispute"]],
            "OBSERVED", ("MODERATE", "DIRECT_OBSERVATION", "Seen in two posts, neither of them sealed."))
     _claim(analyst, who, "CAPABILITY", "Reach", "Says they hold domain access inside a freight firm", [e["sale"]], "STATED",
-           ("LOW", "SELF_CLAIM", "Only the seller's own advertisement says it."))
+           ("LOW", "SELF_CLAIM", "Only the seller's own advertisement says it."), techniques=["T1078.002", "T1133"])
 
     excerpts = [{"item_id": str(e[key]), "quote": quote, "said_at": dt.datetime(2026, month, day, tzinfo=dt.UTC)}
                 for key, quote, month, day in (("sale", "Escrow only, no direct deals", 9, 14),
@@ -342,6 +346,20 @@ def _neighbours(analyst, p: dict, e: dict) -> None:
         _do(items.add_text, analyst, p[key], title=title, body=body)
 
 
+def _money(analyst, p: dict, e: dict) -> None:
+    """The first half of what the chat agrees on, and where it went next: an address that is an exchange's and not quillfen's."""
+    for name, key in ((_ACTOR, "actor"), (_MAKER, "maker")):
+        _do(profiles.add_account, analyst, p[key], type="TRON_ADDR", value=_TRON[name], held_by="ACTOR")
+    _do(payments.add, analyst, p["actor"], sender={"value": _TRON[_ACTOR]}, receiver={"value": _TRON[_MAKER]}, asset="USDT", chain="Tron", amount="600",
+        txid="fcfa78dec00b1b1c79023683a826627ae4367c342d9a687aa8f4bf6b00674a2c", note="Half now, as they agreed in the chat.",
+        paid_at=dt.datetime(2026, 10, 5, 21, 14, tzinfo=dt.UTC), item_ids=[e["chat"]])
+    _do(payments.add, analyst, p["maker"], sender={"value": _TRON[_MAKER]}, asset="USDT", chain="Tron", amount="590.5",
+        receiver={"value": _TRON["exchange"], "held_by": "EXCHANGE", "holder": "Example Exchange"},
+        txid="28f0c25001cc699b201e18f10a3938eec0ba1b8faf67253202420aafe91c6b16", paid_at=dt.datetime(2026, 10, 6, 8, 2, tzinfo=dt.UTC),
+        text=f"{_MAKER} writes that the money is at the usual Example Exchange deposit address, {_TRON['exchange']}, and asks who can cash it.",
+        relevance="MODERATE", reason="Posted under the same handle a day after the chat.")
+
+
 def _around_it(analyst, reviewer, p: dict, e: dict) -> None:
     who = p["actor"]
     sale = _do(events.create, analyst, title="Access to a freight firm offered for sale", kind="SALE", starts_on=dt.date(2026, 9, 14),
@@ -410,6 +428,7 @@ def run(say: Callable[[str], None] = print) -> dict:
     _analysis(analyst, p, e)
     _group_map(analyst, p, e)
     _neighbours(analyst, p, e)
+    _money(analyst, p, e)
     _around_it(analyst, reviewer, p, e)
     say("Claims, analysis, group map and events recorded.")
     files = _reports(analyst, reviewer, p["actor"])

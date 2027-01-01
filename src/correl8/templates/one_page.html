@@ -8,6 +8,7 @@
 <p class="kind">{{ title }}</p>
 <h1>{{ p.display_name }}</h1>
 <p>{{ word("profile_kind", p.kind) }}, {{ word("status", p.status) | lower }}. Version {{ v.number }} under policy {{ v.policy_version }}, made {{ now | day }}{{ part.newer(v) or "." }} {{ part.review_line(v, approved, working) }}</p>
+{% if p.get("case_reference") or p.get("officer_in_case") %}<p class="small">{% if p.get("case_reference") %}Case reference {{ p.case_reference }}. {% endif %}{% if p.get("officer_in_case") %}Officer in the case: {{ p.officer_in_case }}.{% endif %}</p>{% endif %}
 {% if approved and approved.kind == "SELF" %}<p class="warn">Not independently reviewed</p>{% endif %}
 {% if include_reason %}<p class="small">Restricted sections are included, because: {{ include_reason }}</p>{% endif %}
 {% if p.summary %}<p>{{ p.summary | truncate(700) }}</p>{% endif %}
@@ -15,8 +16,10 @@
 {% if judgements %}{{ part.claims(judgements[:6], numbers, exhibit) }}{% if judgements | length > 6 %}<p class="small">{{ judgements | length - 6 }} more are in the full report.</p>{% endif %}{% else %}<p>No claim was marked as a key judgement.</p>{% endif %}
 <h2>Identifiers</h2>
 {% if c.aliases %}<p>Also known as {{ c.aliases[:8] | join(", ") }}{% if c.aliases | length > 8 %} and {{ c.aliases | length - 8 }} more{% endif %}.</p>{% endif %}
-<table>{% for a in c.accounts[:8] %}<tr><td style="width:34mm">{{ a.type_label }}</td><td class="mono">{{ a.value }}</td><td style="width:16mm">{{ "Strong" if a.strong else "Weak" }}</td></tr>{% endfor %}</table>
-{% if c.accounts | length > 8 %}<p class="small">{{ c.accounts | length - 8 }} more are in the full report.</p>{% endif %}
+{% set own = c.accounts | rejectattr("held_by", "defined") | list + c.accounts | selectattr("held_by", "defined") | selectattr("held_by", "equalto", "ACTOR") | list %}
+<table>{% for a in own[:8] %}<tr><td style="width:34mm">{{ a.type_label }}</td><td class="mono">{{ a.value }}</td><td style="width:16mm">{{ "Strong" if a.strong else "Weak" }}</td></tr>{% endfor %}</table>
+{% if own | length > 8 %}<p class="small">{{ own | length - 8 }} more are in the full report.</p>{% endif %}
+{% if c.accounts | length > own | length %}<p class="small">{{ c.accounts | length - own | length }} that belong to others, such as an exchange, are in the full report.</p>{% endif %}
 <h2>What is not known</h2>
 <p>{% for a in unassessed %}{{ word("claim_section", a.section) }}: not assessed. {% endfor %}{% for s in c.left_out %}{{ word("claim_section", s) }} is recorded and left out here. {% endfor %}{% if v.overrides %}Requirements signed past: {{ v.overrides | map(attribute="label") | join(", ") }}. {% endif %}The full report lists the rest.</p>
 <p class="note">High, moderate and low describe the support behind a statement, not how likely it is. It rests on {{ c.exhibits | length }} exhibits. Version hash <span class="mono">{{ v.content_sha256 }}</span></p>

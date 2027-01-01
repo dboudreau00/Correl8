@@ -2,6 +2,7 @@
 after it was written, one about a shared identifier or a look-alike picture is put into words again each time it is read."""
 from __future__ import annotations
 
+import logging
 import uuid
 
 from correl8 import access, branding, views
@@ -25,7 +26,13 @@ def _waits(conn: Conn, kind: str, profile_id, ending: str) -> bool:
                  (profile_id, kind, ending, ending)) is not None
 
 
+log = logging.getLogger("correl8.alerts")
+
+
 def tell_admins(conn: Conn, kind: str, message: str, profile_id=None) -> None:
+    """Every active administrator, the master among them. The service log gets the kind and nothing of the message, which can
+    name people: a site that forwards its logs hears that there is something to read, and reads it in the portal."""
+    log.warning("alert for the administrators: %s", kind)
     conn.execute("""INSERT INTO alert (user_id, profile_id, kind, message, dedupe)
                     SELECT id, %(p)s, %(k)s, %(m)s, %(d)s FROM app_user WHERE role = 'ADMIN' AND is_active
                     ON CONFLICT (user_id, dedupe) WHERE read_at IS NULL DO NOTHING""",
@@ -51,7 +58,7 @@ def shared_identifier(conn: Conn, profile_id, type_: str, norm: str, label: str,
     if not others:
         return []
     me = one(conn, """SELECT p.id, p.kind, p.display_name, p.owner_id, EXISTS (SELECT 1 FROM account a WHERE a.profile_id = p.id AND a.type = %s
-                                AND a.norm = %s) AS holds FROM profile p WHERE p.id = %s""", (type_, norm, profile_id))
+                                AND a.norm = %s AND a.held_by = 'ACTOR') AS holds FROM profile p WHERE p.id = %s""", (type_, norm, profile_id))
     for other in others:
         if _from_its_own_map(conn, me, other, type_, norm, item_id, imported):
             continue
@@ -106,7 +113,7 @@ def shared_words(conn: Conn, user: User, row: dict) -> dict:
 
     def held(profile_id) -> str | None:
         return value(conn, f"""SELECT a.value FROM account a WHERE a.profile_id = %(id)s AND a.type = %(type)s AND a.norm = %(norm)s
-                                  AND {access.ACCOUNT_SEEN}""", access.params(user, id=profile_id, type=type_, norm=norm))
+                                  AND a.held_by = 'ACTOR' AND {access.ACCOUNT_SEEN}""", access.params(user, id=profile_id, type=type_, norm=norm))
 
     def mentioned(profile_id) -> dict | None:
         """An item of that profile with it in, the one the alert was made for where there is a choice."""
@@ -127,7 +134,7 @@ def shared_words(conn: Conn, user: User, row: dict) -> dict:
     if not other and (mine or here):
         return _said(_both_hold(f"{views.type_label(type_)} {(mine or here['value'])[:80]}", None), None, here and here["id"])
     if other and value(conn, """SELECT count(DISTINCT x.profile_id) FROM (
-                 SELECT profile_id FROM account WHERE type = %(type)s AND norm = %(norm)s
+                 SELECT profile_id FROM account WHERE type = %(type)s AND norm = %(norm)s AND held_by = 'ACTOR'
                  UNION ALL SELECT i.profile_id FROM item_identifier f JOIN item i ON i.id = f.item_id
                             WHERE f.type = %(type)s AND f.norm = %(norm)s AND i.purged_at IS NULL) x WHERE x.profile_id IN (%(a)s, %(b)s)""",
                        {"type": type_, "norm": norm, "a": home["id"], "b": other["id"]}) < 2:

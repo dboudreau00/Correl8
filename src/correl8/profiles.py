@@ -10,7 +10,7 @@ import datetime as dt
 import re
 import uuid
 
-from correl8 import access, alerts, claims, ledger, policy, views
+from correl8 import access, alerts, claims, ledger, ownership, policy, views, when
 from correl8.accounts import TLP, User
 from correl8.db import Conn, Jsonb, all_rows, one, value
 from correl8.errors import Refused, conflict, invalid, not_found
@@ -20,7 +20,7 @@ from correl8.vocab import LABELS, MOTIVATIONS
 KINDS = ("INDIVIDUAL", "GROUP")
 VISIBILITY = ("TEAM", "RESTRICTED")
 SORTS = ("updated", "name", "last_seen", "completeness")
-TABLES = ("identifiers", "claims", "evidence", "timeline", "relationships")
+TABLES = ("identifiers", "claims", "evidence", "timeline", "relationships", "payments", "indicators")
 #: Completeness is worked out per profile, so sorting or filtering by it is refused above this many matches.
 COMPLETENESS_CAP = 10_000
 EXPORT_CAP = 5000
@@ -49,7 +49,9 @@ _FOLDED = r"ltrim(lower(btrim(regexp_replace(normalize(p.display_name, NFKC), '\
 #: Where a search looks besides the name: (table, columns, the words for a card, condition).
 _PLACES = (
     ("alias", "x.value AS what", "alias {what}", "x.norm ILIKE %(nlike)s OR similarity(x.norm, %(nq)s) >= 0.45"),
-    ("account", "x.value AS what, x.type", "{label} {what}", f"{_held('x')} AND (x.norm ILIKE %(nlike)s OR x.value ILIKE %(like)s)"),
+    ("account", "x.value || CASE WHEN x.held_by = 'ACTOR' THEN '' ELSE ', not their own' END AS what, x.type", "{label} {what}", f"{_held('x')} AND (x.norm ILIKE %(nlike)s OR x.value ILIKE %(like)s)"),
+    ("payment", "coalesce(x.txid, x.to_value, x.from_value) AS what", "payment {what}",
+     "x.removed_at IS NULL AND x.classification <= %(clearance)s::tlp AND (x.txid ILIKE %(like)s OR x.from_value ILIKE %(like)s OR x.to_value ILIKE %(like)s)"),
     ("note", "'' AS what", "a note", "x.deleted_at IS NULL AND x.body ILIKE %(like)s"),
     ("claim", "x.label AS what", "claim “{what}”",
      f"x.withdrawn_at IS NULL AND {_claim_seen('x')} AND (x.label ILIKE %(like)s OR x.value ILIKE %(like)s)"),
@@ -121,7 +123,8 @@ def _where(user: User, f: dict) -> tuple[str, dict]:
         if len(f["q"]) > 200:
             raise invalid("Search for up to 200 characters. Use Paste anything for longer text.")
         places = ["p.display_name ILIKE %(like)s", "similarity(p.display_name, %(q)s) >= 0.45",
-                  "p.search @@ plainto_tsquery('simple', %(q)s)"]
+                  "p.search @@ plainto_tsquery('simple', %(q)s)", "p.case_reference ILIKE %(like)s", "p.officer_in_case ILIKE %(like)s",
+                  "EXISTS (SELECT 1 FROM item x WHERE x.profile_id = p.id AND x.classification <= %(clearance)s::tlp AND x.exhibit_ref ILIKE %(like)s)"]
         places += [f"EXISTS (SELECT 1 FROM {table} x WHERE x.profile_id = p.id AND ({cond}))" for table, _, _, cond in _PLACES]
         add("(" + " OR ".join(places) + ")", **_terms(f["q"]))
     return " AND ".join(where), p
@@ -208,6 +211,12 @@ def _explain(conn: Conn, user: User, rows: list[dict], q: str) -> None:
         return
     p = claims.readable_params(user, ids=[r["id"] for r in rows], **_terms(q))
     why = {r["id"]: "name" for r in rows if q.casefold() in r["display_name"].casefold()}
+    for r in all_rows(conn, """SELECT p.id, p.case_reference ILIKE %(like)s AS is_case FROM profile p
+                                WHERE p.id = ANY(%(ids)s) AND (p.case_reference ILIKE %(like)s OR p.officer_in_case ILIKE %(like)s)""", p):
+        why.setdefault(r["id"], "case reference" if r["is_case"] else "officer in the case")
+    for r in all_rows(conn, """SELECT DISTINCT ON (x.profile_id) x.profile_id, x.exhibit_ref FROM item x WHERE x.profile_id = ANY(%(ids)s)
+                                  AND x.classification <= %(clearance)s::tlp AND x.exhibit_ref ILIKE %(like)s ORDER BY x.profile_id""", p):
+        why.setdefault(r["profile_id"], f"exhibit reference {r['exhibit_ref']}")
     for table, columns, words, cond in _PLACES:
         for r in all_rows(conn, f"""SELECT DISTINCT ON (x.profile_id) x.profile_id, {columns} FROM {table} x
                                      WHERE x.profile_id = ANY(%(ids)s) AND ({cond}) ORDER BY x.profile_id""", p):
@@ -289,7 +298,7 @@ def _alike(conn: Conn, user: User, names: list[str], kind: str | None, found: li
     if strong := [f for f in found if f.strong]:
         for r in all_rows(conn, f"""SELECT p.id, a.type, a.value FROM unnest(%(t)s::text[], %(n)s::text[]) AS w(type, norm)
                                       JOIN account a ON a.type = w.type AND a.norm = w.norm JOIN profile p ON p.id = a.profile_id
-                                     WHERE {base} AND {access.ACCOUNT_SEEN}""", access.params(user, t=[f.type for f in strong], n=[f.norm for f in strong])):
+                                     WHERE {base} AND a.strong AND {access.ACCOUNT_SEEN}""", access.params(user, t=[f.type for f in strong], n=[f.norm for f in strong])):
             why.setdefault(r["id"], f"{views.type_label(r['type'])} {r['value']}")
     told = {handle(n): n for n in names if handle(n) and handle(n) not in COMMON_HANDLES}
     if told:
@@ -346,12 +355,20 @@ def _words(values) -> list[str]:
 def _not_one(type_: str, text: str) -> str:
     if type_ not in TYPES:
         return f"There is no identifier type called {type_[:40]}."
-    return f"“{text[:80]}” is not a {TYPES[type_].display_name}. Check it for a typing slip."
+    if type_ == "WALLET":
+        return f"Put the chain in front of “{text[:80]}”, like Cardano: addr1..."
+    name = TYPES[type_].display_name
+    return f"“{text[:80]}” is not {'an' if name[0] in 'AEIO' else 'a'} {name}. Check it for a typing slip."
 
 
 def create(conn: Conn, user: User, *, kind: str, display_name: str, subject_basis: str, classification: str = "AMBER",
-           visibility: str = "TEAM", aliases=(), roles=(), languages=(), tags=(), identifiers=(), force: bool = False) -> dict:
+           visibility: str = "TEAM", aliases=(), roles=(), languages=(), tags=(), identifiers=(), force: bool = False,
+           case_reference: str = "", legal_basis: str = "", officer_in_case: str = "",
+           text: str | None = None, source_url: str | None = None, written_by_subject: bool = False) -> dict:
+    """`text` is what the identifiers were read from. It is kept as a possible, and those that are in it rest on it."""
+    from correl8 import items
     access.need_writer(user)
+    pasted = (text or "").replace("\x00", "").strip()
     if kind not in KINDS:
         raise invalid("Say whether this is an actor or a group.")
     if visibility not in VISIBILITY:
@@ -362,30 +379,40 @@ def create(conn: Conn, user: User, *, kind: str, display_name: str, subject_basi
     if len(names) > 200 or any(len(a) > 200 for a in names.values()):
         raise invalid("Use up to 200 aliases of up to 200 characters each.")
     found, bad = [], []
+    whose = {}              # of those that are somebody else's, which say nothing of who this is
     for i in identifiers:
         type_, text = (i.type, i.value) if isinstance(i, Found) else (i["type"], i["value"])
         f = _found(i)
         if f:
             found.append(f)
+            if isinstance(i, dict) and i.get("held_by"):
+                whose[f.type, f.norm] = ownership.said(i["held_by"], i.get("holder"))
         else:
             bad.append(_not_one(type_, text))
     if bad:
         raise invalid("Some identifiers could not be read, so nothing was created. Correct or remove them, then try again.", bad[:20])
-    if not force and (others := _alike(conn, user, [name, *names.values()], kind, found)):
+    own = [f for f in found if whose.get((f.type, f.norm), (ownership.OWN,))[0] == ownership.OWN]
+    if not force and (others := _alike(conn, user, [name, *names.values()], kind, own)):
         refused = Refused(409, "A profile like this may already exist. Check it first, or create this one anyway.",
                           [f"{c['display_name']}: {c['match']}." for c in others], code="duplicate")
         refused.more = {"similar": others}
         raise refused
+    kept = items.ready_text(conn, user, pasted, source_url) if pasted else None         # before the first ledger row: storage is slow
     row = one(conn, """INSERT INTO profile (kind, display_name, subject_basis, classification, visibility, roles, languages, tags,
-                                            owner_id, created_by)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-              (kind, name, basis, classification, visibility, _words(roles), _words(languages), _words(tags), user.id, user.id))
+                                            owner_id, created_by, case_reference, legal_basis, officer_in_case)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+              (kind, name, basis, classification, visibility, _words(roles), _words(languages), _words(tags), user.id, user.id,
+               case_reference.strip(), legal_basis.strip(), officer_in_case.strip()))
     ledger.record(conn, user, "PROFILE_CREATED", "profile", row["id"], row["id"], kind=kind, classification=classification,
                   visibility=visibility, despite_similar=force)
     for norm, text in names.items():
         _insert_alias(conn, user, row["id"], text, norm, "")
-    for f in found:
-        _insert_account(conn, user, row["id"], f)
+    item = items.add_text(conn, user, row["id"], body=pasted, source_url=source_url, written_by_subject=written_by_subject, ready=kept) if kept else None
+    said = {(x.type, x.norm) for x in kept[0].found} if kept else set()
+    for f in found:         # by what the reader found, and the others word for word
+        inside = item is not None and ((f.type, f.norm) in said or re.search(rf"(?i)(?<!\w){re.escape(f.value)}(?!\w)", pasted) is not None)
+        held_by, holder = whose.get((f.type, f.norm), (ownership.OWN, ""))
+        _insert_account(conn, user, row["id"], f, item_id=item["id"] if inside else None, held_by=held_by, holder=holder)
     return {"id": row["id"]}
 
 
@@ -441,8 +468,10 @@ def _accounts(conn: Conn, user: User, profile_id, rows: list[dict]) -> list[dict
     if not rows:
         return []
     shared = views.holders(conn, user, [(r["type"], r["norm"]) for r in rows], other_than=profile_id)
-    return [{**{k: r[k] for k in ("id", "type", "platform", "value", "norm", "strong", "control", "first_seen", "last_seen", "note", "item_id")},
-             "type_label": views.type_label(r["type"]), "shared_with": shared[(r["type"], r["norm"])]} for r in rows]
+    return [{**{k: r[k] for k in ("id", "type", "platform", "value", "norm", "strong", "control", "first_seen", "last_seen", "note", "item_id",
+                                  "held_by", "holder", "cluster")},
+             "type_label": views.type_label(r["type"]), "belongs_to": ownership.belongs(r["held_by"], r["holder"]),
+             "shared_with": shared[(r["type"], r["norm"])] if r["held_by"] == ownership.OWN else []} for r in rows]
 
 
 def accounts_of(conn: Conn, user: User, profile_id) -> list[dict]:
@@ -461,9 +490,12 @@ def _seen_dates(first, last) -> None:
 
 
 def _insert_account(conn: Conn, user: User, profile_id, found: Found, *, platform: str = "", control: str = "OBSERVED",
-                    first_seen=None, last_seen=None, note: str = "", item_id=None, elsewhere: bool = False) -> tuple[dict, bool]:
+                    first_seen=None, last_seen=None, note: str = "", item_id=None, elsewhere: bool = False, held_by: str = ownership.OWN,
+                    holder: str = "", cluster: str = "") -> tuple[dict, bool]:
     if control not in LABELS["control"]:
         raise invalid("Say whether the account is claimed, observed or confirmed.")
+    held_by, holder = ownership.said(held_by, holder)
+    strong = found.strong and held_by == ownership.OWN          # what belongs to somebody else says nothing of who this is
     _seen_dates(first_seen, last_seen)
     source = value(conn, f"""SELECT i.classification FROM item i JOIN profile p ON p.id = i.profile_id
                               WHERE i.id = %(item)s AND (%(elsewhere)s OR p.id = %(id)s) AND i.classification <= %(clearance)s::tlp AND {access.VISIBLE}""",
@@ -471,14 +503,12 @@ def _insert_account(conn: Conn, user: User, profile_id, found: Found, *, platfor
     if source is None:
         raise not_found("That item")
     given = {"platform": platform.strip(), "value": found.value, "control": control, "first_seen": first_seen, "last_seen": last_seen,
-             "note": note.strip(), "item_id": item_id, "created_by": user.id}
+             "note": note.strip(), "item_id": item_id, "created_by": user.id, "strong": strong, "held_by": held_by, "holder": holder,
+             "cluster": ownership.label(cluster)}
     from_item = {"item": str(item_id)} if item_id else {}       # whoever may not open it does not find the identifier in the history either
-    row = one(conn, """INSERT INTO account (profile_id, type, platform, value, norm, strong, control, first_seen, last_seen, note,
-                                            item_id, created_by)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (profile_id, type, norm) DO NOTHING
-                       RETURNING *""",
-              (profile_id, found.type, platform.strip(), found.value, found.norm, found.strong, control, first_seen, last_seen,
-               note.strip(), item_id, user.id))
+    row = one(conn, f"""INSERT INTO account (profile_id, type, norm, {', '.join(given)})
+                       VALUES (%(profile_id)s, %(type)s, %(norm)s, {', '.join(f'%({k})s' for k in given)}) ON CONFLICT (profile_id, type, norm) DO NOTHING
+                       RETURNING *""", given | {"profile_id": profile_id, "type": found.type, "norm": found.norm})
     if row is None:
         row = one(conn, f"SELECT a.*, {access.ACCOUNT_SEEN} AS seen FROM account a WHERE a.profile_id = %(id)s AND a.type = %(type)s AND a.norm = %(norm)s",
                   access.params(user, id=profile_id, type=found.type, norm=found.norm))
@@ -491,31 +521,59 @@ def _insert_account(conn: Conn, user: User, profile_id, found: Found, *, platfor
                   given | {"id": was["id"]})
         ledger.record(conn, user, "ACCOUNT_CHANGED", "account", was["id"], profile_id, item=str(was["item_id"]), was={k: was[k] for k in given},
                       now=given)
-    ledger.record(conn, user, "ACCOUNT_ADDED", "account", row["id"], profile_id, type=found.type, value=found.value, **from_item)
-    if found.strong:
+    ledger.record(conn, user, "ACCOUNT_ADDED", "account", row["id"], profile_id, type=found.type, value=found.value, **from_item,
+                  **({"held_by": held_by, "holder": holder} if held_by != ownership.OWN else {}))
+    if strong:
         alerts.shared_identifier(conn, profile_id, found.type, found.norm, f"{views.type_label(found.type)} {found.value}", source)
     return row, True
 
 
 def add_account(conn: Conn, user: User, profile_id, *, type: str, value: str, platform: str = "", control: str = "OBSERVED",
-                first_seen=None, last_seen=None, note: str = "", item_id=None, elsewhere: bool = False) -> dict:
-    """Account. Adding one the profile already holds changes nothing and returns it. `elsewhere` lets the item be on
-    another profile, as the material of a group map is."""
+                first_seen=None, last_seen=None, note: str = "", item_id=None, elsewhere: bool = False, held_by: str | None = None,
+                holder: str = "", cluster: str = "") -> dict:
+    """Account. Adding one the profile already holds changes nothing and returns it, unless it is said to be somebody else's now.
+    `elsewhere` lets the item be on another profile, as the material of a group map is."""
     access.open_profile(conn, user, profile_id, write=True)
     found = make(type, value)
     if found is None:
         raise invalid(_not_one(type, value))
     row, added = _insert_account(conn, user, profile_id, found, platform=platform, control=control, first_seen=first_seen,
-                                 last_seen=last_seen, note=note, item_id=item_id, elsewhere=elsewhere)
+                                 last_seen=last_seen, note=note, item_id=item_id, elsewhere=elsewhere, held_by=held_by or ownership.OWN,
+                                 holder=holder, cluster=cluster)
     if added:
         access.touched(conn, profile_id)
+    elif held_by and ownership.said(held_by, holder) != (row["held_by"], row["holder"]):
+        raise conflict(f"{found.value[:80]} is on this profile already, as {ownership.belongs(row['held_by'], row['holder']) or 'their own'}. "
+                       "Edit it there to say whose it is.")
     return _accounts(conn, user, profile_id, [row])[0]
 
 
+def keep_account(conn: Conn, user: User, profile_id, *, type: str, value: str, held_by: str, holder: str = "", item_id=None,
+                 cluster: str = "") -> tuple[dict, bool]:
+    """(Account, whether it is new). As `add_account`, for somebody who has just said whose it is: one that is there takes what was said."""
+    access.open_profile(conn, user, profile_id, write=True)
+    found = make(type, value)
+    if found is None:
+        raise invalid(_not_one(type, value))
+    row, added = _insert_account(conn, user, profile_id, found, item_id=item_id, held_by=held_by, holder=holder, cluster=cluster)
+    if added:
+        access.touched(conn, profile_id)
+        return _accounts(conn, user, profile_id, [row])[0], True
+    return change_account(conn, user, row["id"], {"held_by": held_by, "holder": holder} | ({"cluster": cluster} if cluster else {})), False
+
+
 def change_account(conn: Conn, user: User, account_id, changes: dict) -> dict:
-    """`changes` holds only what was sent."""
+    """`changes` holds only what was sent. Saying whose it is reaches the reports that said otherwise."""
+    if {"held_by", "holder"} & set(changes):
+        claims.lock_reach(conn, other_ids=[account_id])
     row = part(conn, user, "account", account_id, "That account")
     new = {k: v for k, v in changes.items() if k in ("platform", "control", "first_seen", "last_seen", "note")}
+    if "cluster" in changes:
+        new["cluster"] = ownership.label(changes["cluster"])
+    if {"held_by", "holder"} & set(changes):
+        held_by = changes.get("held_by") or row["held_by"]
+        new["held_by"], new["holder"] = ownership.said(held_by, changes.get("holder", "" if held_by == ownership.OWN else row["holder"]))
+        new["strong"] = new["held_by"] == ownership.OWN and row["type"] in TYPES and TYPES[row["type"]].is_strong
     for key in ("platform", "note"):
         if key in new:
             new[key] = (new[key] or "").strip()
@@ -527,9 +585,34 @@ def change_account(conn: Conn, user: User, account_id, changes: dict) -> dict:
         conn.execute(f"UPDATE account SET {', '.join(f'{k} = %({k})s' for k in new)} WHERE id = %(id)s", new | {"id": row["id"]})
         ledger.record(conn, user, "ACCOUNT_CHANGED", "account", row["id"], row["profile_id"], now=new, was={k: row[k] for k in new},
                       **({"item": str(row["item_id"])} if row["item_id"] else {}))
+        if {"held_by", "holder"} & set(new):
+            _another_holder(conn, user, row, new)
         access.touched(conn, row["profile_id"])
         row |= new
     return _accounts(conn, user, row["profile_id"], [row])[0]
+
+
+def _another_holder(conn: Conn, user: User, row: dict, new: dict) -> None:
+    """A finished report that called it the actor's own is wrong now, and so is one that gave it to somebody else."""
+    claims.supersede(conn, user, other_ids=[row["id"]], why="whose an identifier is was corrected")
+    if row["strong"] and not new.get("strong", True):
+        claims.recheck_profile(conn, user, row["profile_id"], "a strong identifier turned out to be somebody else's", "IDENTITY")
+    elif new.get("strong"):
+        source = value(conn, "SELECT classification FROM item WHERE id = %s", (row["item_id"],)) if row["item_id"] else "CLEAR"
+        alerts.shared_identifier(conn, row["profile_id"], row["type"], row["norm"], f"{views.type_label(row['type'])} {row['value']}", source)
+
+
+def label_accounts(conn: Conn, user: User, profile_id, cluster: str, account_ids) -> list[dict]:
+    """Gives a set of identifiers one label, or takes it off with an empty one. Account[], all of the profile's."""
+    access.open_profile(conn, user, profile_id, write=True)
+    cluster, wanted = ownership.label(cluster), list({str(i) for i in account_ids})
+    rows = all_rows(conn, f"SELECT a.* FROM account a WHERE a.profile_id = %(id)s AND a.id = ANY(%(ids)s::uuid[]) AND {access.ACCOUNT_SEEN} ORDER BY a.id",
+                    access.params(user, id=profile_id, ids=wanted))
+    if len(rows) != len(wanted):
+        raise not_found("One of those identifiers")
+    for row in rows:
+        change_account(conn, user, row["id"], {"cluster": cluster})
+    return accounts_of(conn, user, profile_id)
 
 
 def remove_account(conn: Conn, user: User, account_id) -> None:
@@ -615,11 +698,12 @@ def _item_rows(conn: Conn, user: User, profile_id) -> list[dict]:
 def page(conn: Conn, user: User, profile_id) -> dict:
     """ProfilePage."""
     p = access.open_profile(conn, user, profile_id)
-    from correl8 import attribution, behaviour, gates, groups, reports, versions, workspace
+    from correl8 import attribution, behaviour, gates, groups, payments, reports, versions, workspace
     pid = p["id"]
     creator = value(conn, "SELECT name FROM app_user WHERE id = %s", (p["created_by"],))
     profile = cards(conn, user, [pid])[0] | {
-        **{k: p[k] for k in ("summary", "subject_basis", "visibility", "created_at", "accounts_reviewed_at")},
+        **{k: p[k] for k in ("summary", "subject_basis", "visibility", "created_at", "accounts_reviewed_at",
+                             "case_reference", "legal_basis", "officer_in_case")},
         "created_by": views.person(p["created_by"], creator), "reopened_reason": _reopened(conn, user, p),
         "merged_into": views.refs(conn, user, [p["merged_into_id"]]).get(p["merged_into_id"]),
         "merges": merges(conn, user, "m.winner_id = %s", (pid,)),
@@ -632,6 +716,7 @@ def page(conn: Conn, user: User, profile_id) -> dict:
         "items": views.item_cards(conn, _item_rows(conn, user, pid), user),
         "claims": [views.claim(c) for c in groups.named(conn, user, claims.for_profile(conn, user, pid, content))],
         "relationships": groups.for_profile(conn, user, pid),
+        "payments": payments.for_profile(conn, user, pid),
         "notes": workspace.notes(conn, pid),
         "tasks": workspace.tasks_of(conn, user, pid),
         "assessments": behaviour.assessments(conn, pid, user),
@@ -666,7 +751,7 @@ def timeline(conn: Conn, user: User, profile_id) -> list[dict]:
 
 
 def _timeline(conn: Conn, user: User, pid) -> list[dict]:
-    from correl8 import events, groups, workspace
+    from correl8 import events, groups, payments, workspace
     out: list[tuple] = []
 
     def add(at, kind, title, detail, type_, id_, confidence=None, suggested=False) -> None:
@@ -678,16 +763,24 @@ def _timeline(conn: Conn, user: User, pid) -> list[dict]:
             "confidence": confidence, "suggested": suggested, "ref": {"type": type_, "id": id_}}))
 
     for e in events.for_profile(conn, user, pid):
-        add(e["starts_on"], "EVENT", e["title"], e["summary"], "event", e["id"], e["confidence"])
+        # With a time of day it is placed by its instant, and says the time as it was entered as well.
+        add(when.instant(e) or e["starts_on"], "EVENT", e["title"], f"{e['when']}. {e['summary']}".strip() if e["when"] else e["summary"],
+            "event", e["id"], e["confidence"])
     for i in _item_rows(conn, user, pid):
         if i["state"] != "RULED_OUT" and not i["purged_at"]:
-            add(i["occurred_at"] or i["captured_at"], "EVIDENCE", i["title"],
+            # Material with a date and no time of day is placed on its day: no hour is made up for it.
+            dated = i["occurred_at"].date() if i["occurred_at"] and i.get("occurred_offset") is None else i["occurred_at"]
+            add(dated or i["captured_at"], "EVIDENCE", i["title"],
                 f"{LABELS['branding'][i['branding']] if i['branding'] else LABELS['item_kind'][i['kind']]}, {LABELS['item_state'][i['state']].lower()}", "item", i["id"],
                 suggested=i["state"] == "POSSIBLE")
-    for a in _account_rows(conn, user, pid):
-        label = views.type_label(a["type"])
-        add(a["first_seen"] or a["created_at"], "ACCOUNT", f"{label} {a['value']}",
-            "First seen" if a["first_seen"] else "Added to the profile", "account", a["id"])
+    rows = _account_rows(conn, user, pid)
+    for a, seen in zip(rows, _accounts(conn, user, pid, rows), strict=True):
+        also = f". Also held by {', '.join(o['display_name'] for o in seen['shared_with'])}" if seen["shared_with"] else \
+            f". Belongs to {seen['belongs_to']}" if seen["belongs_to"] else ""
+        add(a["first_seen"] or a["created_at"], "ACCOUNT", f"{seen['type_label']} {a['value']}",
+            ("First seen" if a["first_seen"] else "Added to the profile") + also, "account", a["id"])
+    for at, title, detail, id_, counts, made in payments.timeline(conn, user, pid):
+        add(at or made, "PAYMENT", title, detail if at else f"When it was paid is not known. {detail}".strip(), "payment", id_, suggested=not counts)
     for r in groups.for_profile(conn, user, pid):
         confidence = r["claim"]["confidence"] if r["claim"] else None
         title = f"{r['label'][:1].upper()}{r['label'][1:]} {r['other']['name']}"
@@ -698,10 +791,10 @@ def _timeline(conn: Conn, user: User, pid) -> list[dict]:
     for n in workspace.notes(conn, pid):
         add(n["at"], "NOTE", f"Note by {n['by']['name']}", n["body"][:500], "note", n["id"])
 
-    def when(pair) -> str:
+    def placed(pair) -> str:
         return pair[0]
 
-    return [entry for _, entry in sorted(out, key=when, reverse=True)]
+    return [entry for _, entry in sorted(out, key=placed, reverse=True)]
 
 
 def _shown(table: str, alias: str, *conditions: str, join: str = "") -> str:
@@ -729,6 +822,7 @@ _MAY_OPEN = {
     "style_comparison": f"""SELECT x.id FROM style_comparison x WHERE x.id = ANY(%(ids)s::uuid[]) AND {_ONLY_OPEN_ENDS.format("x.profile_id, x.other_id")}
                                AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(x.inputs) t JOIN item i ON i.id = t.value::uuid
                                                 WHERE i.classification > %(clearance)s::tlp)""",
+    "payment": _shown("payment", "x", _CLEARED),
     "indicator": _shown("indicator", "x", _WITH_CLAIM),
     "motivation": _shown("motivation", "x", _WITH_CLAIM),
     "hypothesis": _shown("hypothesis", "x", "(NOT x.names_person OR 'IDENTITY' = ANY(%(sections)s))"),
@@ -745,7 +839,7 @@ _MAY_OPEN = {
 _NAMES_PROFILE = ("other", "other_id", "loser", "winner", "new_profile", "source_profile", "is_profile")
 _NAMES_ITEMS = ("items", "exhibits", "same_as", "from_item")
 #: What a changed profile said, which a later reader may not have been meant to read.
-_SAID = ("display_name", "summary", "subject_basis", "roles", "languages", "tags", "avatar_item_id")
+_SAID = ("display_name", "summary", "subject_basis", "roles", "languages", "tags", "avatar_item_id", "case_reference", "legal_basis", "officer_in_case")
 
 
 def _shut(user: User) -> list[str]:
@@ -758,10 +852,12 @@ def _closed(conn: Conn, user: User, pairs) -> set[str]:
     for type_, id_ in pairs:
         if type_ in _MAY_OPEN and id_:
             by.setdefault(type_, set()).add(str(id_))
+    from correl8 import items as items_mod
     out: set = set()
-    for type_, ids in by.items():
-        real = [i for i in ids if _uuid(i)]
-        out |= ids - {str(r["id"]) for r in all_rows(conn, _MAY_OPEN[type_], claims.readable_params(user, ids=real, shut=_shut(user)))}
+    with items_mod._trash_seen(conn):      # what is in the trash is still in the record, for whoever could open it before
+        for type_, ids in by.items():
+            real = [i for i in ids if _uuid(i)]
+            out |= ids - {str(r["id"]) for r in all_rows(conn, _MAY_OPEN[type_], claims.readable_params(user, ids=real, shut=_shut(user)))}
     return out
 
 
@@ -836,7 +932,8 @@ def _redact(conn: Conn, user: User, rows: list[dict]) -> None:
                                                        and (not then["closed"] or mine and mine["listed"])):
             detail |= {k: {n: v for n, v in detail[k].items() if n not in _SAID} for k in ("was", "now")}
         if r["action"] == "ACCESS_CHANGED" and not (user.can_write and (user.is_admin or mine and mine["owns"])):
-            detail.pop("people", None)
+            for k in ("people", "added", "removed"):
+                detail.pop(k, None)
         if r["action"] in ("PROFILE_REOPENED", "REPORT_SUPERSEDED") and "“" in (detail.get("reason") or ""):
             if r["profile_id"] not in may_quote:
                 may_quote[r["profile_id"]] = _quotable(conn, user, r["profile_id"])
@@ -849,7 +946,7 @@ def export(conn: Conn, user: User, profile_id, table: str):
     """One table of a profile as CSV."""
     p = access.open_profile(conn, user, profile_id)
     if table not in TABLES:
-        raise invalid("Choose identifiers, claims, evidence, timeline or relationships.")
+        raise invalid("Choose identifiers, claims, evidence, timeline, relationships, payments or indicators.")
     from correl8 import exports, gates
     gates.need_intact(conn, p["id"])
     header, rows = _table(conn, user, p["id"], table)
@@ -860,11 +957,18 @@ def export(conn: Conn, user: User, profile_id, table: str):
 
 def _table(conn: Conn, user: User, pid, table: str) -> tuple[list[str], list[list]]:
     if table == "identifiers":
-        header = ["kind", "type", "platform", "value", "compared_as", "strong", "control", "first_seen", "last_seen", "note"]
-        rows = [["Alias", "", "", a["value"], a["norm"], "", "", "", "", a["note"]] for a in all_rows(
+        header = ["kind", "type", "platform", "value", "compared_as", "strong", "control", "first_seen", "last_seen", "note", "belongs_to", "cluster"]
+        rows = [["Alias", "", "", a["value"], a["norm"], "", "", "", "", a["note"], "", ""] for a in all_rows(
             conn, "SELECT value, norm, note FROM alias WHERE profile_id = %s ORDER BY created_at, value", (pid,))]
         rows += [["Identifier", a["type_label"], a["platform"], a["value"], a["norm"], "yes" if a["strong"] else "no",
-                  LABELS["control"][a["control"]], a["first_seen"], a["last_seen"], a["note"]] for a in accounts_of(conn, user, pid)]
+                  LABELS["control"][a["control"]], a["first_seen"], a["last_seen"], a["note"], a["belongs_to"] or "Their own", a["cluster"]]
+                 for a in accounts_of(conn, user, pid)]
+    elif table == "payments":
+        from correl8 import payments
+        header, rows = payments.HEADER, payments.table(conn, user, pid)
+    elif table == "indicators":
+        from correl8 import indicators
+        header, rows = indicators.HEADER, indicators.table(conn, user, pid, accounts_of(conn, user, pid))
     elif table == "claims":
         from correl8 import groups
         header = ["section", "label", "value", "stance", "confidence", "reliability", "credibility", "basis", "rationale",
@@ -895,6 +999,8 @@ def _table(conn: Conn, user: User, pid, table: str) -> tuple[list[str], list[lis
 # -- changing -------------------------------------------------------------------------------------------------
 
 _MANAGED = {"classification", "visibility", "owner_id"}
+#: What ties a profile to the case file it belongs to: the force's reference, the authority it is held under, and who answers for it.
+CASE_FILE = ("case_reference", "legal_basis", "officer_in_case")
 
 
 def _kept(v):
@@ -927,6 +1033,8 @@ def change(conn: Conn, user: User, profile_id, changes: dict) -> None:
             v = _basis(v)
         elif key == "summary":
             v = (v or "").strip()[:20000]
+        elif key in CASE_FILE:              # the case file's own names: they say nothing about the subject, and no version goes out of date by them
+            v = (v or "").strip()
         elif key in ("roles", "languages", "tags"):
             v = _words(v)
         elif key == "status" and v not in LABELS["status"]:
@@ -988,19 +1096,23 @@ def set_access(conn: Conn, user: User, profile_id, people: list[dict]) -> dict:
              if TLP.index(u["clearance"]) < TLP.index(p["classification"])]
     if short:
         raise conflict("Access would not let them open it. Take them off the list, or ask an administrator about their clearance.", short)
+    had = {r["user_id"]: r["can_write"] for r in all_rows(conn, "SELECT user_id, can_write FROM profile_access WHERE profile_id = %s", (p["id"],))}
     conn.execute("DELETE FROM profile_access WHERE profile_id = %s", (p["id"],))
     for uid, can_write in wanted.items():
         conn.execute("INSERT INTO profile_access (profile_id, user_id, can_write, granted_by) VALUES (%s, %s, %s, %s)",
                      (p["id"], uid, can_write, user.id))
+    # Who came on, who went and whose rights changed, beside the list as it now is: the row stands alone.
     ledger.record(conn, user, "ACCESS_CHANGED", "profile", p["id"], p["id"],
-                  people=[{"user": str(u), "can_write": w} for u, w in wanted.items()])
+                  people=[{"user": str(u), "can_write": w} for u, w in wanted.items()],
+                  added=[{"user": str(u), "can_write": w} for u, w in wanted.items() if had.get(u) != w],
+                  removed=sorted(str(u) for u in had if u not in wanted))
     return access_list(conn, user, p["id"])
 
 
 # -- merging and splitting ------------------------------------------------------------------------------------
 
 #: Tables whose rows go from one profile to another as they are.
-_WHOLE = ("item", "claim", "note", "task", "indicator", "motivation", "hypothesis", "import_batch", "external_ref")
+_WHOLE = ("item", "payment", "claim", "note", "task", "indicator", "motivation", "hypothesis", "import_batch", "external_ref")
 
 
 def _returned(conn: Conn, sql: str, params: dict, column: str = "id") -> list:
@@ -1106,8 +1218,10 @@ def merge(conn: Conn, user: User, winner_id, loser_id, reason: str) -> None:
         AND NOT EXISTS (SELECT 1 FROM alias b WHERE b.profile_id = %(w)s AND b.norm = a.norm) RETURNING id""", p)
     moved["account"] = _returned(conn, """UPDATE account a SET profile_id = %(w)s WHERE profile_id = %(l)s
         AND NOT EXISTS (SELECT 1 FROM account b WHERE b.profile_id = %(w)s AND b.type = a.type AND b.norm = a.norm) RETURNING id""", p)
-    for table in _WHOLE:
-        moved[table] = _returned(conn, f"UPDATE {table} SET profile_id = %(w)s WHERE profile_id = %(l)s RETURNING id", p)
+    from correl8 import items as items_mod
+    with items_mod._trash_seen(conn):      # what is in the trash goes too: it can still be restored, and then to where the rest is
+        for table in _WHOLE:
+            moved[table] = _returned(conn, f"UPDATE {table} SET profile_id = %(w)s WHERE profile_id = %(l)s RETURNING id", p)
     moved["section_assessment"] = _returned(conn, """UPDATE section_assessment a SET profile_id = %(w)s WHERE profile_id = %(l)s
         AND NOT EXISTS (SELECT 1 FROM section_assessment b WHERE b.profile_id = %(w)s AND b.section = a.section) RETURNING section""",
                                             p, "section")
@@ -1171,6 +1285,7 @@ def _untouched(conn: Conn, m: dict) -> bool:
 def undo_merge(conn: Conn, user: User, merge_id) -> None:
     """Moves back exactly the rows the merge recorded, where they are still on the winner."""
     from correl8 import items as items_mod
+    from correl8 import payments
     access.need_writer(user)
     access.need_fresh(user)
     m = one(conn, "SELECT * FROM profile_merge WHERE id = %s", (merge_id,))
@@ -1193,12 +1308,13 @@ def undo_merge(conn: Conn, user: User, merge_id) -> None:
                      p | {"ids": moved.get(key, [])})
 
     conn.execute("DELETE FROM alias WHERE profile_id = %(w)s AND id = ANY(%(ids)s::uuid[])", p | {"ids": moved["added_alias"]})
-    for table in ("alias", "account", *_WHOLE):
-        back(table, table)
-    # A dump's matches go where the dump goes, those found since the merge included.
-    items = moved["item"] + [str(i) for i in _returned(
-        conn, "UPDATE item SET profile_id = %(l)s WHERE profile_id = %(w)s AND parent_id = ANY(%(ids)s::uuid[]) RETURNING id",
-        p | {"ids": moved["item"]})]
+    with items_mod._trash_seen(conn):      # the trash came along with the merge, and goes back with it
+        for table in ("alias", "account", *_WHOLE):
+            back(table, table)
+        # A dump's matches go where the dump goes, those found since the merge included.
+        items = moved["item"] + [str(i) for i in _returned(
+            conn, "UPDATE item SET profile_id = %(l)s WHERE profile_id = %(w)s AND parent_id = ANY(%(ids)s::uuid[]) RETURNING id",
+            p | {"ids": moved["item"]})]
     for sql, key in (("UPDATE motivation SET rank = 'PRIMARY'", "demoted_motivation"),
                      ("UPDATE motivation SET removed_at = NULL", "dropped_motivation"),
                      ("UPDATE hypothesis SET status = 'LEADING'", "demoted_hypothesis")):
@@ -1225,6 +1341,7 @@ def undo_merge(conn: Conn, user: User, merge_id) -> None:
     both = value(conn, "SELECT 1 FROM profile_version WHERE profile_id = %s AND number > %s LIMIT 1", (winner["id"], moved["winner"].get("version", 0)))
     claims.supersede(conn, user, claim_ids=moved["claim"], item_ids=items, profile_id=winner["id"] if both else None, why="a merge was undone")
     _drop_stances(conn, user, [winner["id"], loser["id"]])
+    payments.follow(conn, user, winner["id"], loser["id"], items, "a merge was undone")
     items_mod.end_parted(conn, user, [*items, *(i for i, _ in moved["speaker"])], "a merge was undone")
     # The label goes back down only if nothing was written under the higher one since.
     if untouched:
@@ -1244,6 +1361,7 @@ def split(conn: Conn, user: User, profile_id, *, display_name: str, subject_basi
           claim_ids=()) -> dict:
     """The chosen rows move to a new profile with the same label, visibility, owner and access as the one they left."""
     from correl8 import items as items_mod
+    from correl8 import payments
     access.need_writer(user)
     access.need_fresh(user)
     access.open_profile(conn, user, profile_id)
@@ -1289,6 +1407,7 @@ def split(conn: Conn, user: User, profile_id, *, display_name: str, subject_basi
     # A finished report said all of this about the old profile, names and identifiers included.
     claims.supersede(conn, user, claim_ids=move["claims"], item_ids=items, profile_id=source["id"], why="part of the profile was split off")
     _drop_stances(conn, user, [source["id"], new])
+    payments.follow(conn, user, source["id"], new, items, "part of the profile was split off")
     items_mod.end_parted(conn, user, items, "a text it read was split off")
     ledger.record(conn, user, "PROFILE_SPLIT", "profile", source["id"], source["id"], new_profile=new)
     ledger.record(conn, user, "PROFILE_CREATED", "profile", new, new, source_profile=source["id"], kind=source["kind"],

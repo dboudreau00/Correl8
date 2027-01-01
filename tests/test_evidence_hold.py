@@ -13,7 +13,7 @@ import make
 import pytest
 from api import Browser, error
 from minio import Minio
-from test_evidence import actions, desk, judge, make_fresh, read, run_jobs, send, sent
+from test_evidence import actions, desk, judge, read, run_jobs, send, sent
 from test_sandbox import archive
 
 from correl8 import config, items, jobs, sandbox, store
@@ -129,6 +129,7 @@ def test_the_pauses_grow_and_last_more_than_an_hour(tx, desk, storage):
 
 def there(tx, item_id) -> bool:
     with tx() as conn:
+        conn.execute("SELECT set_config('correl8.trash', 'on', true)")       # what is in the trash is still stored
         b = one(conn, "SELECT b.* FROM blob b JOIN item i ON i.blob_id = b.id WHERE i.id = %s", (item_id,))
     try:
         store.client().stat_object(store.bucket(b["bucket"]), b["object_key"])
@@ -140,13 +141,18 @@ def there(tx, item_id) -> bool:
 def test_a_purge_is_on_record_before_a_byte_is_gone(tx, desk, storage, monkeypatch):
     b, u, p = desk
     ids = [text(b, p, f"Not them {uuid.uuid4()}")["id"] for _ in range(3)]
-    b = Browser(make_fresh(tx, u))
+    assert b.post("/items/trash", json={"ids": ids, "reason": "Not them."}).json()["trashed"] == 3
+    with tx() as conn:
+        admin = make.user(conn, "ADMIN")
+    b = Browser(make.master(admin))
     enqueue = jobs.enqueue
     monkeypatch.setattr(jobs, "enqueue", lambda *a, **k: 1 / 0)          # the very last step fails
     assert b.post("/items/purge", json={"ids": ids, "reason": "Not them."}).status_code == 500
     jobs.run_all()
     store.remove_deleted()
-    assert all(there(tx, i) for i in ids) and read(b, ids[0])["purged_at"] is None
+    assert all(there(tx, i) for i in ids)
+    with tx() as conn:
+        assert value(conn, "SELECT count(*) FROM blob b JOIN item i ON i.blob_id = b.id WHERE i.id = ANY(%s::uuid[]) AND b.deleted_at IS NOT NULL", (ids,)) == 0
 
     monkeypatch.setattr(jobs, "enqueue", enqueue)
     storage.away()
@@ -199,7 +205,7 @@ def test_the_owner_hears_before_the_original_of_a_linked_dump_goes(tx, desk):
     assert card["id"] in [r["id"] for r in b.get("/items", params={"expiring": True}).json()["rows"]]
     items.drop_dump_originals()
     with tx() as conn:
-        assert "linked dump" in value(conn, "SELECT message FROM alert WHERE user_id = %s AND kind = 'RETENTION_DUE'", (u.id,))
+        assert "original of a dump is deleted after" in value(conn, "SELECT message FROM alert WHERE user_id = %s AND kind = 'RETENTION_DUE'", (u.id,))
 
 
 # -- one source or several ------------------------------------------------------------------------------------
@@ -348,7 +354,8 @@ def test_listing_evidence_is_one_row_each_time(tx, desk):
     assert b.get("/items", params={"q": "secret words", "profile_id": str(p["id"]), "limit": 2}).json()["total"] == 3
     with tx() as conn:
         (row,) = rows()
-    assert row["detail"] == {"shown": 2, "total": 3} and row["profile_id"] == p["id"]
+    # Where from, which session and the words searched for are on every such row now; what it found is unchanged.
+    assert {k: row["detail"][k] for k in ("shown", "total", "q")} == {"shown": 2, "total": 3, "q": "secret words"} and row["profile_id"] == p["id"]
 
 
 def test_an_item_that_moved_while_somebody_waited_is_not_changed_through_its_old_profile(tx, desk):

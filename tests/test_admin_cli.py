@@ -72,7 +72,8 @@ def test_accounts_are_for_administrators_with_a_fresh_code():
     assert set(made) == {"id", "password", "otpauth", "qr_svg", "recovery_codes"}
     assert made["qr_svg"].startswith("<svg") and "xmlns" in made["qr_svg"] and made["otpauth"].startswith("otpauth://totp/")
     row = next(r for r in admin.get("/users").json() if r["id"] == made["id"])
-    assert set(row) == {"id", "name", "email", "role", "clearance", "sections", "is_active", "last_sign_in", "created_at"}
+    assert set(row) == {"id", "name", "email", "role", "clearance", "sections", "is_active", "last_sign_in", "created_at", "is_master",
+                        "last_address", "failed_day", "locked_until"}
     changed = admin.patch(f"/users/{made['id']}", json={"role": "REVIEWER", "sections": ["BEHAVIOUR"]}).json()
     assert changed["role"] == "REVIEWER" and changed["sections"] == ["BEHAVIOUR"] and changed["clearance"] == "AMBER"
     assert admin.post(f"/users/{made['id']}/reset").json()["password"] != made["password"]
@@ -101,21 +102,26 @@ def test_the_ledger_is_for_auditors_and_keeps_its_words_from_the_uncleared(tx):
     assert reviewer.get("/ledger", params={"from": "2000-01-01", "actor": analyst.user.name[-6:]}).json()["total"] >= 2
     error(reviewer.get("/ledger", params={"from": "yesterday"}), 400, "invalid")
     verdict = reviewer.post("/ledger/verify").json()
-    assert verdict["intact"] and verdict["rows"] > 0 and set(verdict) == {"rows", "anchors", "intact", "problems", "checked_at"}
+    assert verdict["intact"] and verdict["rows"] > 0
+    assert set(verdict) == {"rows", "anchors", "intact", "problems", "checked_at", "unanchored", "unanchored_since", "restored"}
     assert reviewer.get("/ledger", params={"action": "LEDGER_VERIFIED"}).json()["total"] >= 1
 
 
 def test_settings(aside):
     admin, analyst = browser("ADMIN"), browser()
     plain = analyst.get("/settings").json()
-    assert set(plain) == {"policy", "declarations", "health", "calibrations", "sessions"}
+    assert set(plain) == {"policy", "declarations", "health", "calibrations", "sessions", "signing_keys"}
     assert plain["health"] == [] and [s["current"] for s in plain["sessions"]] == [True]
     assert plain["policy"]["text"] == policy.default_text()
     health = {h["key"]: h for h in admin.get("/settings").json()["health"]}
-    assert set(health) == {"database", "storage", "sandbox", "worker", "anchor", "ledger", "keys"}
+    assert set(health) == {"database", "storage", "sandbox", "worker", "anchor", "ledger", "backup", "backup_check", "addresses", "signing", "keys",
+                           "https"}
     for key in ("database", "storage", "sandbox", "keys"):
         assert health[key]["ok"], health[key]
-    assert not health["worker"]["ok"] and not health["anchor"]["ok"], "nothing has run in this database yet"
+    assert not health["worker"]["ok"], "no worker has run in this database yet"
+    # The first row that mattered, the rules file being loaded, was copied to locked storage as soon as it was answered.
+    assert health["anchor"]["ok"] and "Row 1 was anchored" in health["anchor"]["detail"] and "not yet protected" in health["anchor"]["detail"]
+    assert health["signing"]["ok"] and len(admin.get("/settings").json()["signing_keys"][0]["fingerprint"]) == 64
 
     said = {"key": "RESPONSIBLE_PERSON", "value": "Noor, security officer"}
     error(analyst.post("/settings/declarations", json=said), 403, "refused")

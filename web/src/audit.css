@@ -1,0 +1,131 @@
+/* The Activity page, the Users table and the hashes beside what leaves. */
+.audit td,
+.users td {
+  vertical-align: top;
+}
+.audit td > small,
+.audit td > time,
+.audit td > span,
+.users td > small,
+.users td > .due {
+  display: block;
+}
+.audit td > small,
+.users td > small {
+  color: var(--ink-2);
+}
+.audit time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.audit pre {
+  max-height: 240px;
+  overflow: auto;
+  background: var(--ground);
+  padding: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.audit summary {
+  font-size: var(--t-sm);
+}
+button.link {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-block;
+  min-height: 24px;
+  min-width: 24px;
+  line-height: 24px;
+  cursor: pointer;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.audit td > .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+.audit td > button.link {
+  display: block;
+}
+button.link:hover {
+  text-decoration-color: currentColor;
+}
+button.link:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.views button {
+  font-size: 13px;
+  min-height: 30px;
+  padding: 3px 10px;
+}
+.protection {
+  margin: 0;
+  color: var(--ink-2);
+}
+.protection.open {
+  color: inherit;
+}
+.count {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+}
+.export-row {
+  align-items: start;
+  flex-wrap: wrap;
+}
+.hash {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.hash code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.hash small {
+  color: var(--ink-2);
+}
+p.note {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+}
+.users .chip {
+  margin-left: 6px;
+}
+@media (min-width: 768px) {
+  .audit {
+    table-layout: fixed;
+  }
+  .audit thead th:first-child {
+    width: 168px;
+  }
+  .audit thead th:nth-child(2) {
+    width: 18%;
+  }
+  .audit thead th:nth-child(4) {
+    width: 15%;
+  }
+  .audit thead th:nth-child(5) {
+    width: 92px;
+  }
+  .audit details[open] {
+    position: relative;
+  }
+  .audit details[open] pre {
+    position: absolute;
+    right: 0;
+    z-index: 2;
+    width: min(560px, 70vw);
+    border: 1px solid var(--line);
+  }
+}

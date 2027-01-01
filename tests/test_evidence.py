@@ -75,7 +75,7 @@ def test_the_fields_are_those_of_the_contract(desk):
     card = sent(b, p, json.dumps(TELEGRAM).encode(), "CHAT", "r.json", provenance_class="PARTY")
     run_jobs()
     d = read(b, card["id"])
-    assert set(card) == contract("ItemCard") and set(d) == contract("ItemDetail") and set(d["custody"][0]) == contract("LedgerRow")
+    assert set(card) == contract("ItemCard") and set(d) == contract("ItemDetail") and set(d["custody"][0]) == contract("CustodyRow")
     assert set(d["chat"]["speakers"][0]) == contract("Speaker") and set(d["found"][0] if d["found"] else contract("FoundIdentifier")) == contract("FoundIdentifier")
     assert set(b.get(f"/items/{card['id']}/messages").json()["rows"][0]) == contract("ChatMessage")
     e = b.post("/events", json={"title": "x", "kind": "SALE", "starts_on": "2026-03-01", "precision": "DAY", "classification": "AMBER",
@@ -281,6 +281,9 @@ def test_the_original_of_a_dump_goes_when_its_time_is_up(tx, desk):
     assert judge(b, card).status_code == 200
     with tx() as conn:
         conn.execute("UPDATE item SET retention_until = now() - interval '1 day' WHERE id = %s", (card["id"],))
+    assert items.drop_dump_originals() == 0, "nobody was warned yet, so nothing goes"
+    with tx() as conn:
+        conn.execute("UPDATE item SET retention_warned_at = now() - interval '8 days' WHERE id = %s", (card["id"],))
     assert items.drop_dump_originals() == 1 and items.drop_dump_originals() == 0
     d = read(b, card["id"])
     assert d["dump"]["original_deleted"] and d["dump"]["matched"] == 1 and d["children"] == 1
@@ -393,11 +396,16 @@ def test_purging_deletes_the_bytes_and_keeps_the_record(tx, desk):
         blob = one(conn, "SELECT b.* FROM blob b JOIN item i ON i.blob_id = b.id WHERE i.id = %s", (gone["id"],))
     judge(b, sealed, "RULED_OUT")
     body = {"ids": [gone["id"], str(linked["id"]), str(sealed["id"]), str(uuid.uuid4())], "reason": "Somebody else."}
-    error(Browser(u).stale().post("/items/purge", json=body), 403, "confirm")
-    b = Browser(make_fresh(tx, u))
-    r = b.post("/items/purge", json=body).json()
+    r = b.post("/items/trash", json=body).json()
     why = {x["id"]: x["why"] for x in r["refused"]}
-    assert r["purged"] == 1 and len(why) == 3 and "linked" in why[str(linked["id"])] and "locked until" in why[str(sealed["id"])]
+    assert r["trashed"] == 1 and len(why) == 3 and "linked" in why[str(linked["id"])] and "locked until" in why[str(sealed["id"])]
+    error(Browser(u).stale().post("/items/purge", json=body), 403, "confirm")
+    error(Browser(make_fresh(tx, u)).post("/items/purge", json=body), 403)        # an analyst deletes, and does not destroy before its time
+    with tx() as conn:
+        admin = make.user(conn, "ADMIN")
+    b = Browser(make.master(admin))
+    r = b.post("/items/purge", json=body).json()
+    assert r["purged"] == 1 and len(r["refused"]) == 3
     d = read(b, gone["id"])
     assert d["purged_at"] and d["title"] == "Not them" and d["text"] == "" and d["found"] == [] and "ITEM_PURGED" in actions(d)
     assert d["sha256"] == bytes(blob["sha256"]).hex()

@@ -34,6 +34,9 @@ export const restore = (text: string) =>
   text.replace(/⟦U\+(10[0-9A-F]{4}|[0-9A-F]{4,5})⟧/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
 export const defang = (text: string) =>
   text.replace(/\bhttps?:\/\/[^\s<>"]+/gi, (url) => url.replace(/^http/i, 'hxxp').replaceAll('.', '[.]'))
+// Copied out of a report, an address is often made harmless first.
+export const refang = (s: string) =>
+  /^hxxps?:/i.test(s) ? s.replace(/^hxxp/i, 'http').replaceAll('[.]', '.').replaceAll('[:]', ':') : s
 // What a form leaves empty is left out of the request.
 export const filled = (v: Values) => Object.fromEntries(Object.entries(v).filter(([, x]) => x)) as Values
 function safe(_: string, v: unknown) {
@@ -190,6 +193,7 @@ export function Form({
   secondary,
   after,
   quiet,
+  pinned,
 }: {
   children?: Slot
   save: (v: Values, f: FormData) => Promise<unknown>
@@ -199,8 +203,21 @@ export function Form({
   secondary?: boolean
   after?: (e: Problem) => Slot
   quiet?: boolean
+  pinned?: boolean // a long form keeps its button, and why it was refused, in view
 }) {
-  const act = useAction()
+  const act = useAction(),
+    here = useRef<HTMLFormElement>(null)
+  // Why it was refused is said where the person is looking, however long the form. What holds it up gets the focus, and the
+  // button gets back what it lost while the form was being saved.
+  useEffect(() => {
+    const form = here.current
+    if (!act.error || !form) return
+    const wrong = form.querySelector<HTMLElement>('[aria-invalid=true]')
+    if (wrong) wrong.scrollIntoView({ block: 'center' })
+    else [...form.querySelectorAll('[role=alert]')].at(-1)?.scrollIntoView({ block: 'nearest' })
+    if (wrong || document.activeElement === document.body)
+      (wrong ?? form.querySelector<HTMLElement>('button:not([type])'))?.focus({ preventScroll: true })
+  }, [act.error])
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     e.stopPropagation()
@@ -212,15 +229,20 @@ export function Form({
       done?.()
     }, !quiet)
   }
+  const end = (
+    <>
+      {act.note}
+      {act.error && after?.(act.error)}
+      <button className={secondary ? '' : 'primary'} disabled={disabled} aria-busy={act.busy}>
+        {label}
+      </button>
+    </>
+  )
   return (
-    <form onSubmit={submit} className="stack">
+    <form onSubmit={submit} className="stack" ref={here}>
       <fieldset disabled={act.busy} className="stack">
         {children}
-        {act.note}
-        {act.error && after?.(act.error)}
-        <button className={secondary ? '' : 'primary'} disabled={disabled} aria-busy={act.busy}>
-          {label}
-        </button>
+        {pinned ? <div className="stack finish">{end}</div> : end}
       </fieldset>
     </form>
   )
@@ -701,23 +723,32 @@ export function Copy({ text, option }: { text: string; option?: CopyOption }) {
     </>
   )
 }
+/** `whole`: every character of it, on as many lines as it takes, where it is there to be checked against its source. */
 export function Identifier({
   a,
   copyOption,
+  whole,
 }: {
-  a: Pick<T.Account, 'value' | 'strong'> & { type_label?: string }
+  a: Pick<T.Account, 'value' | 'strong'> & { type_label?: string; belongs_to?: string }
   copyOption?: CopyOption
+  whole?: boolean
 }) {
   const v = defang(a.value)
   return (
     <span className="row identifier">
       <span
-        title={a.strong ? 'Strong identifier, suitable for matching' : 'Weak identifier, may be shared'}
+        title={
+          a.belongs_to
+            ? 'Not their own, so it counts for nothing'
+            : a.strong
+              ? 'Strong identifier, suitable for matching'
+              : 'Weak identifier, may be shared'
+        }
       >
-        {a.strong ? '✓ Strong' : '○ Weak'}
+        {a.belongs_to ? 'Belongs to ' + a.belongs_to : a.strong ? '✓ Strong' : '○ Weak'}
         {a.type_label && ' · ' + a.type_label}
       </span>
-      <code title={v}>{v.length > 28 ? v.slice(0, 14) + '…' + v.slice(-12) : v}</code>
+      <code title={whole ? undefined : v}>{!whole && v.length > 28 ? v.slice(0, 14) + '…' + v.slice(-12) : v}</code>
       <Copy text={a.value} option={copyOption} />
     </span>
   )
@@ -748,12 +779,14 @@ export function Why({
   label = 'Why?',
   name = 'reason',
   from,
+  first = '',
 }: {
   label?: string
   name?: string
   from?: string
+  first?: string
 }) {
-  const [text, set] = useState(''),
+  const [text, set] = useState(first),
     [past] = useState(() => (from ? kept<string>(from) : [])),
     ref = useRef<HTMLInputElement>(null)
   return (

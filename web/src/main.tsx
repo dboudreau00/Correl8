@@ -41,16 +41,21 @@ import {
 } from './core'
 import './style.css'
 import { Registry, CreateProfile } from './Registry'
+import { AddToProfile } from './Money'
 import { Profile } from './Profile'
 import { Intake, useIntake } from './Intake'
-import { excerpt, ItemDrawer, Line, uncounted, Undoing } from './Items'
+import { excerpt, ItemDrawer, Line, typing, uncounted, Undoing } from './Items'
+import { ExpiringSoon } from './Kept'
 import { Events, EventPage, NewEvent, Evidence } from './Queues'
 import { Reports, Review } from './Reports'
 import { ReportBuilder } from './ReportBuilder'
 import { ImportPage } from './Groups'
 import { ComparePage } from './Analysis'
 import { Users, Activity, Settings } from './Admin'
+import { AlertLink, LedgerNotice } from './Audit'
 import { Password, Theme } from './Account'
+import { FirstSteps, useFirstSteps, useLanding } from './FirstSteps'
+import { Help } from './Help'
 // A file that misses its place must never take the page away. What can take it says so after this.
 for (const name of ['dragover', 'drop'] as const)
   window.addEventListener(
@@ -322,19 +327,47 @@ function Results({
         'Identifiers',
         identifiers.flatMap((a) => [
           <div className="hitid" key={a.type + a.norm}>
-            <Identifier a={{ ...a, value: a.norm }} copyOption={copyOption()} />
+            <Identifier
+              a={{ ...a, value: a.norm, belongs_to: a.profiles.length ? '' : a.marked[0]?.belongs_to }}
+              copyOption={copyOption()}
+            />
             <small>
               {[
+                a.unsure && 'Could be this',
                 a.items > 0 && 'In ' + a.items + (a.items === 1 ? ' item' : ' items'),
-                !a.profiles.length && 'Not on any profile',
+                a.payments.length > 0 && 'In a payment',
+                !a.profiles.length && !a.marked.length && !a.payments.length && 'Not on any profile',
               ]
                 .filter(Boolean)
                 .join(' · ')}
             </small>
           </div>,
           ...a.profiles.map((p) => option(<code>{p.display_name}</code>, urlFor(p))),
-          ...(!a.profiles.length && write
-            ? [option('Create actor', undefined, () => change({ new: 'actor', identifier: a.value }))]
+          ...a.marked.map((m) =>
+            option(
+              <>
+                <code>{m.profile.display_name}</code>
+                <small>{'Says it belongs to ' + m.belongs_to}</small>
+              </>,
+              urlFor(m.profile) + '?tab=accounts',
+            ),
+          ),
+          ...a.payments.map((x) =>
+            option(
+              <>
+                <code>{x.profile.display_name}</code>
+                <small>Payment</small>
+              </>,
+              urlFor(x.profile) + '?tab=money',
+            ),
+          ),
+          ...(!a.profiles.length && !a.marked.length && !a.payments.length && write
+            ? [
+                option('Create actor', undefined, () => change({ new: 'actor', identifier: a.value })),
+                option('Add to an existing profile', undefined, () =>
+                  change({ new: 'identifier', identifier: a.type + ' ' + a.value }),
+                ),
+              ]
             : []),
         ]),
       )}
@@ -587,7 +620,8 @@ function Closed() {
 }
 function Home() {
   const { write, meta } = useSession(),
-    intake = useIntake()
+    intake = useIntake(),
+    steps = useFirstSteps(write)
   return (
     <>
       <Heading
@@ -602,6 +636,12 @@ function Home() {
         Home
       </Heading>
       {!meta.files_accepted && write && <Closed />}
+      <LedgerNotice />
+      {steps && (
+        <div className="before">
+          <FirstSteps steps={steps} />
+        </div>
+      )}
       <Data<T.Home> path="/home">
         {(h) => {
           const known = new Map([...h.recent, ...h.reopened].map((p) => [p.id, p]))
@@ -686,6 +726,7 @@ function Home() {
                 )}
                 {queue('Possibles', { rows: h.possibles.oldest, total: h.possibles.total }, '/evidence')}
                 {queue('Due for deletion within 14 days', h.expiring, '/evidence?expiring=true')}
+                <ExpiringSoon />
               </div>
               <div className="stack updates">
                 {!!h.events.length && (
@@ -701,7 +742,7 @@ function Home() {
                 )}
                 {profiles('Recently updated profiles', h.recent)}
               </div>
-              {![
+              {!steps && ![
                 h.reviews,
                 h.tasks,
                 h.reopened,
@@ -758,6 +799,7 @@ function Alerts() {
                         Open evidence
                       </Link>
                     )}
+                    <AlertLink a={a} />
                   </span>
                   <small>
                     {!a.read && 'Unread · '}
@@ -780,15 +822,26 @@ function Frame() {
     [panel, show] = useState(''),
     { params, change } = useParamsState(),
     loc = useLocation(),
+    nav = useNavigate(),
     [ids, line] = useState<string[]>([]),
     queue = useMemo(() => ({ ids, set: line }), [ids])
   const editing = loc.pathname.match(/^\/(actors|groups)\/([^/]+)$/)
   const profile = useData<T.ProfilePage>('/profiles/' + editing?.[2], !!editing)
   const at = editing ? profile.data?.profile : undefined,
     here = at?.can_write && !at.merged_into ? at : undefined
+  useLanding()
   useEffect(() => {
     show('')
   }, [loc])
+  useEffect(() => {
+    function help(e: KeyboardEvent) {
+      if (e.key !== '?' || typing(e) || document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      nav('/help')
+    }
+    window.addEventListener('keydown', help)
+    return () => window.removeEventListener('keydown', help)
+  }, [nav])
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [loc.pathname])
@@ -881,6 +934,7 @@ function Frame() {
                 <TlpChip value={user.clearance} />
               </div>
               <Theme />
+              <Link to="/help">Help and shortcuts</Link>
               <Link to="/settings?tab=account">Change password</Link>
               <Action
                 doIt={async () => {
@@ -963,12 +1017,14 @@ function Frame() {
           {reviewer && <Route path="/activity" element={<Activity />} />}
           <Route path="/versions/:id/report" element={<ReportBuilder />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/help" element={<Help />} />
           <Route
             path="*"
             element={<ProblemNote error={failure('There is nothing here, or it is not yours to open')} />}
           />
         </Routes>
       </main>
+      {write && params.new === 'identifier' && <AddToProfile />}
       {write && ['actor', 'group'].includes(params.new) && (
         <CreateProfile kind={params.new === 'actor' ? 'INDIVIDUAL' : 'GROUP'} />
       )}

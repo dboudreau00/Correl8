@@ -8,6 +8,7 @@ read by somebody who may open both.
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 
 from correl8 import access, claims, ledger
 from correl8.accounts import User
@@ -112,16 +113,20 @@ def brief(conn: Conn, user: User, ids) -> dict:
 
 
 def network(conn: Conn, user: User, profile_id, depth: int = 1) -> dict:
-    """The ties around a profile, `depth` steps out, and those among the profiles that turn up."""
+    """The ties around a profile, `depth` steps out, and those among the profiles that turn up, with what was paid between them and
+    the identifiers two of them hold. Ties are statements with a claim. The other two are worked out, and only say where to look."""
+    from correl8 import payments
     centre = access.open_profile(conn, user, profile_id)
     if depth not in (1, 2):
         raise invalid("The network goes one or two steps out.")
     reached, rows = {centre["id"]}, {}
+    money, others = [], {}
     for _ in range(depth):
+        money, others = payments.links(conn, user, reached)
         found = all_rows(conn, SEEN + " AND (r.source_id = ANY(%(ids)s) OR r.target_id = ANY(%(ids)s)) ORDER BY r.created_at LIMIT %(most)s",
                          access.params(user, ids=list(reached), most=EDGES))
         rows |= {r["id"]: r for r in found}
-        reached |= {i for r in found for i in (r["source_id"], r["target_id"]) if i}
+        reached |= {i for r in found for i in (r["source_id"], r["target_id"]) if i} | {uuid.UUID(n["id"]) for n in others.values() if n["profiled"]}
     rows |= {r["id"]: r for r in all_rows(
         conn, SEEN + " AND r.source_id = ANY(%(ids)s) AND r.target_id = ANY(%(ids)s) ORDER BY r.created_at LIMIT %(most)s",
         access.params(user, ids=list(reached), most=EDGES))}
@@ -138,10 +143,15 @@ def network(conn: Conn, user: User, profile_id, depth: int = 1) -> dict:
             nodes.setdefault(key, {"id": key, "name": _name(r, end), "kind": r[f"{end}_kind"],
                                    "profiled": r[f"{end}_id"] is not None, "centre": False})
             ends.append(key)
-        edges.append({"id": r["id"], "source": ends[0], "target": ends[1], "label": RELATIONSHIPS[r["type"]]["label"],
+        edges.append({"id": r["id"], "kind": "TIE", "source": ends[0], "target": ends[1], "label": RELATIONSHIPS[r["type"]]["label"],
                       "sign": r["sign"], "suggested": r["suggested"], "confidence": r["confidence"],
                       "from": r["valid_from"], "to": r["valid_to"]})
     clusters = _clusters(str(centre["id"]), edges)
+    money += [e for e in payments.links(conn, user, reached)[0] if e["id"] not in {m["id"] for m in money} and {e["source"], e["target"]} <= {*nodes, *others}]
+    for e in money:
+        for key in (e["source"], e["target"]):
+            nodes.setdefault(key, others.get(key) and others[key] | {"centre": False})
+    edges += money
     ledger.record(conn, user, "NETWORK_VIEWED", "profile", centre["id"], centre["id"], depth=depth, ties=len(edges))
     return {"nodes": list(nodes.values()), "edges": edges, "clusters": clusters}
 

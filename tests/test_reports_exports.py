@@ -237,7 +237,8 @@ def test_the_evidence_pack_checks_itself(tx, tmp_path):
     with zipfile.ZipFile(io.BytesIO(fetch(u, order(u, v, "EVIDENCE_PACK")))) as z:
         names = z.namelist()
         z.extractall(tmp_path)
-    assert set(names) == {"exhibits/E1.txt", "exhibits/E2.txt", "register.csv", "custody.csv", "manifest.json", "README.txt", "verify.py", "SHA256SUMS"}
+    assert set(names) == {"exhibits/E1.txt", "exhibits/E2.txt", "register.csv", "custody.csv", "manifest.json", "README.txt", "verify.py", "SHA256SUMS",
+                          "manifest.sig", "signing-key.pub"}
     held = [e for e in json.loads((tmp_path / "manifest.json").read_text())["exhibits"] if e["held_back"]]
     assert len(held) == 1 and held[0]["sha256"] == hashlib.sha256(b"rows of strangers").hexdigest()
     register = (tmp_path / "register.csv").read_text("utf-8-sig")

@@ -92,7 +92,8 @@ def snapshot(conn: Conn, user: User, p: dict, purpose: str, *, include_identity:
         "format": 1, "purpose": purpose, "include_identity": include_identity and not working,
         "policy": {"version": edition["version"], "sha256": edition["sha256"]},
         "profile": {**{k: p[k] for k in ("id", "kind", "display_name", "classification", "status", "summary", "subject_basis", "roles",
-                                         "languages", "tags", "first_seen", "last_seen", "created_at", "accounts_reviewed_at")},
+                                         "languages", "tags", "first_seen", "last_seen", "created_at", "accounts_reviewed_at",
+                                         "case_reference", "legal_basis", "officer_in_case")},
                     "owner": value(conn, "SELECT name FROM app_user WHERE id = %s", (p["owner_id"],)),
                     "name_shared": value(conn, f"SELECT {_SHARED} FROM profile p WHERE p.id = %(id)s", access.params(user, id=pid))},
         "aliases": [r["value"] for r in all_rows(conn, "SELECT value FROM alias WHERE profile_id = %s ORDER BY created_at, value", (pid,))],
@@ -100,6 +101,7 @@ def snapshot(conn: Conn, user: User, p: dict, purpose: str, *, include_identity:
         "accounts": _accounts(conn, p, top, wanted),
         "relationships": _relationships(conn, user, p, {c["id"] for c in frozen}, top),
         "events": _events(conn, user, pid, top, wanted),
+        "payments": _payments(conn, user, p, top, wanted),
         **_style(conn, user, pid),
         "indicators": [] if "BEHAVIOUR" in without else _indicators(conn, pid, wanted),
         "motivations": [] if "IDEOLOGY" in without else all_rows(
@@ -143,8 +145,15 @@ def _accounts(conn: Conn, p: dict, top: str, wanted: set) -> list[dict]:
                     {"id": p["id"], "c": p["classification"], "top": top})
     wanted |= {r["item_id"] for r in rows if r["item_state"] in _ACCEPTED}
     return [{**{k: r[k] for k in ("id", "type", "platform", "value", "norm", "strong", "control", "first_seen", "last_seen", "note",
-                                  "classification")},
+                                  "held_by", "holder", "cluster", "classification")},
              "type_label": views.type_label(r["type"]), "item_id": r["item_id"] if r["item_state"] in _ACCEPTED else None} for r in rows]
+
+
+def _payments(conn: Conn, user: User, p: dict, top: str, wanted: set) -> list[dict]:
+    from correl8 import payments
+    rows, rests_on = payments.frozen(conn, user, p, top, lambda ids: _nameable(conn, user, ids))
+    wanted |= rests_on
+    return rows
 
 
 def _against(conn: Conn, claim_ids) -> dict:
@@ -198,7 +207,7 @@ def _events(conn: Conn, user: User, pid, top: str, wanted: set) -> list[dict]:
         items.setdefault(r["event_id"], []).append(r["id"])
     wanted |= {i for found in items.values() for i in found}
     return [{**{k: e[k] for k in ("id", "title", "kind", "starts_on", "ends_on", "precision", "summary", "location", "classification",
-                                  "confidence", "reliability", "credibility", "rationale")},
+                                  "confidence", "reliability", "credibility", "rationale", "starts_time", "ends_time", "utc_offset")},
              "items": items.get(e["id"], []),
              "others": [{"id": None, "name": x["name"], "part": x["part"]} if x["profile_id"] is None else
                         {"id": x["profile_id"], "name": known[x["profile_id"]]["display_name"], "part": x["part"],
@@ -254,6 +263,7 @@ def _exhibit_rows(conn: Conn, pid, top: str, where: str, params: tuple, more: st
     """Accepted items of a profile as a register lists them."""
     return all_rows(conn, f"""SELECT i.id, i.title, i.kind, i.state, i.source_url, i.acquisition, i.provenance_class, i.authority, i.captured_at,
                                     i.occurred_at, i.sealed_at, i.relevance, i.relevance_reason, i.origin, i.classification, u.name AS sealed_by,
+                                    i.exhibit_ref, i.occurred_offset, (i.derived->>'page_captured') = 'false' AS address_only,
                                     s.locked_until, b.sha256, b.blake3, b.size, b.media_type, b.filename,
                                     coalesce(s.deleted_at, b.deleted_at) IS NOT NULL AS deleted {more}
                                FROM item i JOIN blob b ON b.id = i.blob_id LEFT JOIN blob s ON s.id = i.sealed_blob_id
@@ -347,9 +357,11 @@ def holds(conn: Conn, what: str, id_, content: dict) -> None:
     conn.execute(f"INSERT INTO {what}_holds SELECT DISTINCT %s::uuid, id FROM labelled WHERE id = ANY(%s::uuid[])", (id_, list(labels_in(content))))
 
 
-def submit(conn: Conn, user: User, profile_id, *, purpose: str, include_identity: bool = False, overrides=()) -> dict:
+def submit(conn: Conn, user: User, profile_id, *, purpose: str, include_identity: bool = False, overrides=(),
+           request_review: bool = False) -> dict:
     """Freeze the profile as a numbered version. Refused with what is missing. Call it inside `gates.remembering`, so a
-    file that stopped matching stays marked. `overrides` are {gate, reason}."""
+    file that stopped matching stays marked. `overrides` are {gate, reason}. `request_review` has somebody else look at it where the
+    rules do not ask for that."""
     if purpose not in ("ACTOR", "ATTRIBUTION"):
         raise invalid("Submit a version as an actor profile or as an attribution report.")
     p = access.open_profile(conn, user, profile_id, write=True)
@@ -357,6 +369,8 @@ def submit(conn: Conn, user: User, profile_id, *, purpose: str, include_identity
         access.need_section(user, "IDENTITY")
     found = gates.evaluate(conn, p["id"], purpose, user=user, include_identity=include_identity)
     given = _overrides(found, overrides)
+    if request_review and "reviewed" in given:
+        raise invalid("Ask for a second reviewer, or say why you go without one. Not both.")
     missing = [f"{g['label']}: {g['detail']}" for g in found if not g["ok"] and g["key"] not in given and g["key"] != "reviewed"]
     if missing:
         raise conflict("This profile is not ready to submit.", missing)
@@ -369,14 +383,15 @@ def submit(conn: Conn, user: User, profile_id, *, purpose: str, include_identity
     content["stix_gates"] = gates.evaluate(conn, p["id"], "STIX")
     checked = gates.rehash(conn, [e["id"] for e in content["exhibits"]])
     content["files_checked"] = len(checked)
-    needs_review = any(g["key"] == "reviewed" for g in found) and "reviewed" not in given
+    needs_review = request_review or any(g["key"] == "reviewed" for g in found) and "reviewed" not in given
     v = _insert(conn, user, p, content, names_person=include_identity, needs_review=needs_review)
     for gate, reason in given.items():
         conn.execute("INSERT INTO gate_override (version_id, gate, reason, created_by) VALUES (%s, %s, %s, %s)", (v["id"], gate, reason, user.id))
     conn.execute("UPDATE profile SET work_state = %s, updated_at = now() WHERE id = %s", ("IN_REVIEW" if needs_review else "COMPLETE", p["id"]))
     gates.rehashed(conn, user, checked)
     ledger.record(conn, user, "VERSION_SUBMITTED", "version", v["id"], p["id"], number=v["number"], purpose=purpose,
-                  sha256=bytes(v["content_sha256"]).hex(), names_person=include_identity, overrides=given, files_checked=content["files_checked"])
+                  sha256=bytes(v["content_sha256"]).hex(), names_person=include_identity, overrides=given, files_checked=content["files_checked"],
+                  review_requested=request_review)
     return shaped(conn, user, [load(conn, v["id"])])[0]
 
 
@@ -544,7 +559,7 @@ def open_version(conn: Conn, user: User, version_id) -> dict:
     return v
 
 
-_EVENT = ("title", "kind", "starts_on", "ends_on", "precision", "summary", "location")
+_EVENT = ("title", "kind", "starts_on", "ends_on", "precision", "summary", "location", "starts_time", "ends_time", "utc_offset")
 _TIE = ("type", "role", "sign", "valid_from", "valid_to")
 
 
@@ -564,7 +579,7 @@ def _claims_moved(conn: Conn, pid: str, frozen: list[dict]) -> int:
     def moved(c: dict) -> bool:
         live = now.get(c["id"])
         if live is None or live["withdrawn_at"] or str(live["profile_id"]) != pid or _lower(live, c) \
-                or any(live[k] != c[k] for k in ("label", "value", "stance")):
+                or any(live[k] != c[k] for k in ("label", "value", "stance")) or live["techniques"] != c.get("techniques", []):
             return True
         then = {role: {i["id"] for i in c["items"] if i["role"] == role} for role in ("SUPPORTS", "CONTRADICTS")}
         against = support[c["id"]]["CONTRADICTS"]
@@ -616,7 +631,8 @@ def _events_moved(conn: Conn, pid: str, frozen: list[dict]) -> int:
 
     def moved(e: dict) -> bool:
         live = now.get(e["id"])
-        if live is None or live["removed_at"] or _lower(live, e) or any(plain(live[k]) != e[k] for k in _EVENT):
+        # A version from before times of day holds none, and says of them what an event without one says.
+        if live is None or live["removed_at"] or _lower(live, e) or any(plain(live[k]) != e.get(k) for k in _EVENT):
             return True
         there = {(i, None if i else name, part) for i, name, part in people[e["id"]]}
         return not {(pid, None, e["part"])} | {(x["id"], None if x["id"] else x["name"], x["part"]) for x in e["others"] if "id" in x} <= there
@@ -668,6 +684,7 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
     """Why a version may no longer be approved or made into anything, in words without naming what changed. Empty when what it
     says is still what the live rows say: the same claims about the same subject, as sure, on evidence that is still
     accepted, and under no stricter label. Where only some readers may know that there is anything, it is not counted."""
+    from correl8 import payments
     pid = str(v["profile_id"])
     exhibits, drawn = [e["id"] for e in content["exhibits"]], [d["id"] for k in ("fingerprints", "comparisons") for x in content[k] for d in x.get("drawn_from", [])]
     standing = {str(r["id"]) for r in all_rows(conn, "SELECT id FROM item WHERE id = ANY(%s::uuid[]) AND profile_id = %s AND state = ANY(%s)",
@@ -676,6 +693,8 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
                                                  (drawn, exhibits, list(_ACCEPTED)))
     held = {str(r["id"]): r["control"] for r in all_rows(conn, "SELECT id, control FROM account WHERE id = ANY(%s::uuid[]) AND profile_id = %s",
                                                          ([a["id"] for a in content["accounts"]], pid))}
+    whose = {str(r["id"]): (r["held_by"], r["holder"]) for r in all_rows(conn, "SELECT id, held_by, holder FROM account WHERE id = ANY(%s::uuid[])", (list(held),))}
+    others = sum(a["id"] in whose and whose[a["id"]] != (a.get("held_by", "ACTOR"), a.get("holder", "")) for a in content["accounts"])
     names = {r["value"] for r in all_rows(conn, "SELECT value FROM alias WHERE profile_id = %s", (pid,))}
     lost = sum(a["id"] not in held or _CONTROL.index(held[a["id"]]) < _CONTROL.index(a["control"]) for a in content["accounts"]) \
         + len(set(content["aliases"]) - names)
@@ -683,7 +702,9 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
                  ([r["id"] for r in content["rejected"]], pid))
     then = labels_in(content)
     raised = sum(then[i] is not None and TLP.index(now) > TLP.index(then[i]) for i, now in labels_now(conn, then).items())
+    paid = content.get("payments", [])
     named = {x["id"] for x in [r["other"] for r in content["relationships"]] + [c["other"] for c in content["comparisons"]] +
+             [o for p in paid for o in [p["recorded_on"], *(o for side in ("sender", "receiver") if p[side] for o in p[side]["profiles"])] if o] +
              [o for e in content["events"] for o in e["others"] if "id" in o] if x["id"]}
     closed = value(conn, "SELECT count(*) FROM profile WHERE id = ANY(%s::uuid[]) AND visibility <> 'TEAM'", (list(named),))
     return [f"{n} of its {what} since." for n, what in (
@@ -692,6 +713,8 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
         (_ties_moved(conn, v, content["relationships"]), "ties were changed, lowered, contradicted or removed"),
         (_events_moved(conn, pid, content["events"]), "events were changed, lowered or removed"),
         (lost, "accounts or aliases were removed, moved to another profile or given a weaker control"),
+        (others, "identifiers turned out to belong to somebody else than it says"),
+        (payments.moved(conn, pid, paid), "payments were changed, removed or left without accepted evidence, or have another holder"),
         (raised, "parts were given a stricter label"),
         (closed, "related profiles were closed to most people")) if n] + [f"{what} since." for changed, what in (
             (_explanations_moved(conn, pid, content["hypotheses"]), "The explanations considered were changed, rejected, removed or contradicted"),
@@ -700,11 +723,56 @@ def outdated(conn: Conn, v: dict, content: dict) -> list[str]:
             (_subject_moved(conn, pid, content), "The name, status, summary or another statement about the subject itself was changed")) if changed]
 
 
+def _as_frozen(conn: Conn, rows: list[dict]) -> dict[str, dict]:
+    """{claim: the live row}, for those of these frozen claims, graded and reviewed by nobody, that still are what the version holds:
+    the same words and grade, resting on the same evidence."""
+    frozen = {c["id"]: c for c in rows if c["confidence"] and not c["second_review"]}
+    live = all_rows(conn, """SELECT c.id, c.label, c.value, c.stance, c.confidence, c.reliability, c.credibility, c.basis, c.graded_at,
+                                    c.graded_by, c.contradiction_note, c.second_review_by, u.name AS reviewer,
+                                    ARRAY(SELECT ci.role || ci.item_id::text FROM claim_item ci JOIN item i ON i.id = ci.item_id
+                                           WHERE ci.claim_id = c.id AND i.state = ANY(%s)) AS support
+                               FROM claim c LEFT JOIN app_user u ON u.id = c.second_review_by
+                              WHERE c.id = ANY(%s::uuid[]) AND c.withdrawn_at IS NULL""", (list(_ACCEPTED), list(frozen)))
+    same = ("label", "value", "stance", "confidence", "reliability", "credibility", "basis", "graded_at", "contradiction_note")
+    return {k: r for r in live for k in (str(r["id"]),)
+            if all(plain(r[f]) == frozen[k][f] for f in same) and set(r["support"]) == {i["role"] + i["id"] for i in frozen[k]["items"]}}
+
+
+def reviewed_since(conn: Conn, content: dict) -> dict[str, dict]:
+    """{claim: who reviewed it}, for claims that nobody else had looked at when the version was frozen and somebody has since. A review
+    of a claim that has changed is about other words, so it is not counted."""
+    return {k: {"id": str(r["second_review_by"]), "name": r["reviewer"]} for k, r in _as_frozen(conn, content["claims"]).items()
+            if r["second_review_by"]}
+
+
+def with_reviews(conn: Conn, content: dict) -> dict:
+    """The content as a report prints it: with the reviews its claims were given since."""
+    since = reviewed_since(conn, content)
+    return content | {"claims": [c | {"second_review": since[c["id"]]} if c["id"] in since else c for c in content["claims"]]}
+
+
+def _unreviewed(conn: Conn, user: User, content: dict, seen: dict) -> list[dict]:
+    """The graded claims, of those {id: as this reader sees it} in `seen`, that approving the version says nothing about: nobody but
+    their author has looked at them. Those that name somebody come first, then the key judgements."""
+    rows = [c for c in content["claims"] if c["id"] in seen and c["confidence"] and not c["second_review"]]
+    now = _as_frozen(conn, rows)
+
+    def why(c: dict) -> str:
+        live = now.get(c["id"])
+        if live is None:
+            return "It changed after this version was submitted. Submit a new version to have a review of it printed."
+        if live["graded_by"] == user.id:
+            return "A claim is reviewed by somebody who did not grade it."
+        return "" if user.role in ("REVIEWER", "ADMIN") else "Reviewing needs the reviewer role."
+    rows.sort(key=lambda c: (c["section"] != "IDENTITY", not c["key_judgement"]))
+    return [{k: seen[c["id"]][k] for k in ("id", "label", "value", "section")} | {"allowed": not said, "why": said} for c in rows for said in (why(c),)]
+
+
 def detail(conn: Conn, user: User, version_id) -> dict:
     """VersionDetail. What the reader may not open is named by section or counted, and nothing more."""
     from correl8 import reports
     v = open_version(conn, user, version_id)
-    content = content_of(conn, v)
+    content = with_reviews(conn, content_of(conn, v))
     level, now = TLP.index(user.clearance), labels_now(conn, labels_in(content["claims"]))
     above_me = lambda x: TLP.index(access.strictest(x["classification"], now.get(x["id"], "CLEAR"))) > level  # noqa: E731
     shut = [s for s in v["sections"] if s in access.RESTRICTED and s not in user.sections]
@@ -727,7 +795,8 @@ def detail(conn: Conn, user: User, version_id) -> dict:
     return shaped(conn, user, [v])[0] | {
         "claims": seen, "gates": [g | ({"ok": True, "detail": ""} if g["key"] == "reviewed" and done else {}) for g in content["gates"]],
         "sections": [s for s in v["sections"] if s not in shut], "withheld": withheld,
-        "can_report": reports.possible(conn, user, v, content)}
+        "can_report": (offered := reports.possible(conn, user, v, content)), "cannot_report": reports.refused(v, content, offered),
+        "unreviewed": _unreviewed(conn, user, content, {c["id"]: c for c in seen}) if v["state"] in ("IN_REVIEW", "COMPLETE") else []}
 
 
 # -- reviewing ------------------------------------------------------------------------------------------------

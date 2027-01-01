@@ -41,9 +41,10 @@ import { useIntake } from './Intake'
 import { bad, branded, EvidenceTab, excerpt, hashError, Tray } from './Items'
 import { BrandingCard, BrandingTab } from './Branding'
 import { Claims } from './Claims'
-import { Gates, later, notAssessed, ReportActions, ProfileReports, Submit } from './Reports'
+import { Gates, later, notAssessed, ReportActions, ProfileReports, Submit, tabOf } from './Reports'
 import { Groups } from './Groups'
 import { Writing, Behaviour, Ideology, Attribution } from './Analysis'
+import { AccountTools, Money, typed, Whose } from './Money'
 type Props = { a: T.ProfilePage }
 function ledgerSummary(d: T.LedgerRow['detail']) {
   const words = (value: unknown) =>
@@ -120,7 +121,7 @@ export function Ledger({ path, profile }: { path: string; profile?: T.ProfilePag
             look="ledger"
             cols={['Time (UTC)', 'User', 'Action', ...(profile ? [] : ['Profile']), 'Details']}
             rows={rows.map((l) => [
-              l.at.slice(0, 16).replace('T', ' '),
+              l.at.slice(0, 19).replace('T', ' '),
               l.actor,
               l.label,
               ...(profile ? [] : [l.profile && <ProfileLink p={l.profile} />]),
@@ -137,7 +138,10 @@ export function Ledger({ path, profile }: { path: string; profile?: T.ProfilePag
 function Timeline({ a }: Props) {
   const [kind, pick] = useState(''),
     { label } = useSession(),
-    links = new Map(a.items.filter((i) => i.kind === 'LINK').map((i) => [i.id, excerpt(i)]))
+    links = new Map(a.items.filter((i) => i.kind === 'LINK').map((i) => [i.id, excerpt(i)])),
+    // Material dated to a day has no time of day: the hour its date is kept at was never said by anybody.
+    days = new Set(a.items.filter((i) => i.occurred_at && i.occurred_offset === null).map((i) => i.id)),
+    timed = (r: T.TimelineEntry) => r.precision === 'time' && !(r.ref.type === 'item' && days.has(r.ref.id))
   return (
     <div className="stack">
       <label className="narrow">
@@ -157,12 +161,14 @@ function Timeline({ a }: Props) {
                   <article className={'line entry ' + (r.suggested ? 'suggested' : '')} key={i}>
                     <time>
                       {date(r.at)}
-                      {r.precision === 'time' && ' ' + r.at.slice(11, 16)}
+                      {timed(r) && ' ' + r.at.slice(11, 16)}
                     </time>
                     <div>
                       <div className="row">
                         <small>{label('timeline', r.kind)}</small>
-                        {r.suggested && <small>Suggested</small>}
+                        {r.suggested && (
+                          <small>{r.kind === 'PAYMENT' ? 'Does not count yet' : 'Suggested'}</small>
+                        )}
                         {r.ref.type === 'item' ? (
                           <ItemLink i={{ id: r.ref.id, title: r.title }} />
                         ) : r.ref.type === 'event' ? (
@@ -195,7 +201,8 @@ function Timeline({ a }: Props) {
   )
 }
 function AddAccount({ a, step }: Props & { step?: string }) {
-  const { meta } = useSession()
+  const { meta } = useSession(),
+    [type, choose] = useState('')
   return (
     a.profile.can_write && (
       <Popup title="Add identifier" label="Add" step={step}>
@@ -203,11 +210,11 @@ function AddAccount({ a, step }: Props & { step?: string }) {
           <Form
             label="Add identifier"
             done={close}
-            save={(v) => request('/profiles/' + a.profile.id + '/accounts', filled(v))}
+            save={(v) => request('/profiles/' + a.profile.id + '/accounts', filled(typed(v)))}
           >
             <label>
               Type
-              <select name="type" required>
+              <select name="type" required value={type} onChange={(e) => choose(e.target.value)}>
                 <option value="">Choose type</option>
                 {meta.identifier_types.map((t) => (
                   <option key={t.key} value={t.key}>
@@ -216,10 +223,17 @@ function AddAccount({ a, step }: Props & { step?: string }) {
                 ))}
               </select>
             </label>
+            {type === 'WALLET' && (
+              <label>
+                Chain
+                <input required name="chain" maxLength={30} pattern="[^\s\d_:][^:]*" placeholder="Cardano" />
+              </label>
+            )}
             <label>
               Value
               <input required name="value" className="mono" />
             </label>
+            <Whose />
             <label>
               Platform
               <input name="platform" />
@@ -230,7 +244,7 @@ function AddAccount({ a, step }: Props & { step?: string }) {
     )
   )
 }
-function EditAccount({ x }: { x: T.Account }) {
+function EditAccount({ x, clusters }: { x: T.Account; clusters: string[] }) {
   const path = '/accounts/' + x.id
   return (
     <>
@@ -252,7 +266,17 @@ function EditAccount({ x }: { x: T.Account }) {
               Platform
               <input name="platform" defaultValue={x.platform} />
             </label>
-            <Choice group="control" title="Whose is it?" initial={x.control} />
+            <Whose initial={x} />
+            <Choice group="control" title="How is that known?" initial={x.control} />
+            <label>
+              Cluster
+              <input name="cluster" defaultValue={x.cluster} maxLength={80} list={'clusters ' + x.id} />
+              <datalist id={'clusters ' + x.id}>
+                {clusters.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </label>
             <div className="grid">
               <label>
                 First seen
@@ -319,9 +343,14 @@ function Names({ a }: Props) {
     </Panel>
   )
 }
+const shelves = ['Strong identifiers', 'Weak identifiers', 'Belonging to others']
+const shelf = (x: T.Account) => (x.held_by !== 'ACTOR' ? 2 : x.strong ? 0 : 1)
 function Accounts({ a }: Props) {
   const p = a.profile,
-    { label } = useSession()
+    { label } = useSession(),
+    [cluster, pick] = useState(''),
+    clusters = [...new Set(a.accounts.map((x) => x.cluster).filter(Boolean))].sort(),
+    shown = a.accounts.filter((x) => !cluster || x.cluster === cluster)
   return (
     <div className="stack">
       <div className="row">
@@ -337,18 +366,19 @@ function Accounts({ a }: Props) {
           {p.accounts_reviewed_at ? 'Reviewed ' + date(p.accounts_reviewed_at) : 'Not reviewed yet'}
         </small>
       </div>
-      {[true, false].map((strong) => (
-        <Panel
-          title={strong ? 'Strong identifiers' : 'Weak identifiers'}
-          key={String(strong)}
-          action={strong && <AddAccount a={a} step="primary_identifier" />}
-        >
-          {a.accounts
-            .filter((x) => x.strong === strong)
+      <AccountTools a={a} shown={shown} clusters={clusters} cluster={cluster} pick={pick} />
+      {shelves.map((title, n) => (
+        <Panel title={title} key={title} action={n === 0 && <AddAccount a={a} step="primary_identifier" />}>
+          {shown
+            .filter((x) => shelf(x) === n)
             .map((x) => (
               <div className="line" key={x.id}>
                 <div className="grow">
-                  <small>{[x.platform, label('control', x.control)].filter(Boolean).join(' · ')}</small>
+                  <small>
+                    {[x.platform, label('control', x.control), x.cluster && 'Cluster ' + x.cluster]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </small>
                   <Identifier a={x} />
                   {(x.first_seen || x.last_seen) && (
                     <small>
@@ -363,10 +393,10 @@ function Accounts({ a }: Props) {
                     </div>
                   ))}
                 </div>
-                {p.can_write && <EditAccount x={x} />}
+                {p.can_write && <EditAccount x={x} clusters={clusters} />}
               </div>
             ))}
-          {!a.accounts.some((x) => x.strong === strong) && <Empty>No identifiers</Empty>}
+          {!shown.some((x) => shelf(x) === n) && <Empty>No identifiers</Empty>}
         </Panel>
       ))}
       <Names a={a} />
@@ -379,6 +409,25 @@ function Side({ a }: Props) {
     root = '/profiles/' + p.id
   return (
     <div className="stack">
+      {(p.case_reference || p.officer_in_case || p.legal_basis) && (
+        <Panel title="Case file">
+          {(
+            [
+              ['Case reference', p.case_reference],
+              ['Officer in the case', p.officer_in_case],
+              ['Legal basis', p.legal_basis],
+            ] as const
+          ).map(
+            ([name, said]) =>
+              said && (
+                <div className="line" key={name}>
+                  <small>{name}</small>
+                  <span>{said}</span>
+                </div>
+              ),
+          )}
+        </Panel>
+      )}
       <BrandingCard a={a} />
       <Panel title="Identifiers" action={<AddAccount a={a} />}>
         {a.accounts.length ? (
@@ -572,6 +621,20 @@ function Edit({ a }: Props) {
             <textarea name="subject_basis" minLength={10} required defaultValue={p.subject_basis} />
           </label>
           <div className="grid">
+            <label>
+              Case reference
+              <input name="case_reference" defaultValue={p.case_reference} maxLength={200} />
+            </label>
+            <label>
+              Officer in the case
+              <input name="officer_in_case" defaultValue={p.officer_in_case} maxLength={200} />
+            </label>
+          </div>
+          <label>
+            Legal basis
+            <input name="legal_basis" defaultValue={p.legal_basis} maxLength={2000} />
+          </label>
+          <div className="grid">
             <Choice group="status" title="Status" initial={p.status} />
             <Choice group="classification" title="Classification" initial={p.classification} />
             {(['roles', 'languages', 'tags'] as const).map((k) => (
@@ -712,7 +775,7 @@ function Completion({ a }: Props) {
   function jump(g: T.Gate) {
     change({
       ...left,
-      tab: g.tab,
+      tab: tabOf(g),
       tray: '',
       state: g.key === 'sealed_exhibit' ? 'LINKED' : g.key === 'exhibits_verified' ? 'ALL' : '',
     })
@@ -827,6 +890,7 @@ function Workspace({ a }: Props) {
     timeline: 'Timeline',
     evidence: 'Evidence ' + a.items.length,
     accounts: 'Accounts ' + a.accounts.length,
+    money: 'Money ' + a.payments.length,
     groups: 'Groups ' + a.relationships.length,
     writing: 'Writing',
     behaviour: 'Behaviour',
@@ -839,6 +903,7 @@ function Workspace({ a }: Props) {
     overview: <Overview a={a} />,
     branding: <BrandingTab a={a} />,
     accounts: <Accounts a={a} />,
+    money: <Money a={a} />,
     timeline: <Timeline a={a} />,
     evidence: <EvidenceTab a={a} />,
     history: (

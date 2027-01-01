@@ -23,6 +23,7 @@ import {
   problemOf,
   ProfileSelect,
   reasons,
+  refang,
   refresh,
   request,
   short,
@@ -32,7 +33,8 @@ import {
   useSession,
   Why,
 } from './core'
-import { Blocked, brandKinds, guess, needDeclaration, noon } from './Items'
+import { Blocked, brandKinds, guess, needDeclaration } from './Items'
+import { occurred, offsetField } from './Kept'
 import { CreateProfile } from './Registry'
 type Kind = T.ItemKind | T.BrandingKind | ''
 type Entry = {
@@ -45,10 +47,13 @@ type Entry = {
   kind: Kind
   shape?: T.BrandingKind // what a picture would be as branding, by its shape
   date: string
+  time: string // of day, when it is known, and the clock it was read on
+  offset: string
   origin: string
   authority: string
   password: string
   written: boolean
+  many: boolean // a box that takes one address on each line
   open: boolean // what is rarely filled in is in view
   force: boolean
   step: '' | 'Sending...' | 'Reading...' | 'Saved'
@@ -72,9 +77,6 @@ const isPicture = (f: File) =>
   f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(f.name)
 const isBranding = (k: Kind): k is T.BrandingKind => brandKinds.some((b) => b === k)
 const count = (n: number, one: string) => n + ' ' + one + (n === 1 ? '' : 's')
-// Copied out of a report, an address is often made harmless first.
-const refang = (s: string) =>
-  /^hxxps?:/i.test(s) ? s.replace(/^hxxp/i, 'http').replaceAll('[.]', '.').replaceAll('[:]', ':') : s
 const entry = (x: Partial<Entry> & Pick<Entry, 'what'>): Entry => ({
   key: ++last,
   title: '',
@@ -82,15 +84,29 @@ const entry = (x: Partial<Entry> & Pick<Entry, 'what'>): Entry => ({
   note: '',
   kind: '',
   date: '',
+  time: '',
+  offset: '',
   origin: '',
   authority: '',
   password: '',
   written: false,
+  many: false,
   open: false,
   force: false,
   step: '',
   ...x,
 })
+const address = /^https?:\/\/\S+$/i
+// Each once, in the order they were given.
+const addresses = (text: string) => [
+  ...new Set(
+    text
+      .split(/\s+/)
+      .map((l) => refang(l))
+      .filter(Boolean),
+  ),
+]
+const sizeOf = (x: Entry) => (x.many ? Math.max(1, addresses(x.body).length) : 1)
 function fromFile(file: File, pasted: boolean, branding: boolean): Entry {
   const bare = branding ? file.name.replace(/\.[a-z0-9]{1,5}$/i, '') || file.name : file.name,
     // A picture from the clipboard is always called image.png, which says nothing.
@@ -114,7 +130,7 @@ function fromText(text: string): Entry[] {
     .map((l) => refang(l.trim()))
     .filter(Boolean)
   if (!lines.length) return []
-  return lines.every((l) => /^https?:\/\/\S+$/i.test(l))
+  return lines.every((l) => address.test(l))
     ? [...new Set(lines)].map((body) => entry({ what: 'link', body }))
     : [entry({ what: 'text', body: text })]
 }
@@ -281,7 +297,7 @@ function Row({
     set = (change: Change) => patch(x.key, change),
     picture = !!x.file && isPicture(x.file),
     sourced = x.kind === 'CHAT' || x.kind === 'DUMP',
-    name = x.file?.name ?? (x.what === 'link' ? 'Link' : 'Text'),
+    name = x.file?.name ?? (x.what === 'link' ? (x.many ? 'Links' : 'Link') : 'Text'),
     called = x.title || x.body.trim().split('\n')[0].slice(0, 80) || name
   return (
     <li>
@@ -300,8 +316,32 @@ function Row({
             <textarea required value={x.body} onChange={(e) => set({ body: e.target.value })} />
           </label>
         )}
-        <div className={'grid' + (x.file ? ' thirds' : x.what === 'link' ? ' address' : '')}>
-          {x.what === 'link' && (
+        <div className={'grid' + (x.what === 'link' ? ' address' : '')}>
+          {x.many && (
+            <label className="addresses">
+              Addresses, one per line
+              <textarea
+                required
+                className="mono"
+                rows={Math.min(10, Math.max(3, x.body.split('\n').length + 1))}
+                value={x.body}
+                spellCheck={false}
+                placeholder="https://"
+                onChange={(e) => {
+                  const body = e.target.value
+                      .split('\n')
+                      .map((l) => refang(l))
+                      .join('\n'),
+                    wrong = addresses(body).find((l) => !address.test(l))
+                  e.target.setCustomValidity(
+                    wrong ? 'This is not an address that starts with http:// or https://: ' + wrong : '',
+                  )
+                  set({ body })
+                }}
+              />
+            </label>
+          )}
+          {x.what === 'link' && !x.many && (
             <label>
               Address
               <input
@@ -313,15 +353,17 @@ function Row({
               />
             </label>
           )}
-          <label>
-            Title
-            <input
-              maxLength={300}
-              value={x.title}
-              placeholder={x.what === 'text' ? 'The first line' : undefined}
-              onChange={(e) => set({ title: e.target.value })}
-            />
-          </label>
+          {sizeOf(x) === 1 && (
+            <label>
+              Title
+              <input
+                maxLength={300}
+                value={x.title}
+                placeholder={x.what === 'text' ? 'The first line' : undefined}
+                onChange={(e) => set({ title: e.target.value })}
+              />
+            </label>
+          )}
           {x.file && (
             <label>
               Kind
@@ -343,13 +385,33 @@ function Row({
               </select>
             </label>
           )}
-          {x.what !== 'link' && (
+        </div>
+        {x.what !== 'link' && (
+          <div className="grid times">
             <label>
               Date of the material
-              <input type="date" value={x.date} onChange={(e) => set({ date: e.target.value })} />
+              <input
+                type="date"
+                required={!!x.time}
+                value={x.date}
+                onChange={(e) => set({ date: e.target.value })}
+              />
             </label>
-          )}
-        </div>
+            <label>
+              Time of day
+              <input
+                type="time"
+                required={!!x.offset.trim()}
+                value={x.time}
+                onChange={(e) => set({ time: e.target.value })}
+              />
+            </label>
+            <label>
+              UTC offset
+              <input {...offsetField} value={x.offset} onChange={(e) => set({ offset: e.target.value })} />
+            </label>
+          </div>
+        )}
         {sourced && (
           <div className="grid">
             <label>
@@ -384,11 +446,7 @@ function Row({
         )}
         {x.what === 'text' && (
           <label>
-            <input
-              type="checkbox"
-              checked={x.written}
-              onChange={(e) => set({ written: e.target.checked })}
-            />
+            <input type="checkbox" checked={x.written} onChange={(e) => set({ written: e.target.checked })} />
             Written by this actor
           </label>
         )}
@@ -415,7 +473,7 @@ function Row({
         ) : null}
         {x.open && (
           <label>
-            {x.file ? 'Description' : 'Note'}
+            {x.file ? 'Description' : sizeOf(x) > 1 ? 'Note for each of them' : 'Note'}
             <textarea value={x.note} onChange={(e) => set({ note: e.target.value })} />
           </label>
         )}
@@ -486,11 +544,13 @@ function AddEvidence({
     (files: File[]) => (branding ? files.filter((f) => !isPicture(f)).map((f) => f.name) : []),
     [branding],
   )
-  const [list, setList] = useState(
+  const [rows, setList] = useState(
       () => ask.rows ?? read({ files: ask.files ?? [], text: ask.text ?? '', pasted: !!ask.pasted }),
     ),
     [refused, refuse] = useState(() => wrong(ask.files ?? [])),
-    [who, choose] = useState(ask.profile ?? here),
+    // Opened from an address, the dialog is there before the page knows its own profile.
+    [chosen, choose] = useState(ask.profile),
+    who = chosen ?? here,
     [making, make] = useState(false),
     [found, place] = useState(''),
     [places] = useState(() => kept<string>('found')),
@@ -529,7 +589,7 @@ function AddEvidence({
   // A conversation export says what it is in its first lines. The guess stays open to change.
   const peeked = useRef(new Set<number>())
   useEffect(() => {
-    for (const x of list) {
+    for (const x of rows) {
       if (!x.file || peeked.current.has(x.key)) continue
       peeked.current.add(x.key)
       if (x.kind === 'FILE' && /\.json$/i.test(x.file.name))
@@ -543,7 +603,7 @@ function AddEvidence({
               )
           })
     }
-  }, [list])
+  }, [rows])
   const over = useIncoming(!run && !making, take)
   // True once the server has read it. False when the person stopped waiting. Another try has it read again.
   async function reading(id: string, again: boolean) {
@@ -564,7 +624,12 @@ function AddEvidence({
     return false
   }
   async function send(x: Entry, root: string) {
-    const occurred_at = noon(x.date)
+    // A day alone, or the instant a time of day names on the clock it was read on.
+    const { occurred_at, occurred_offset } = occurred({
+      occurred: x.date,
+      occurred_time: x.time,
+      occurred_offset: x.offset.trim(),
+    })
     if (x.what === 'link')
       return request<T.ItemCard>(root + 'link', {
         ...filled({ url: x.body, title: x.title, note: x.note }),
@@ -573,6 +638,7 @@ function AddEvidence({
     if (x.what === 'text')
       return request<T.ItemCard>(root + 'text', {
         ...filled({ title: x.title, occurred_at: occurred_at ?? '', source_url: found }),
+        ...(occurred_offset !== null && { occurred_offset }),
         body: x.body,
         written_by_subject: x.written,
       })
@@ -587,6 +653,7 @@ function AddEvidence({
         title: x.title,
         description: x.note,
         occurred_at: occurred_at ?? '',
+        occurred_offset: occurred_offset === null ? '' : String(occurred_offset),
         source_url: found,
         provenance_class: sourced ? x.origin : '',
         authority: ['SEIZED', 'DISCLOSED'].includes(x.origin) && sourced ? x.authority : '',
@@ -598,6 +665,15 @@ function AddEvidence({
   }
   async function save(v: Record<string, string>) {
     if (!who) return
+    // A box of addresses becomes one row for each, so that each can succeed or fail by itself.
+    const list = rows.flatMap((x) =>
+      x.many
+        ? addresses(x.body).map((body, _, { length }) =>
+            entry({ what: 'link', body, note: x.note, title: length === 1 ? x.title : '', open: !!x.note }),
+          )
+        : [x],
+    )
+    setList(list)
     const left = new Map<number, string>(),
       done = new Set<number>()
     stop.current = false
@@ -703,8 +779,10 @@ function AddEvidence({
     // A browser lets the second Escape through, and a dialog that is gone has nothing left to show.
     if (!form.current?.closest('dialog')?.open) close([])
   }
-  const n = list.length,
-    add = (what: 'link' | 'text') => setList([...list, entry({ what, open: what === 'link' })]),
+  const list = rows,
+    n = list.reduce((sum, x) => sum + sizeOf(x), 0),
+    add = (what: 'link' | 'text') =>
+      setList([...list, entry({ what, open: what === 'link', many: what === 'link' })]),
     spent = n > 0 && list.every((x) => x.error?.existing && !x.force && !x.item),
     everyone = list.every((x) => x.judged),
     sources = list.filter((x) => x.kind === 'CHAT' || x.kind === 'DUMP'),

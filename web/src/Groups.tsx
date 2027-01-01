@@ -10,23 +10,32 @@ import {
   Data,
   date,
   Empty,
+  failure,
   filled,
   Form,
   Heading,
   Identifier,
+  keep,
+  Options,
   Panel,
   Popup,
   ProfileLink,
   ProfileSelect,
+  reasons,
   refresh,
   request,
+  short,
   StateChip,
   Table,
   TlpChip,
   urlFor,
   useAction,
   useSession,
+  type Values,
+  Why,
 } from './core'
+import { ClaimGrade } from './Claims'
+import { possible } from './Items'
 import { CreateProfile } from './Registry'
 function dates(from: string | null, to: string | null) {
   return from || to ? (from ? date(from) : 'Unknown') + ' to ' + (to ? date(to) : 'present') : 'No dates'
@@ -71,7 +80,7 @@ function Graph({ network: n }: { network: T.Network }) {
     observer.observe(svg)
     return () => observer.disconnect()
   }, [n])
-  const { points, labels, suggestions, clusters } = useMemo(
+  const { points, labels, notes, clusters, lines } = useMemo(
     () => layout(n, width, height),
     [n, width, height],
   )
@@ -81,7 +90,10 @@ function Graph({ network: n }: { network: T.Network }) {
     <span>
       {e.suggested ? 'Suggested · ' : ''}
       {e.sign < 0 ? 'Hostile · ' : ''}
-      {e.label} · {dates(e.from, e.to)} {!e.suggested && <Confidence value={e.confidence} />}
+      {e.label}
+      {(e.kind === 'TIE' || e.from) &&
+        ' · ' + (e.kind === 'PAYMENT' && e.from === e.to ? date(e.from) : dates(e.from, e.to))}{' '}
+      {e.kind === 'TIE' && !e.suggested && <Confidence value={e.confidence} />}
     </span>
   )
   const profile = (node: T.Network['nodes'][number]) =>
@@ -107,11 +119,10 @@ function Graph({ network: n }: { network: T.Network }) {
             ),
         )}
         {n.edges.map((e) => {
-          const p = points.get(e.source)!,
-            q = points.get(e.target)!,
+          const [p, q] = lines.get(e.id)!,
             x = (p.x + q.x) / 2,
             y = (p.y + q.y) / 2,
-            note = suggestions.get(e.id)
+            note = notes.get(e.id)
           return (
             <g
               key={e.id}
@@ -122,6 +133,13 @@ function Graph({ network: n }: { network: T.Network }) {
               <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke="transparent" strokeWidth="24" />
               <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} strokeDasharray={e.suggested ? '5 4' : undefined} />
               {e.sign < 0 && <path d={'M' + (x - 5) + ' ' + (y - 5) + 'l10 10m-10 0 10-10'} />}
+              {e.kind === 'PAYMENT' && (
+                <path
+                  d="M-12 -5 -4 0 -12 5"
+                  fill="none"
+                  transform={`translate(${q.x} ${q.y}) rotate(${(Math.atan2(q.y - p.y, q.x - p.x) * 180) / Math.PI}) translate(-14 0)`}
+                />
+              )}
               {note && (
                 <text
                   stroke="var(--surface)"
@@ -132,7 +150,7 @@ function Graph({ network: n }: { network: T.Network }) {
                   y={note.y + 4}
                   textAnchor="middle"
                 >
-                  Suggested
+                  {note.text}
                 </text>
               )}
             </g>
@@ -191,9 +209,8 @@ function Graph({ network: n }: { network: T.Network }) {
       <div className="row graph-key">
         <span>● Actor</span>
         <span>■ Group</span>
-        {n.edges.some((e) => e.suggested && !suggestions.has(e.id)) && (
-          <span className="suggested">Suggested</span>
-        )}
+        {n.edges.some((e) => e.kind === 'PAYMENT') && <span>→ Paid</span>}
+        {n.edges.some((e) => e.suggested && !notes.has(e.id)) && <span className="suggested">Suggested</span>}
       </div>
       <details>
         <summary>Network table</summary>
@@ -387,56 +404,40 @@ function EditTie({ r }: { r: T.Relationship }) {
     </>
   )
 }
+// What each source looks like, and which one a pasted text is most likely to be. The choice stays open to change.
+const samples: Record<string, string> = {
+  STAFF_LIST: 'umber__lark - owner\nquartz__vole - money, cash-out\nSupport: fescue__oak, larch__ten',
+  ROSTER: 'name,role,since,jabber\number__lark,owner,2026-03-01,lark@jabber.example.test',
+  CONTACT_BLOCK: 'Jabber: lark@jabber.example.test\nTelegram: @umber__lark\nEscrow: judge@example.test',
+  STIX: '{"type": "bundle", "objects": [{"type": "threat-actor", "name": "umber__lark", ...}]}',
+}
+function guessSource(text: string) {
+  const first = text.trim().split('\n')[0]
+  return /^\{[\s\S]*"objects"\s*:/.test(text.trim())
+    ? 'STIX'
+    : /^[[{]/.test(first) || /(^|[,;\t])\s*"?(name|handle|nick|nickname|alias|member|user|username|actor)"?\s*([,;\t]|$)/i.test(first)
+      ? 'ROSTER'
+      : 'STAFF_LIST'
+}
 function Import({ p }: { p: T.ProfileCard }) {
-  const [source, set] = useState('ROSTER'),
+  const [chosen, set] = useState(''),
     [text, write] = useState(''),
     { meta, label } = useSession(),
-    nav = useNavigate()
-  async function start(body: Record<string, string>) {
-    const batch = await request<T.ImportBatch>('/profiles/' + p.id + '/imports', body)
-    nav('/imports/' + batch.id)
-  }
+    nav = useNavigate(),
+    group = p.kind === 'GROUP',
+    source = chosen || (text.trim() ? guessSource(text) : 'STAFF_LIST'),
+    listed = source === 'STAFF_LIST' || source === 'ROSTER'
   return (
     <Popup label="Import" title="Import group map" primary step="groups">
       {(close) => (
         <Form
           label="Review import"
           done={close}
-          save={(v) => start(filled(v))}
-          after={(e) =>
-            source === 'ROSTER' &&
-            p.kind === 'GROUP' &&
-            /no names were found/i.test(e.message) && (
-              <Action
-                doIt={async () => {
-                  await start({ source: 'STAFF_LIST', text })
-                  close()
-                }}
-              >
-                Read it as a staff list
-              </Action>
-            )
-          }
+          save={async (v) => {
+            const batch = await request<T.ImportBatch>('/profiles/' + p.id + '/imports', filled(v))
+            nav('/imports/' + batch.id)
+          }}
         >
-          <label>
-            Source
-            <select name="source" value={source} onChange={(e) => set(e.target.value)}>
-              {Object.keys(meta.labels.source)
-                // A chat is started from its own item, where the speakers are.
-                .filter((k) => k !== 'CHAT' && (k !== 'STAFF_LIST' || p.kind === 'GROUP'))
-                .map((k) => (
-                  <option key={k} value={k}>
-                    {label('source', k)}
-                  </option>
-                ))}
-            </select>
-          </label>
-          {source === 'CONTACT_BLOCK' && p.kind === 'GROUP' && (
-            <label>
-              Whose contacts are they?
-              <input name="person" maxLength={200} />
-            </label>
-          )}
           <label>
             Text
             <textarea
@@ -446,13 +447,57 @@ function Import({ p }: { p: T.ProfileCard }) {
               onChange={(e) => write(e.target.value)}
               required
               className="mono"
-              placeholder={source === 'ROSTER' ? 'name,role,jabber' : undefined}
             />
           </label>
+          <label>
+            Source
+            <select name="source" value={source} onChange={(e) => set(e.target.value)}>
+              {Object.keys(meta.labels.source)
+                // A chat is started from its own item, where the speakers are.
+                .filter((k) => k !== 'CHAT')
+                .map((k) => (
+                  <option key={k} value={k}>
+                    {label('source', k)}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <figure className="sample">
+            <figcaption>Example</figcaption>
+            <pre tabIndex={0} aria-label={'Example of a ' + label('source', source).toLowerCase()}>
+              {samples[source]}
+            </pre>
+          </figure>
+          {listed && !group && (
+            <label>
+              Group name
+              <input
+                name="group"
+                maxLength={200}
+                required={source === 'STAFF_LIST'}
+                defaultValue={p.groups[0]?.name}
+              />
+            </label>
+          )}
+          {source === 'CONTACT_BLOCK' && group && (
+            <label>
+              Whose contacts are they?
+              <input name="person" maxLength={200} />
+            </label>
+          )}
           <small>The text is kept as evidence. Nothing is created until you have reviewed it.</small>
         </Form>
       )}
     </Popup>
+  )
+}
+// The claim of a tie is graded where the tie is, unless it was recorded from the other side.
+function TieGrade({ r, a }: { r: T.Relationship; a: T.ProfilePage }) {
+  const c = a.claims.find((x) => x.id === r.claim?.id)
+  return c && a.profile.can_write ? (
+    <ClaimGrade c={c} write p={a.profile} items={a.items} />
+  ) : (
+    <Confidence value={r.claim?.confidence ?? null} />
   )
 }
 export function Groups({ a }: { a: T.ProfilePage }) {
@@ -514,7 +559,7 @@ export function Groups({ a }: { a: T.ProfilePage }) {
                   )}
                   {r.role || (k === 'Roster' && r.label)}
                   <small>{dates(r.valid_from, r.valid_to)}</small>
-                  {!r.suggested && <Confidence value={r.claim?.confidence ?? null} />}
+                  {!r.suggested && <TieGrade r={r} a={a} />}
                   {p.can_write && (
                     <span className="row end">
                       {r.suggested ? (
@@ -541,14 +586,20 @@ export function Groups({ a }: { a: T.ProfilePage }) {
     </div>
   )
 }
+const many = (n: number, one: string) => n + ' ' + one + (n === 1 ? '' : 's')
 const choices = { NAME_ONLY: 'Name only', MATCH: 'Match', NEW: 'New profile', IGNORE: 'Ignore' }
-function Decisions({ batch: b, write }: { batch: T.ImportBatch; write: boolean }) {
+function Decisions({ batch: b, write, item }: { batch: T.ImportBatch; write: boolean; item?: T.ItemCard }) {
   const nav = useNavigate(),
+    { label } = useSession(),
     root = '/imports/' + b.id,
     act = useAction(),
-    [selected, select] = useState<string[]>([])
-  const [parties, set] = useState(() =>
-    b.parties.map((p) => ({
+    [selected, select] = useState<string[]>([]),
+    [linked, link] = useState(false),
+    form = useRef<HTMLFormElement>(null)
+  // Held by id: a corrected line adds a name and its tie while the others are being decided.
+  const [picked, pick] = useState<Record<string, { decision?: string; profile_id?: string }>>({}),
+    [tied, tieUp] = useState<Values>({}),
+    parties = b.parties.map((p) => ({
       id: p.id,
       decision:
         p.decision ||
@@ -556,12 +607,26 @@ function Decisions({ batch: b, write }: { batch: T.ImportBatch; write: boolean }
           ? 'MATCH'
           : 'NAME_ONLY'),
       profile_id: p.decided?.id || p.match?.id,
+      ...picked[p.id],
     })),
-  )
-  const [ties, record] = useState(() => b.ties.map((t) => ({ id: t.id, decision: t.decision || '' }))),
+    ties = b.ties.map((t) => ({ id: t.id, decision: tied[t.id] ?? t.decision ?? '' })),
+    record = (ids: string[], decision: string) =>
+      tieUp({ ...tied, ...Object.fromEntries(ids.map((id) => [id, decision])) }),
     ignored = new Set(b.parties.filter((_, i) => parties[i].decision === 'IGNORE').map((p) => p.name)),
     without = (t: { source_name: string; target_name: string }) =>
       ignored.has(t.source_name) || ignored.has(t.target_name)
+  // Why it cannot be applied yet, said beside the button that is greyed.
+  const some = (n: number, one: string, more: string) => (n === 1 ? 'the ' + one : 'the ' + n + ' ' + more),
+    undecided = parties.filter((p) => !p.decision).length,
+    unmatched = parties.filter((p) => p.decision === 'MATCH' && !p.profile_id).length,
+    loose = ties.filter((t, i) => !t.decision && !without(b.ties[i])).length,
+    waiting = [
+      undecided && 'Say what to do with ' + some(undecided, 'party that has', 'parties that have') + ' no decision.',
+      unmatched && 'Choose the profile for ' + some(unmatched, 'match that has', 'matches that have') + ' none.',
+      loose && 'Accept or ignore ' + some(loose, 'tie', 'ties') + ' still marked Decide.',
+    ]
+      .filter(Boolean)
+      .join(' ')
   const enabled = write && b.state === 'REVIEW',
     ready =
       parties.every((p) => p.decision && (p.decision !== 'MATCH' || p.profile_id)) &&
@@ -582,7 +647,7 @@ function Decisions({ batch: b, write }: { batch: T.ImportBatch; write: boolean }
         'PUT',
       )
   function decide(ids: string[], decision: string) {
-    set(parties.map((p) => (ids.includes(p.id) ? { ...p, decision: decision as keyof typeof choices } : p)))
+    pick({ ...picked, ...Object.fromEntries(ids.map((id) => [id, { ...picked[id], decision }])) })
   }
   const options = Object.entries(choices).map(([k, v]) => (
     <option key={k} value={k}>
@@ -605,6 +670,21 @@ function Decisions({ batch: b, write }: { batch: T.ImportBatch; write: boolean }
         {b.notes.map((n, i) => (
           <p key={i}>{n}</p>
         ))}
+        {!!b.unread.length && (
+          <Panel
+            title={b.unread.length === 1 ? '1 line was not read' : b.unread.length + ' lines were not read'}
+          >
+            {b.unread.map((line, n) =>
+              enabled ? (
+                <Unread key={line + n} batch={b} line={line} word={handleIn(line)} />
+              ) : (
+                <div className="line" key={line + n}>
+                  <code>{line}</code>
+                </div>
+              ),
+            )}
+          </Panel>
+        )}
         <fieldset disabled={act.busy} className="stack">
           <Panel
             title="Parties"
@@ -684,9 +764,7 @@ function Decisions({ batch: b, write }: { batch: T.ImportBatch; write: boolean }
                             }
                           }
                           empty="Choose profile"
-                          on={(id) =>
-                            set(parties.map((row) => (row.id === p.id ? { ...row, profile_id: id } : row)))
-                          }
+                          on={(id) => pick({ ...picked, [p.id]: { ...picked[p.id], profile_id: id } })}
                         />
                       </span>
                     )}
@@ -704,10 +782,10 @@ function Decisions({ batch: b, write }: { batch: T.ImportBatch; write: boolean }
             action={
               enabled && (
                 <div className="row">
-                  <button onClick={() => record(ties.map((t) => ({ ...t, decision: 'ACCEPT' })))}>
+                  <button onClick={() => record(ties.map((t) => t.id), 'ACCEPT')}>
                     Accept all ties
                   </button>
-                  <button onClick={() => record(ties.map((t) => ({ ...t, decision: 'IGNORE' })))}>
+                  <button onClick={() => record(ties.map((t) => t.id), 'IGNORE')}>
                     Ignore all ties
                   </button>
                 </div>
@@ -729,9 +807,7 @@ function Decisions({ batch: b, write }: { batch: T.ImportBatch; write: boolean }
                     className="auto"
                     aria-label={'Tie for ' + t.source_name}
                     value={ties[i].decision}
-                    onChange={(e) =>
-                      record(ties.map((r) => (r.id === t.id ? { ...r, decision: e.target.value } : r)))
-                    }
+                    onChange={(e) => record([t.id], e.target.value)}
                   >
                     <option value="">Decide</option>
                     <option value="ACCEPT">Accept</option>
@@ -744,13 +820,55 @@ function Decisions({ batch: b, write }: { batch: T.ImportBatch; write: boolean }
             ))}
             {!b.ties.length && <Empty>No ties</Empty>}
           </Panel>
+          {/* The ties rest on this text. Judged here, they can be graded at once. */}
+          {enabled && item && possible(item) && (
+            <form ref={form} className="panel pad stack whose" onSubmit={(e) => e.preventDefault()}>
+              <fieldset className="stack">
+                <legend>
+                  Is this text about <bdi>{short(b.profile.display_name)}</bdi>?
+                </legend>
+                <div className="row">
+                  {[false, true].map((v) => (
+                    <label key={String(v)}>
+                      <input type="radio" name="whose" checked={linked === v} onChange={() => link(v)} />
+                      {v ? label('state', 'LINKED') : label('state', 'POSSIBLE') + ', to judge later'}
+                    </label>
+                  ))}
+                </div>
+                {linked && (
+                  <div className="grid">
+                    <label>
+                      How sure are you?
+                      <select name="relevance" required defaultValue="">
+                        <option value="">Choose confidence</option>
+                        <Options group="confidence" />
+                      </select>
+                    </label>
+                    <Why from={reasons('Link', b.profile.id)} />
+                  </div>
+                )}
+              </fieldset>
+            </form>
+          )}
           {enabled && (
             <div className="row">
               <button
                 disabled={!ready}
+                aria-describedby={ready ? undefined : 'apply-waits'}
                 className="primary"
                 onClick={() =>
                   act.run(async () => {
+                    if (linked && form.current) {
+                      if (!form.current.reportValidity())
+                        throw failure('Say how sure you are that the text is about them, and why.')
+                      const v = Object.fromEntries(new FormData(form.current)) as Values
+                      await request('/items/' + b.item_id + '/state', {
+                        state: 'LINKED',
+                        relevance: v.relevance,
+                        reason: v.reason,
+                      })
+                      keep(reasons('Link', b.profile.id), v.reason, 3)
+                    }
                     await decisions()
                     await request(root + '/apply', {})
                     nav(urlFor(b.profile) + '?tab=groups')
@@ -759,12 +877,11 @@ function Decisions({ batch: b, write }: { batch: T.ImportBatch; write: boolean }
               >
                 {ready
                   ? 'Create ' +
-                    count('NEW') +
-                    ' profiles, match ' +
+                    many(count('NEW'), 'profile') +
+                    ', match ' +
                     count('MATCH') +
                     ', add ' +
-                    ties.filter((t, i) => t.decision === 'ACCEPT' && !without(b.ties[i])).length +
-                    ' ties'
+                    many(ties.filter((t, i) => t.decision === 'ACCEPT' && !without(b.ties[i])).length, 'tie')
                   : 'Apply'}
               </button>
               <button onClick={() => act.run(async () => announce((await decisions()) ? 'Saved' : ''))}>
@@ -780,6 +897,7 @@ function Decisions({ batch: b, write }: { batch: T.ImportBatch; write: boolean }
               >
                 Nothing is created, and this review cannot be opened again. The text stays as evidence.
               </Confirm>
+              {!ready && <small id="apply-waits">{waiting}</small>}
               {act.note}
             </div>
           )}
@@ -788,13 +906,55 @@ function Decisions({ batch: b, write }: { batch: T.ImportBatch; write: boolean }
     </>
   )
 }
+// A line nobody could be read from. Somebody has to see it, or a member of the crew is missing from the map.
+function Unread({ batch: b, line, word }: { batch: T.ImportBatch; line: string; word: string }) {
+  const act = useAction(),
+    send = (name: string | null, role = '') =>
+      act.run(() => request('/imports/' + b.id + '/lines', { line, name, role }))
+  return (
+    <form
+      className="line misread"
+      onSubmit={(e) => {
+        e.preventDefault()
+        const v = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>
+        void send(v.name, v.role)
+      }}
+    >
+      <code className="full">{line}</code>
+      <label className="grow">
+        Name
+        <input name="name" required maxLength={200} className="mono" defaultValue={word} />
+      </label>
+      <label className="grow">
+        Role
+        <input name="role" maxLength={80} />
+      </label>
+      <span className="row">
+        <button disabled={act.busy}>Add</button>
+        <button type="button" disabled={act.busy} onClick={() => void send(null)}>
+          Leave out
+        </button>
+      </span>
+      {act.note}
+    </form>
+  )
+}
+// The word of a line that looks most like a handle, if one does.
+const handleIn = (line: string) => line.split(/[\s,;:]+/).find((w) => /^@?\w+[_.\d-]+\w+$/.test(w) && /[a-z]/i.test(w)) ?? ''
 export function ImportPage() {
   const { id } = useParams()
   return (
     <Data<T.ImportBatch> path={'/imports/' + id}>
       {(b) => (
         <Data<T.ProfilePage> path={'/profiles/' + b.profile.id}>
-          {(a) => <Decisions batch={b} key={b.id} write={a.profile.can_write} />}
+          {(a) => (
+            <Decisions
+              batch={b}
+              key={b.id}
+              write={a.profile.can_write}
+              item={a.items.find((i) => i.id === b.item_id)}
+            />
+          )}
         </Data>
       )}
     </Data>

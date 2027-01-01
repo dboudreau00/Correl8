@@ -8,6 +8,10 @@ Read `docs/PROJECT-MAP.md` for the product, then `web/contract/types.ts` and `we
 
 **Phases 0 to 4 are written and work together.** The backend, the worker, the confined reader, the command line, the container stack and the portal run as one. `correl8 demo` makes a fictional case through every phase.
 
+**Version 0.2.0** came out of a round in which four testers did the work of a threat intelligence analyst, a police investigator and a blockchain
+investigator, and tried to lose evidence and to find holes in the audit log. Issues 1 to 11 hold what they found, and `docs/design/` holds one note for each
+package built in answer: `backup`, `evidence`, `audit`, `money`, `ease`. Three verifiers then repeated every finding on the merged build.
+
 **Checked:** the test suite, on a real Postgres 16 and a real MinIO with object lock; the "done when" of each phase; the compose stack, driven over HTTP by CI at every change; the portal, in
 Chromium, on its mock and on the real server. Two rounds of review tried to break it, and what they found is closed, each with a test.
 
@@ -39,18 +43,28 @@ CORREL8_KEK=<base64 of 32 random bytes>     # losing it loses every file
 CORREL8_BASE_URL=http://localhost:8080
 ```
 
-Optional: `CORREL8_KEK_ID`, `CORREL8_KEK_RETIRED`, `CORREL8_S3_SECURE`, `CORREL8_BUCKET_PREFIX`, `CORREL8_MAX_UPLOAD_MB`, `CORREL8_SANDBOX` (`process` or `spool`), `CORREL8_ALLOW_WEAK_SANDBOX`, `CORREL8_SPOOL_DIR`, `CORREL8_INLINE_WORKER`, `CORREL8_CAPTURE_PROXY`, `CORREL8_TRUSTED_PROXIES`.
+Optional: `CORREL8_KEK_ID`, `CORREL8_KEK_RETIRED`, `CORREL8_S3_SECURE`, `CORREL8_BUCKET_PREFIX`, `CORREL8_MAX_UPLOAD_MB`, `CORREL8_SANDBOX` (`process` or `spool`), `CORREL8_ALLOW_WEAK_SANDBOX`, `CORREL8_SPOOL_DIR`, `CORREL8_INLINE_WORKER`, `CORREL8_CAPTURE_PROXY`, `CORREL8_TRUSTED_PROXIES`, `CORREL8_BACKUP_DIR`, `CORREL8_BACKUP_EVERY_HOURS`, `CORREL8_BACKUP_KEEP`.
 
 ## What is left
 
 1. Calibrate the typing signature on real accounts, English and Russian apart, and write the measured rates down.
 2. Try link capture behind the exit it will really use.
-3. Restore from a backup once: the database, the three buckets and `CORREL8_KEK` belong together.
+3. Copy the backup folder to a second place, and restore from that copy once (`./install.sh --restore`). CI does it at every change; your disk, your key and your people are not in CI.
 4. The application uses the storage server's root credential. Give it one of its own that can write, read and lock, and nothing else.
 5. MinIO's community builds are archived. Move to a maintained store with object lock, and run `tests/test_storage.py` against it.
 6. Counsel on profiling a named person, and on who may receive a report that names one (`docs/PROJECT-MAP.md`, section 16).
 
 ## Decisions already made
+
+- **The master administrator** (migration `0023`, `docs/design/audit.md`). A flag on an administrator's account, set by `correl8 create-user --master`
+  or `correl8 master --email ... [--remove]` with the owner's database password (with Docker: `docker compose run --rm migrate correl8 master ...`).
+  The first administrator of an installation is one. The master reads the whole ledger, exports it, and gives a profile whose owner has left to
+  somebody else. Only a master or the command line demotes, lowers, switches off or resets an administrator. `correl8 reset-user` is the way back in
+  for a master who has lost everything.
+- **Where a request came from** is in every ledger row's detail as `address` and `session`, search words as `q`. A refusal is a row
+  `ACCESS_REFUSED` that keeps what was asked for in its detail, not as its object, so it is no part of an exhibit's custody.
+- **Signed hand-over.** Evidence packs and `correl8 ledger export` carry `manifest.json`, `manifest.sig` and `signing-key.pub`; `verify.py` in each
+  checks them with no library. The key is in `signing_key`, its private half under the key-encryption key, and `rotate-keys` moves it.
 
 Things the code or the contract assumes that the project map does not spell out.
 
@@ -84,6 +98,10 @@ Things the code or the contract assumes that the project map does not spell out.
 - **Self-review** opens 24 hours after submission (`review.self_review_after_hours`) and prints "Not independently reviewed" on the report.
 - **A reviewer must be cleared for everything in the version** or they cannot approve it.
 - **STIX and OpenCTI.** An actor's ID in OpenCTI comes from its lower-cased name and type alone, so two different people named "admin" merge. Export a distinguishing name such as `admin (forum-a)`, refuse a stop-listed handle on its own (`identifiers.COMMON_HANDLES`), and always set `x_opencti_type`: without it, an individual is stored as a group. Confidence maps to 15, 50 and 85. RED and AMBER+STRICT are never exported.
+- **An identifier on a profile may be somebody else's** (migration `0025`): an exchange's, a mixer's, another person's. It is kept and labelled, and never strong, so it ties nobody to anybody.
+- **The ends of a payment are identifiers, not profiles.** Who holds them is worked out for each reader, so a payment never gives a closed profile away, and is never hidden because of one.
+- **A payment has no grade.** It counts while an accepted item supports it. Whose the wallets are is what gets doubted, and that is said on the profiles.
+- **Addresses are checked** by the checksum of their format, in Bitcoin, Tron, Monero and mixed-case Ethereum too. Addresses in tests and demonstrations have to add up: `tests/wallets.py` makes them.
 - **CSV cells** starting with `=`, `+`, `-`, `@`, tab or carriage return are neutralised.
 - **Typing signature:** character n-grams, function words, punctuation, casing and layout slips, scored against a background of unrelated writers with random feature subsets (the "impostors" method). Compare like languages only. Bands come from a calibration run. Made-up test writers prove the code and not the method, so mark that calibration `synthetic`.
 - **Sign-in and wrong codes** must commit their failure count, so raise the refusal after the transaction ends, not inside it. `accounts.count_bad_code` needs its own transaction.
