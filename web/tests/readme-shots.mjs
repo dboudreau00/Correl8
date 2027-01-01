@@ -110,6 +110,21 @@ const screens = {
   ],
   activity: ['/activity', async () => button(/integrity/i).click()],
   health: ['/settings?tab=health'],
+  help: ['/help'],
+  users: ['/users'],
+  trash: [
+    '/evidence?tab=trash',
+    async () => {
+      const csrf = (await ctx.cookies()).find((c) => c.name === '__Host-c8-csrf').value
+      const ids = page.items.filter((i) => i.state === 'POSSIBLE').map((i) => i.id)
+      await p.request.post('/api/v1/items/trash', {
+        headers: { 'x-csrf-token': csrf },
+        data: { ids, reason: 'Taken in twice' },
+      })
+      await p.reload()
+    },
+  ],
+  custody: [a + '?item=' + item('Screenshot of the listing'), async () => p.getByText('Custody').first().scrollIntoViewIfNeeded()],
 }
 async function shoot(name, [path, then], tag, theme, size) {
   await p.setViewportSize(size)

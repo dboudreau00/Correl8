@@ -8,6 +8,10 @@ Read `docs/PROJECT-MAP.md` for the product, then `web/contract/types.ts` and `we
 
 **Phases 0 to 4 are written and work together.** The backend, the worker, the confined reader, the command line, the container stack and the portal run as one. `correl8 demo` makes a fictional case through every phase.
 
+**Version 0.2.0** came out of a round in which four testers did the work of a threat intelligence analyst, a police investigator and a blockchain
+investigator, and tried to lose evidence and to find holes in the audit log. Issues 1 to 11 hold what they found, and `docs/design/` holds one note for each
+package built in answer: `backup`, `evidence`, `audit`, `money`, `ease`. Three verifiers then repeated every finding on the merged build.
+
 **Checked:** the test suite, on a real Postgres 16 and a real MinIO with object lock; the "done when" of each phase; the compose stack, driven over HTTP by CI at every change; the portal, in
 Chromium, on its mock and on the real server. Two rounds of review tried to break it, and what they found is closed, each with a test.
 

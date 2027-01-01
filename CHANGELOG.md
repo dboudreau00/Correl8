@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.2.0, 1 January 2027
+
+Built from a round of testing by people doing three jobs with it: a threat intelligence analyst, a police investigator and a blockchain investigator.
+Issues 1 to 11 have what was found.
+
+### Installing and keeping it running
+- **One installer.** `./install.sh` checks the machine, asks who may reach Correl8, where backups go and whether the key is stored apart, starts
+  everything and creates the first administrator. The same script updates, reconfigures, reports status, restores and uninstalls.
+- **A release package** with a prebuilt image: download, check, unpack, run. No build tools needed.
+- **Automatic backups** into a folder you choose, encrypted with your key and checked after they are written. `./install.sh --restore FOLDER`
+  brings a whole installation back on a new machine, with evidence locks and the audit log. An update makes a backup first.
+- Health lines and alerts for backups, keys, the signing key, HTTPS and where people sign in from. A worker or parser that will not stay up is reported.
+
+### Evidence
+- **Deleting is a trash.** Deleted items wait 30 days out of sight, can be restored, and are then purged. Only the master administrator can purge
+  sooner. What a report, a version, a claim, an event or an identifier rests on cannot be deleted by anybody.
+- **The key is checked before anything is stored.** A server started with the wrong key refuses to run and says so. `rotate-keys` finishes past a
+  file it cannot open and lists what stayed behind. A key is named by a short check value, never shown.
+- **Custody of one exhibit:** every report and pack it went into and who downloaded them, as PDF and CSV with row hashes. A disclosure schedule per
+  profile. An intake receipt for every file.
+- **The case file:** case reference, legal basis and officer in the case on a profile, your own exhibit reference on an item, printed and
+  searchable. Times of day with their UTC offset.
+- The original of a dump is never deleted without a week's warning, and never while something rests on it. A reader that dies is replaced at once.
+  A lost file can be put back from a copy with the recorded hashes. `correl8 evidence verify --all` checks every file.
+
+### The audit log
+- **A master administrator:** the first administrator, or `correl8 master`. Reads the whole activity log, exports it, and hands on a profile whose
+  owner has left. Only a master or the command line demotes, switches off or resets an administrator, and nobody raises their own clearance.
+- **Complete:** refused requests, where each request came from and in which session, what was searched for, reads of lists and of the log itself,
+  and who was at the command line.
+- **Handed over:** `correl8 ledger export`, or Export on Activity, writes a signed ZIP that is checked offline with the `verify.py` inside it.
+  Evidence packs are signed the same way. The signing key's fingerprint is in Settings and on the cover of every report.
+- **Protected sooner:** the ledger is anchored within a minute of a row that matters and at least every 15 minutes, and says how many rows are not yet protected.
+- Activity: every action in the filter, ready-made views, filters kept in the address, one sentence a row. Alerts for sign-in locks, changes to
+  administrators, many exports, deletions or refusals by one person, and a failed check.
+
+### Money and hand-over
+- **Payments:** who paid whom, with amount, asset, chain, transaction and time, on the profile, the timeline, the network, and in reports, CSV and STIX.
+- **Whose wallet it is:** an identifier can belong to an exchange, a mixer, a payment service or another person, and is then never treated as the actor's.
+- **More identifiers:** Solana, Litecoin, Bitcoin Cash, Lightning, ENS, transaction ids, file hashes, and other wallets with their chain. Addresses are
+  checked by their own checksum, so a typing slip is refused. A wallet two actors hold is drawn in the network.
+- **For a SOC:** MITRE ATT&CK technique ids on capability claims, STIX indicators and attack-patterns, and an indicators CSV with defanged values.
+
+### Everyday use
+- The post a new actor is made from is kept as evidence, and the identifiers read from it rest on it.
+- A crew list imports from an actor's page, and lines that do not read are corrected in place.
+- Judge many possibles at once. Paste many addresses into one box. Paste many identifiers and keep the text they came from.
+- First steps on Home while an installation is new, a Help page (`?`), and "Court bundle" and "SOC handover" as starting points for a custom report.
+- A review given after a version was submitted now reaches the report. An analyst can ask for a second reviewer.
+- The same job now takes about a third fewer clicks and typed fields.
+
+### Changed
+- `POST /items/purge` purges from the trash only: use `POST /items/trash` to delete.
+- File hashes are weak identifiers now, and wallet addresses that do not add up are no longer accepted.
+- An account cannot take the name of an active account, or "system". Declaring twice needs the time of the declaration it replaces.
+
+### Upgrading from 0.1.0
+Unpack the new version over the old folder (or `git pull`), then `./install.sh --update`. Migrations 0022 to 0026 are applied for you and your data stays.
+Backups are off until you run `./install.sh --configure`. The longest-serving active administrator becomes the master administrator.
+
 ## 0.1.0, 1 January 2027
 
 The first release.
