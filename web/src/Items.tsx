@@ -50,6 +50,7 @@ import {
 } from './core'
 import { Browse, useIntake } from './Intake'
 import { CreateProfile } from './Registry'
+import { Whose } from './Money'
 export const possible = (i: T.ItemCard) => i.state === 'POSSIBLE' && !i.purged_at
 export const usable = (i: T.ItemCard) =>
   ['LINKED', 'SEALED'].includes(i.state) && !i.purged_at && !i.integrity_failed
@@ -1236,8 +1237,14 @@ function Found({ f, d }: { f: T.FoundIdentifier; d: T.ItemDetail }) {
   const [making, make] = useState(false),
     { meta } = useSession(),
     known = meta.identifier_types.some((t) => t.key === f.type),
-    add = (profile: string) =>
-      request('/profiles/' + profile + '/accounts', { type: f.type, value: f.value, item_id: d.id })
+    add = (profile: string, v: { held_by?: string; holder?: string } = {}) =>
+      request('/profiles/' + profile + '/accounts', {
+        type: f.type,
+        value: f.value,
+        item_id: d.id,
+        held_by: v.held_by,
+        holder: v.holder ?? '',
+      })
   return (
     <div className="line found">
       <Identifier a={f} />
@@ -1253,14 +1260,24 @@ function Found({ f, d }: { f: T.FoundIdentifier; d: T.ItemDetail }) {
           <small>On this profile</small>
         ) : (
           d.can_write && (
-            <Action doIt={() => add(d.profile_id)}>Add to {short(d.profile.display_name, 24)}</Action>
+            <>
+              <Action doIt={() => add(d.profile_id)}>Add to {short(d.profile.display_name, 24)}</Action>
+              <Popup label="Not their own" title="Add as somebody else's">
+                {(close) => (
+                  <Form label="Add identifier" done={close} save={(v) => add(d.profile_id, v)}>
+                    <Identifier a={f} />
+                    <Whose initial={{ held_by: 'EXCHANGE', holder: '' }} />
+                  </Form>
+                )}
+              </Popup>
+            </>
           )
         )}
         {d.can_write && !f.also_on.some((p) => p.id !== d.profile_id) && !f.on_profile && (
           <>
             <Popup label="Add to another profile" title="Add to another profile">
               {(close) => (
-                <Form label="Add identifier" done={close} save={(v) => add(v.profile_id)}>
+                <Form label="Add identifier" done={close} save={(v) => add(v.profile_id, v)}>
                   <Identifier a={f} />
                   <label>
                     Which profile?
@@ -1271,6 +1288,7 @@ function Found({ f, d }: { f: T.FoundIdentifier; d: T.ItemDetail }) {
                       exclude={d.profile_id}
                     />
                   </label>
+                  <Whose />
                 </Form>
               )}
             </Popup>

@@ -46,7 +46,13 @@ export const kindOf = (value: string) =>
         ? 'TELEGRAM_USER'
         : /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:example|test)$/i.test(value)
           ? 'DOMAIN'
-          : undefined
+          : // Wallets by their look alone. The server works out their checksums as well.
+            (/^bc1[a-z0-9]{20,60}$/.test(value) && 'BTC_ADDR') ||
+            (/^0x[0-9a-f]{40}$/i.test(value) && 'ETH_ADDR') ||
+            (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value) && 'TRON_ADDR') ||
+            (/^0x[0-9a-f]{64}$/i.test(value) && 'TXID') ||
+            (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(value) && 'IPV4') ||
+            undefined
 export function account(value: string, type = kindOf(value) ?? 'TELEGRAM_USER'): T.Account {
   const t = meta.identifier_types.find((t) => t.key === type)!
   return {
@@ -62,6 +68,10 @@ export function account(value: string, type = kindOf(value) ?? 'TELEGRAM_USER'):
     last_seen: null,
     note: '',
     item_id: null,
+    held_by: 'ACTOR',
+    holder: '',
+    belongs_to: '',
+    cluster: '',
     shared_with: [],
   }
 }
@@ -111,6 +121,7 @@ export function profile(
     items: [],
     claims: [],
     relationships: [],
+    payments: [],
     notes: [],
     tasks: [],
     assessments: [],
@@ -410,6 +421,7 @@ export function claim(
     valid_from: null,
     valid_to: null,
     classification: 'AMBER',
+    techniques: [],
     items: support ? [{ ...support, role: 'SUPPORTS', note: '' }] : [],
     hidden_items: 0,
     created_at: time(-7),

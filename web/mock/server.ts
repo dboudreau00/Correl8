@@ -25,6 +25,7 @@ import {
 import { addPicture, art, assets, size } from './branding.ts'
 import { comparison, style, calibration } from './style.ts'
 import { customReports } from './custom-report.ts'
+import { digits, hint, marked, money, paidEdges, paidEntries, paymentsOf, settle } from './money.ts'
 
 // What was uploaded, kept so that a file can be recognised, and read again as another kind.
 const files = new Map<string, { bytes: Buffer; type: string }>()
@@ -202,7 +203,8 @@ const bare = (v: string) => v.toLowerCase().replace(/^@/, '')
 // As the server does: what has a known shape, and bare words only when a profile already holds them.
 function identifiers(text: string): T.IdentifierHit[] {
   const held = pages.flatMap((p) => p.accounts)
-  return [...new Set(text.split(/[\s,;]+/))].filter(Boolean).flatMap((v) => {
+  return [...new Set(text.split(/[\s,;]+/).map((w) => w.replace(/[.:]$/, '')))].filter(Boolean).flatMap((v) => {
+    if (/^[0-9a-f]{64}$/i.test(v)) return digits(v)
     const known = text.includes('\n') ? held.find((a) => bare(a.value) === bare(v)) : undefined,
       type = kindOf(v) ?? known?.type
     if (!type) return []
@@ -213,7 +215,13 @@ function identifiers(text: string): T.IdentifierHit[] {
       value: v,
       norm: a.norm,
       strong: a.strong,
-      profiles: pages.filter((p) => p.accounts.some((x) => x.norm === a.norm)).map((p) => ref(p.profile)),
+      profiles: pages
+        .filter((p) => p.accounts.some((x) => x.norm === a.norm && x.held_by === 'ACTOR'))
+        .map((p) => ref(p.profile)),
+      unsure: false,
+      marked: marked(v),
+      payments: [],
+      suggested: hint(text, v),
       items: 0,
     }
   })
@@ -338,6 +346,7 @@ function visible(a: T.ProfilePage, u: T.User): T.ProfilePage {
   const write = u.role !== 'VIEWER'
   return {
     ...a,
+    payments: paymentsOf(a.profile.id, write),
     versions: a.versions.map(publicVersion),
     profile: {
       ...a.profile,
@@ -462,6 +471,12 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
     const tasks = pages.flatMap((a) => a.tasks).filter((t) => !t.done_at && t.assignee?.id === user.id)
     const custom = customReports({ path: path.split('/'), method, b, q, user, downloads })
     if (custom) return send(custom.body, custom.status)
+    const moved = money({ path: path.split('/'), method, b, user })
+    if (moved) return send(moved.body, moved.status)
+    if (sub === 'export.csv') {
+      res.writeHead(200, { 'Content-Type': 'text/csv' })
+      return void res.end('table\r\n' + q.table + '\r\n')
+    }
     const versions = pages.flatMap((a) => a.versions) as T.VersionDetail[]
     const reviews = versions.filter((v) => reviewer && v.state === 'IN_REVIEW' && v.author.id !== user.id)
     if (['auth/sign-in', 'auth/me'].includes(path))
@@ -622,8 +637,13 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       })
       if (b.identifiers.some((x: T.Account) => !meta.identifier_types.some((t) => t.key === x.type)))
         return fail('That is not a type of identifier Correl8 knows.')
-      next.accounts = b.identifiers.map((x: T.Account) => account(x.value, x.type))
+      next.accounts = b.identifiers.map((x: T.Account) => ({
+        ...account(x.value, x.type),
+        held_by: x.held_by ?? 'ACTOR',
+        holder: x.holder ?? '',
+      }))
       pages.unshift(next)
+      next.accounts.forEach(settle)
       return send({ id: next.profile.id })
     }
     if (a && area === 'profiles') {
@@ -670,6 +690,21 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
               suggested: false,
               ref: { type: 'event', id: e.id },
             })),
+          ...a.accounts.filter((x) => x.shared_with.length || x.belongs_to).map((x): T.TimelineEntry => ({
+            at: day(),
+            precision: 'day',
+            kind: 'ACCOUNT',
+            title: x.type_label + ' ' + x.value,
+            detail:
+              'Added to the profile' +
+              (x.shared_with.length
+                ? '. Also held by ' + x.shared_with.map((p) => p.display_name).join(', ')
+                : '. Belongs to ' + x.belongs_to),
+            confidence: null,
+            suggested: false,
+            ref: { type: 'account', id: x.id },
+          })),
+          ...paidEntries(a.profile.id),
         ]
         return send(rows.sort((a, b) => b.at.localeCompare(a.at)))
       }
@@ -690,6 +725,7 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
           return fail('That is not a type of identifier Correl8 knows.')
         const entry = { ...account(b.value, b.type), ...b }
         a.accounts.push(entry)
+        settle(entry)
         p.accounts_reviewed_at = null
         return send(entry)
       }
@@ -976,6 +1012,11 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       c.classification = a.profile.classification
       c.stance = b.stance || null
       c.key_judgement = !!b.key_judgement
+      if (b.techniques?.some((t: string) => !/^T\d{4}(\.\d{3})?$/i.test(t)))
+        return fail(
+          '“' + b.techniques[0] + '” is not an ATT&CK technique id. They look like T1566, or T1566.001 for a sub-technique.',
+        )
+      c.techniques = (b.techniques ?? []).map((t: string) => t.toUpperCase())
       a.claims.push(c)
       return send(c)
     }
@@ -1023,7 +1064,11 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         return send()
       }
       if (method === 'PATCH') {
-        if ((b.label && b.label !== c.label) || (b.value && b.value !== c.value))
+        if (
+          (b.label && b.label !== c.label) ||
+          (b.value && b.value !== c.value) ||
+          (b.techniques && b.techniques.join() !== c.techniques.join())
+        )
           Object.assign(c, {
             confidence: null,
             reliability: null,
@@ -1246,6 +1291,7 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
             centre: false,
           })
         return {
+          kind: 'TIE' as const,
           source: p.id,
           target,
           id: r.id,
@@ -1257,9 +1303,11 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
           to: r.valid_to,
         }
       })
+      const paid = paidEdges(a)
+      for (const n of paid.nodes) if (!nodes.some((x) => x.id === n.id)) nodes.push(n)
       return send({
         nodes,
-        edges,
+        edges: [...edges, ...paid.edges],
         clusters:
           nodes.length === 4
             ? [{ ids: nodes.slice(1, 3).map((n) => n.id), explanation: 'Two shared references.' }]
@@ -1304,6 +1352,7 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       if (!owner || !row) return absent()
       if (method === 'PATCH') {
         Object.assign(row, b)
+        if ('held_by' in row) settle(row)
         return send(row)
       }
       Object.assign(owner, { [area]: owner[area].filter((x) => x.id !== key) })

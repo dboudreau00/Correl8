@@ -44,7 +44,18 @@ export function layout(n: Network, width: number, height: number) {
   fit('x', width, large ? 24 : Math.min(84, width * 0.15))
   fit('y', height, n.clusters.length ? 56 : 40)
   const points = new Map(nodes.map((p) => [p.id, p]))
-  const segments: Segment[] = n.edges.map((e) => [points.get(e.source)!, points.get(e.target)!])
+  // Two profiles can have a tie, payments and a wallet in common. Side by side, each can be seen and chosen.
+  const between = Map.groupBy(n.edges, (e) => [e.source, e.target].sort().join(' '))
+  const segments = n.edges.map((e): Segment => {
+    const a = points.get(e.source)!,
+      b = points.get(e.target)!,
+      beside = between.get([e.source, e.target].sort().join(' '))!,
+      // Measured from the same end whichever way a line runs.
+      way = e.source < e.target ? 1 : -1,
+      shift = ((beside.indexOf(e) - (beside.length - 1) / 2) * 9 * way) / (Math.hypot(b.x - a.x, b.y - a.y) || 1),
+      move = (p: Point) => ({ x: p.x - (b.y - a.y) * shift, y: p.y + (b.x - a.x) * shift })
+    return [move(a), move(b)]
+  })
   const taken: Box[] = nodes.map(({ x, y }) => ({ x, y, w: 16, h: 16 }))
 
   // Half extents. Test the box axes and the normal of each line segment.
@@ -98,12 +109,19 @@ export function layout(n: Network, width: number, height: number) {
       return [p.id, place(p, chars.length > 20 ? chars.slice(0, 18).join('') + '…' : p.name, large)]
     }),
   )
-  const suggestions = new Map(
+  // A line found by a machine says so, and one for money says how much.
+  const notes = new Map(
     n.edges.flatMap((e, i) => {
-      if (!e.suggested || large) return []
+      const text = e.suggested ? 'Suggested' : e.kind === 'PAYMENT' ? e.label.replace(/^paid /, '') : ''
+      if (!text || large) return []
       const [a, b] = segments[i]
-      return [[e.id, place({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, 'Suggested')] as const]
+      return [
+        [
+          e.id,
+          place({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, text.length > 24 ? text.slice(0, 23) + '…' : text),
+        ] as const,
+      ]
     }),
   )
-  return { points, labels, suggestions, clusters }
+  return { points, labels, notes, clusters, lines: new Map(n.edges.map((e, i) => [e.id, segments[i]])) }
 }

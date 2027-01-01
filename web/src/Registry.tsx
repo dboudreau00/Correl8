@@ -28,6 +28,7 @@ import {
   Download,
   date,
   request,
+  short,
   split,
   useAction,
   useData,
@@ -36,6 +37,7 @@ import {
   useSession,
   type Values,
 } from './core'
+import { Whose, type Holder } from './Money'
 // Pasted identifiers, each with its type. What the server cannot tell from the text, the analyst says.
 function useIdentifiers(initial: string, given: { type: string; value: string }[] = []) {
   const { meta } = useSession(),
@@ -44,6 +46,9 @@ function useIdentifiers(initial: string, given: { type: string; value: string }[
     // What kind it is was known where it came from.
     [types, choose] = useState<Values>(() => Object.fromEntries(given.map((x) => [x.value, x.type]))),
     act = useAction(),
+    [whose, say] = useState<Record<string, Holder>>({}),
+    holder = (h: T.IdentifierHit): Holder =>
+      whose[h.type + h.norm] ?? h.marked[0] ?? h.suggested ?? { held_by: 'ACTOR', holder: '' },
     hits = read?.hits ?? [],
     lines = (read?.text ?? '')
       .split('\n')
@@ -52,7 +57,8 @@ function useIdentifiers(initial: string, given: { type: string; value: string }[
   async function look() {
     if (read?.text === text) return read.hits
     const found = text.trim() ? await request<T.IdentifierHit[]>('/search/identifiers', { text }) : [],
-      hits = found.filter((h) => meta.identifier_types.some((t) => t.key === h.type))
+      // What could be several things is asked about below, like a line nothing was read from.
+      hits = found.filter((h) => !h.unsure && meta.identifier_types.some((t) => t.key === h.type))
     keep({ text, hits })
     return hits
   }
@@ -65,7 +71,10 @@ function useIdentifiers(initial: string, given: { type: string; value: string }[
     if (rest.some((line) => !types[line]))
       throw failure('Say what kind of identifier each line is, or leave it out.')
     return [
-      ...known.map(({ type, value }) => ({ type, value })),
+      ...known.map((h) => {
+        const { held_by, holder: name } = holder(h)
+        return { type: h.type, value: h.value, held_by, holder: held_by === 'ACTOR' ? '' : name }
+      }),
       ...rest.filter((line) => types[line] !== 'none').map((value) => ({ type: types[value], value })),
     ]
   }
@@ -85,6 +94,13 @@ function useIdentifiers(initial: string, given: { type: string; value: string }[
       {hits.map((h) => (
         <div className="between" key={h.type + h.norm}>
           <Identifier a={h} />
+          {h.type !== 'TXID' && !h.type.startsWith('HASH_') && (
+            <Whose
+              label={'Whose is ' + short(h.value, 12) + '?'}
+              value={holder(h)}
+              on={(v) => say({ ...whose, [h.type + h.norm]: v })}
+            />
+          )}
           <small>{!!h.profiles.length && 'On ' + h.profiles.map((p) => p.display_name).join(', ')}</small>
         </div>
       ))}

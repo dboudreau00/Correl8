@@ -705,16 +705,22 @@ export function Identifier({
   a,
   copyOption,
 }: {
-  a: Pick<T.Account, 'value' | 'strong'> & { type_label?: string }
+  a: Pick<T.Account, 'value' | 'strong'> & { type_label?: string; belongs_to?: string }
   copyOption?: CopyOption
 }) {
   const v = defang(a.value)
   return (
     <span className="row identifier">
       <span
-        title={a.strong ? 'Strong identifier, suitable for matching' : 'Weak identifier, may be shared'}
+        title={
+          a.belongs_to
+            ? 'Not their own, so it counts for nothing'
+            : a.strong
+              ? 'Strong identifier, suitable for matching'
+              : 'Weak identifier, may be shared'
+        }
       >
-        {a.strong ? '✓ Strong' : '○ Weak'}
+        {a.belongs_to ? 'Belongs to ' + a.belongs_to : a.strong ? '✓ Strong' : '○ Weak'}
         {a.type_label && ' · ' + a.type_label}
       </span>
       <code title={v}>{v.length > 28 ? v.slice(0, 14) + '…' + v.slice(-12) : v}</code>

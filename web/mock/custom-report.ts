@@ -1,6 +1,7 @@
 // Custom reports, and one invented profile with enough on it to choose from.
 import type * as T from '../contract/types'
 import { art } from './branding.ts'
+import { paymentsOf } from './money.ts'
 import {
   account,
   claim,
@@ -250,6 +251,7 @@ function options(a: T.ProfilePage, v: T.VersionDetail, user: T.User): T.ReportOp
       'IDENTIFIERS',
       'BRANDING',
       'TIMELINE',
+      'PAYMENTS',
       'GROUPS',
       'CAPABILITY',
       'STYLE',
@@ -287,6 +289,7 @@ function options(a: T.ProfilePage, v: T.VersionDetail, user: T.User): T.ReportOp
       part('IDENTIFIERS', 'Identifiers', a.accounts.length),
       part('BRANDING', 'Branding', a.items.filter((i) => i.branding && i.state !== 'POSSIBLE').length),
       part('TIMELINE', 'Timeline', claims('ACTIVITY')),
+      part('PAYMENTS', 'Payments', paymentsOf(a.profile.id).filter((p) => p.counts).length),
       part('GROUPS', 'Groups and associates', a.relationships.length),
       part('CAPABILITY', 'Capability', claims('CAPABILITY')),
       part(

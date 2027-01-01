@@ -24,6 +24,7 @@ import {
   refresh,
   request,
   short,
+  split,
   TlpChip,
   useSession,
   Why,
@@ -104,6 +105,21 @@ export function GradeForm({
     </Form>
   )
 }
+function Techniques({ now = [] }: { now?: string[] }) {
+  return (
+    <label>
+      ATT&amp;CK techniques
+      <input
+        name="techniques"
+        className="mono"
+        defaultValue={now.join(', ')}
+        placeholder="T1566.001, T1204"
+        pattern="\s*([Tt]\d{4}(\.\d{3})?\s*(,\s*|$))*"
+        title="Ids such as T1566, or T1566.001 for a sub-technique, with commas between them"
+      />
+    </label>
+  )
+}
 function Edit({ c }: { c: T.Claim }) {
   const { label } = useSession()
   return (
@@ -115,7 +131,13 @@ function Edit({ c }: { c: T.Claim }) {
           save={(v) =>
             request(
               '/claims/' + c.id,
-              { label: v.label, value: v.value, stance: v.stance || undefined, key_judgement: !!v.key },
+              {
+                label: v.label,
+                value: v.value,
+                stance: v.stance || undefined,
+                key_judgement: !!v.key,
+                techniques: c.section === 'CAPABILITY' ? split(v.techniques) : undefined,
+              },
               'PATCH',
             )
           }
@@ -133,6 +155,7 @@ function Edit({ c }: { c: T.Claim }) {
             Value
             <textarea name="value" required defaultValue={c.value} />
           </label>
+          {c.section === 'CAPABILITY' && <Techniques now={c.techniques} />}
           <label>
             Stance
             <select name="stance" defaultValue={c.stance ?? ''}>
@@ -521,6 +544,11 @@ export function ClaimRow({
         </Dialog>
       )}
       <div className="row">
+        {c.techniques.map((t) => (
+          <code key={t} title="MITRE ATT&CK technique">
+            {t}
+          </code>
+        ))}
         {a.classification !== c.classification && <TlpChip value={c.classification} />}
         {c.stance && <span className="chip">{label('stance', c.stance)}</span>}
         {!supported && !c.hidden_items && <small>Nothing supports this yet</small>}
@@ -561,7 +589,13 @@ function AddClaim({ p }: { p: T.ProfileCard }) {
   return (
     <Form
       label="Add claim"
-      save={(v) => request('/profiles/' + p.id + '/claims', { ...v, key_judgement: !!v.key_judgement })}
+      save={(v) =>
+        request('/profiles/' + p.id + '/claims', {
+          ...v,
+          key_judgement: !!v.key_judgement,
+          techniques: split(v.techniques ?? ''),
+        })
+      }
     >
       <div className="grid">
         <label>
@@ -587,6 +621,7 @@ function AddClaim({ p }: { p: T.ProfileCard }) {
             />
           </select>
         </label>
+        {section === 'CAPABILITY' && <Techniques />}
         {section === 'IDEOLOGY' && (
           <Choice group="stance" title="Stance" values={['STATED', 'INFERRED']} initial="STATED" />
         )}

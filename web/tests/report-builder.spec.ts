@@ -32,7 +32,7 @@ test('a report is put together, made and downloaded', async ({ page: p }) => {
   await expect(p.getByLabel('Typing signature')).toBeDisabled()
   await expect(p.getByText('The typing signature has not been run.')).toBeVisible()
   await expect(outline(p)).toContainText(
-    'PDF, TLP:AMBER, 9 parts, 0 appendices. It is locked for 5 years.',
+    'PDF, TLP:AMBER, 10 parts, 0 appendices. It is locked for 5 years.',
   )
   await p.getByLabel('Title').fill('  ')
   await expect(make).toBeDisabled()
@@ -48,7 +48,7 @@ test('a report is put together, made and downloaded', async ({ page: p }) => {
   await expect(p.getByLabel('Why include behaviour?')).toBeFocused()
   await p.keyboard.type('The partner asked about payment habits')
   await add(p, 'Support advert')
-  await expect(outline(p)).toContainText('TLP:AMBER+STRICT, 9 parts, 1 appendix')
+  await expect(outline(p)).toContainText('TLP:AMBER+STRICT, 10 parts, 1 appendix')
   await add(p, 'Crossing rules')
   await p.getByLabel('Note for appendix B').fill('The first rule matters')
   for (const theme of ['light', 'dark']) {
@@ -316,7 +316,7 @@ test('on a phone the outline is a bar that opens', async ({ page: p }) => {
   await builder(p)
   await expect(outline(p).getByText('Always in it')).toBeHidden()
   await outline(p)
-    .getByRole('button', { name: /9 parts, 0 appendices/ })
+    .getByRole('button', { name: /10 parts, 0 appendices/ })
     .click()
   await expect(outline(p).getByText('Always in it')).toBeVisible()
   await accessible(p)

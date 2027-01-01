@@ -71,7 +71,7 @@ function Graph({ network: n }: { network: T.Network }) {
     observer.observe(svg)
     return () => observer.disconnect()
   }, [n])
-  const { points, labels, suggestions, clusters } = useMemo(
+  const { points, labels, notes, clusters, lines } = useMemo(
     () => layout(n, width, height),
     [n, width, height],
   )
@@ -81,7 +81,10 @@ function Graph({ network: n }: { network: T.Network }) {
     <span>
       {e.suggested ? 'Suggested · ' : ''}
       {e.sign < 0 ? 'Hostile · ' : ''}
-      {e.label} · {dates(e.from, e.to)} {!e.suggested && <Confidence value={e.confidence} />}
+      {e.label}
+      {(e.kind === 'TIE' || e.from) &&
+        ' · ' + (e.kind === 'PAYMENT' && e.from === e.to ? date(e.from) : dates(e.from, e.to))}{' '}
+      {e.kind === 'TIE' && !e.suggested && <Confidence value={e.confidence} />}
     </span>
   )
   const profile = (node: T.Network['nodes'][number]) =>
@@ -107,11 +110,10 @@ function Graph({ network: n }: { network: T.Network }) {
             ),
         )}
         {n.edges.map((e) => {
-          const p = points.get(e.source)!,
-            q = points.get(e.target)!,
+          const [p, q] = lines.get(e.id)!,
             x = (p.x + q.x) / 2,
             y = (p.y + q.y) / 2,
-            note = suggestions.get(e.id)
+            note = notes.get(e.id)
           return (
             <g
               key={e.id}
@@ -122,6 +124,13 @@ function Graph({ network: n }: { network: T.Network }) {
               <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke="transparent" strokeWidth="24" />
               <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} strokeDasharray={e.suggested ? '5 4' : undefined} />
               {e.sign < 0 && <path d={'M' + (x - 5) + ' ' + (y - 5) + 'l10 10m-10 0 10-10'} />}
+              {e.kind === 'PAYMENT' && (
+                <path
+                  d="M-12 -5 -4 0 -12 5"
+                  fill="none"
+                  transform={`translate(${q.x} ${q.y}) rotate(${(Math.atan2(q.y - p.y, q.x - p.x) * 180) / Math.PI}) translate(-14 0)`}
+                />
+              )}
               {note && (
                 <text
                   stroke="var(--surface)"
@@ -132,7 +141,7 @@ function Graph({ network: n }: { network: T.Network }) {
                   y={note.y + 4}
                   textAnchor="middle"
                 >
-                  Suggested
+                  {note.text}
                 </text>
               )}
             </g>
@@ -191,9 +200,8 @@ function Graph({ network: n }: { network: T.Network }) {
       <div className="row graph-key">
         <span>● Actor</span>
         <span>■ Group</span>
-        {n.edges.some((e) => e.suggested && !suggestions.has(e.id)) && (
-          <span className="suggested">Suggested</span>
-        )}
+        {n.edges.some((e) => e.kind === 'PAYMENT') && <span>→ Paid</span>}
+        {n.edges.some((e) => e.suggested && !notes.has(e.id)) && <span className="suggested">Suggested</span>}
       </div>
       <details>
         <summary>Network table</summary>
