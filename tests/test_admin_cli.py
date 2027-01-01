@@ -32,7 +32,8 @@ def test_meta_and_people():
     assert meta["labels"]["status"]["ACTIVE"] == "Active" and meta["labels"]["declaration"]["RESPONSIBLE_PERSON"]
     assert set(meta["identifier_types"][0]) == {"key", "label", "strong"}
     assert set(meta["relationship_types"][0]) == {"key", "label", "inverse", "sign", "from", "to"}
-    assert set(meta["policy"]) == {"version", "possible_days", "sealed_days", "stale_claim_days", "minimum_words", "sufficient_words"}
+    assert set(meta["policy"]) == {"version", "possible_days", "sealed_days", "report_days", "stale_claim_days", "minimum_words", "sufficient_words"}
+    assert meta["source_url"].startswith("https://")
     assert meta["link_capture"] is False and meta["max_upload_bytes"] == 8 * 1024 * 1024
     assert str(b.user.id) in {p["id"] for p in b.get("/people").json()}
 
@@ -197,7 +198,7 @@ def test_the_demo_goes_through_every_phase_once(aside, capsys):
     said = capsys.readouterr().out
     assert "Reports made" in said and "ledger is intact" in said and "demo.analyst@example.test" in said
     with db.transaction() as conn:
-        assert value(conn, "SELECT count(*) FROM profile WHERE kind = 'GROUP'") == 1
+        assert value(conn, "SELECT count(*) FROM profile WHERE kind = 'GROUP'") == 2
         assert value(conn, "SELECT count(*) FROM item WHERE kind = 'DUMP_MATCH'") >= 1
         assert value(conn, "SELECT count(*) FROM report") == 5
         assert value(conn, "SELECT count(*) FROM review WHERE kind = 'INDEPENDENT' AND decision = 'APPROVED'") == 1

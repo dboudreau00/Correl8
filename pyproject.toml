@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,9 @@ name = "correl8"
 version = "0.1.0"
 description = "Threat actor profiler: a profile database and workspace with sealed evidence, graded claims and gated reports."
 requires-python = ">=3.12"
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "NOTICE.md"]
 dependencies = [
     "fastapi>=0.121",
     "uvicorn[standard]>=0.30",
@@ -17,7 +20,7 @@ dependencies = [
     "blake3>=1.0",
     "python-multipart>=0.0.18",
     "jinja2>=3.1",
-    "weasyprint>=66",
+    "weasyprint>=70",
     "pillow>=11",
     "idna>=3.6",
     "numpy>=2.0",

@@ -27,6 +27,7 @@ x-env: &env
   CORREL8_MAX_UPLOAD_MB: ${CORREL8_MAX_UPLOAD_MB:-512}
   CORREL8_TRUSTED_PROXIES: ${CORREL8_TRUSTED_PROXIES:-0}
   CORREL8_CAPTURE_PROXY: ${CORREL8_CAPTURE_PROXY:-}
+  CORREL8_SOURCE_URL: ${CORREL8_SOURCE_URL:-}
   CORREL8_SANDBOX: spool
   CORREL8_SPOOL_DIR: /var/spool/correl8
   CORREL8_INLINE_WORKER: "0"
@@ -46,8 +47,9 @@ services:
       retries: 30
 
   minio:
-    # Object lock is what makes sealed evidence undeletable. The build NocTORnal pins.
-    image: ghcr.io/dboudreau00/minio:RELEASE.2025-04-22T22-12-26Z
+    # Object lock is what makes sealed evidence undeletable. An unchanged mirror of the image MinIO
+    # published, which the project no longer does. Keep it off the network: SECURITY.md names its known holes.
+    image: ghcr.io/dboudreau00/minio:RELEASE.2025-04-22T22-12-26Z@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e
     restart: unless-stopped
     command: ["server", "/data"]
     environment:

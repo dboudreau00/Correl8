@@ -31,7 +31,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node licences.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src mock tests *.ts --max-warnings 0",
     "test": "playwright test",

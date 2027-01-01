@@ -82,6 +82,7 @@ class Settings:
     inline_worker: bool
     capture_proxy: str
     trusted_proxies: int
+    source_url: str
     allow_weak_sandbox: bool = False
 
     def __repr__(self) -> str:      # never print keys
@@ -108,6 +109,7 @@ def settings() -> Settings:
         inline_worker=_flag("CORREL8_INLINE_WORKER", True),
         capture_proxy=os.environ.get("CORREL8_CAPTURE_PROXY", "").strip(),
         trusted_proxies=int(os.environ.get("CORREL8_TRUSTED_PROXIES", "0")),
+        source_url=os.environ.get("CORREL8_SOURCE_URL", "").strip() or "https://github.com/dboudreau00/Correl8",
         allow_weak_sandbox=_flag("CORREL8_ALLOW_WEAK_SANDBOX"),
     )
 

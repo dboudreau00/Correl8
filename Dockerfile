@@ -14,6 +14,7 @@ COPY pyproject.toml ./
 RUN mkdir -p src/correl8 src/noctornal_ontology && touch src/correl8/__init__.py src/noctornal_ontology/__init__.py \
  && python -m venv /opt/correl8 && /opt/correl8/bin/pip install --no-cache-dir --timeout 30 --retries 5 . \
  && rm -rf build src
+COPY LICENSE NOTICE.md ./
 COPY src ./src
 COPY --from=portal /web/dist ./src/correl8/static
 RUN /opt/correl8/bin/pip install --no-cache-dir --no-deps --force-reinstall .

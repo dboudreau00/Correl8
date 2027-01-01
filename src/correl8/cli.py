@@ -44,7 +44,9 @@ def setup(args) -> int:
         return 1
     with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as out:
         out.write(env_file())
-    print(f"Wrote {path}, readable by you alone. Next: `correl8 migrate`, then `correl8 create-user --role ADMIN`.")
+    print(f"Wrote {path}, readable by you alone. Next, with Docker:\n\n  docker compose up -d --wait\n"
+          "  docker compose run --rm app correl8 create-user --email you@example.test --name \"Your name\" --role ADMIN --clearance RED\n\n"
+          "Without Docker: `correl8 migrate`, then the same `correl8 create-user`.")
     print("Copy CORREL8_KEK from it to somewhere safe. Without that key no stored file can be opened.")
     return 0
 

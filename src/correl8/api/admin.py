@@ -25,7 +25,7 @@ from correl8 import (
     views,
     vocab,
 )
-from correl8.api.core import Body, Fresh, Paged, Signed, done, ok
+from correl8.api.core import Body, Fresh, Paged, Signed, done, moment, ok
 from correl8.config import settings
 from correl8.db import Conn, all_rows, value
 from correl8.errors import Refused, invalid
@@ -51,12 +51,13 @@ def meta(ctx: Signed):
                                  for k, (label, examples) in vocab.DIMENSIONS.items()],
         "motivations": [{"key": k, "label": label} for k, label in vocab.MOTIVATIONS.items()],
         "policy": {"version": content["version"],
-                   **{k: content["retention"][k] for k in ("possible_days", "sealed_days", "stale_claim_days")},
+                   **{k: content["retention"][k] for k in ("possible_days", "sealed_days", "report_days", "stale_claim_days")},
                    **{k: content["style"][k] for k in ("minimum_words", "sufficient_words")}},
         "max_upload_bytes": settings().max_upload_bytes,
         "files_accepted": value(ctx.conn, """SELECT count(DISTINCT key) FROM declaration
                                              WHERE key IN ('PROHIBITED_CONTENT_POLICY', 'RESPONSIBLE_PERSON')""") == 2,
-        "link_capture": capture.enabled()})
+        "link_capture": capture.enabled(),
+        "source_url": settings().source_url})
 
 
 @router.get("/people")
@@ -77,19 +78,25 @@ def list_alerts(ctx: Signed, page: Paged):
     about = {r["id"]: r["dedupe"].rsplit(":", 1)[-1] for r in rows if r["kind"] in ("CLAIM_LOWERED", "SECOND_REVIEW")}
     hidden = profiles.hidden_claims(ctx.conn, ctx.user, about.values())
 
-    def words(r: dict) -> str:
+    seen = alerts.items_open(ctx.conn, ctx.user, [r["item_id"] for r in rows])
+
+    def words(r: dict) -> dict:
+        """message, other and item_id, as they are for this reader now."""
         if r["profile_id"] and r["profile_id"] not in known:
-            return _HIDDEN_ALERT
+            return {"message": _HIDDEN_ALERT, "other": None, "item_id": None}
         if about.get(r["id"]) in hidden:
-            return "A claim you cannot open on this profile needs attention."
+            return {"message": "A claim you cannot open on this profile needs attention.", "other": None, "item_id": None}
         if r["kind"] == "SHARED_IDENTIFIER":
             return alerts.shared_words(ctx.conn, ctx.user, r)
-        if r["kind"] in ("REOPENED", "REPORT_SUPERSEDED") and "“" in r["message"]:      # from before they stopped quoting the claim
-            return "The profile was reopened because a claim in a finished version changed. Earlier reports are marked superseded."
-        return r["message"]
+        if r["kind"] == "SHARED_BRANDING":
+            return alerts.branding_words(ctx.conn, ctx.user, r)
+        message = r["message"]
+        if r["kind"] in ("REOPENED", "REPORT_SUPERSEDED") and "“" in message:      # from before they stopped quoting the claim
+            message = "The profile was reopened because a claim in a finished version changed. Earlier reports are marked superseded."
+        return {"message": message, "other": None, "item_id": r["item_id"] if r["item_id"] in seen else None}
 
     return ok({"total": total, "rows": [
-        {"id": r["id"], "kind": r["kind"], "message": words(r), "profile": known.get(r["profile_id"]),
+        {"id": r["id"], "kind": r["kind"], **words(r), "profile": known.get(r["profile_id"]),
          "at": r["created_at"], "read": r["read_at"] is not None} for r in rows]})
 
 
@@ -173,18 +180,6 @@ def _need_auditor(user) -> None:
         raise Refused(403, "Only an administrator or a reviewer can read the whole ledger.")
 
 
-def _moment(text: str, *, end: bool) -> dt.datetime:
-    """A day or a time. A day given as the end includes all of it."""
-    try:
-        if len(text) == 10:
-            day = dt.date.fromisoformat(text) + dt.timedelta(days=1 if end else 0)
-            return dt.datetime.combine(day, dt.time(), dt.UTC)
-        at = dt.datetime.fromisoformat(text)
-    except (ValueError, OverflowError):
-        raise invalid("Give dates as 2026-12-09, or as a full time.") from None
-    return at if at.tzinfo else at.replace(tzinfo=dt.UTC)
-
-
 @router.get("/ledger")
 def ledger_list(ctx: Signed, page: Paged, action: Annotated[str | None, Query(max_length=60)] = None,
                 actor: Annotated[str | None, Query(max_length=200)] = None, profile_id: UUID | None = None,
@@ -208,10 +203,10 @@ def ledger_list(ctx: Signed, page: Paged, action: Annotated[str | None, Query(ma
             where.append("strpos(lower(actor_name), lower(%(actor)s)) > 0")
     if start:
         where.append("at >= %(start)s")
-        p["start"] = _moment(start, end=False)
+        p["start"] = moment(start, end=False)
     if end:
         where.append("at < %(end)s" if len(end) == 10 else "at <= %(end)s")
-        p["end"] = _moment(end, end=True)
+        p["end"] = moment(end, end=True)
     clause = " AND ".join(where)
     total = value(ctx.conn, f"SELECT count(*) FROM ledger WHERE {clause}", p)
     rows = all_rows(ctx.conn, f"SELECT * FROM ledger WHERE {clause} ORDER BY seq DESC LIMIT %(limit)s OFFSET %(offset)s", p)
