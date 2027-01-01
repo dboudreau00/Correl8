@@ -31,6 +31,9 @@ x-env: &env
   CORREL8_SANDBOX: spool
   CORREL8_SPOOL_DIR: /var/spool/correl8
   CORREL8_INLINE_WORKER: "0"
+  # Health says when the last backup was. Hours between two; without the line in .env, 0: backups are off.
+  CORREL8_BACKUP_EVERY_HOURS: ${CORREL8_BACKUP_EVERY_HOURS:-0}
+  CORREL8_BACKUP_KEEP: ${CORREL8_BACKUP_KEEP:-14}
 
 services:
   postgres:
@@ -97,6 +100,12 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
       parser: {condition: service_started}
+    # It marks the time whenever it has looked for work and the database answered. One job may take half an hour.
+    healthcheck:
+      test: ["CMD-SHELL", "test -n \"$$(find /tmp/correl8-worker.alive -mmin -35)\""]
+      interval: 10s
+      retries: 6
+      start_period: 60s
 
   # Untrusted files are opened here: no network, no secrets, no privileges, only the shared spool. Leave `init` off: as the first
   # process, the parser can end everything a file left running.
@@ -110,13 +119,34 @@ services:
     volumes: ["spool:/var/spool/correl8"]
     mem_limit: 4g
     pids_limit: 256
+    healthcheck:
+      test: ["CMD-SHELL", "test -n \"$$(find /tmp/correl8-parser.alive -mmin -35)\""]
+      interval: 10s
+      retries: 6
+      start_period: 60s
 
-  # BACKUP SERVICE GOES HERE. It runs `correl8 backup`, reads CORREL8_BACKUP_EVERY_HOURS and CORREL8_BACKUP_KEEP, and mounts
-  # ${CORREL8_BACKUP_DIR} at /backup. install.sh makes that folder, owned by uid 10001 (the image's user), mode 700.
+  # Backups on the schedule in .env (docs/design/backup.md). The one service that can reach them. install.sh makes the folder, for
+  # user 10001. Where .env names none, backups are off and this waits.
+  backup:
+    <<: *app
+    command: ["correl8", "backup", "service"]
+    environment:
+      <<: *env
+      CORREL8_BACKUP_DIR: ${CORREL8_BACKUP_DIR:+/backup}
+    volumes: ["${CORREL8_BACKUP_DIR:-no-backups}:/backup:z"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD-SHELL", "test -n \"$$(find /tmp/correl8-backup.alive -mmin -35)\""]
+      interval: 10s
+      retries: 6
+      start_period: 60s
 
 volumes:
   database:
   files:
+  # Stays empty: what the backup service mounts while no folder is set.
+  no-backups:
   # In memory, so nothing decrypted is written to disk on its way to the parser.
   spool:
     driver_opts:

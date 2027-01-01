@@ -24,7 +24,16 @@ case "$*" in
   "compose version --short") cat "$STUB/version" 2>/dev/null || echo 2.40.3 ;;
   "image inspect"*) exit 0 ;;
   "volume inspect"*) [ -f "$STUB/volume" ] ;;
+  "ps -q --filter"*) [ ! -f "$STUB/up" ] || echo c0ffee ;;
   "ps --filter"*) [ ! -f "$STUB/up" ] || echo "127.0.0.1:$(cat "$STUB/up")->8080/tcp" ;;
+  *"backup list"*) [ ! -f "$STUB/nothing" ] || { echo "There is no backup in /restore."; exit 1; }
+    opens="opens with the "; grep -q 'KEK=wwww' "$STUB_DIR/.env" 2>/dev/null && opens="NEEDS ANOTHER KEY, "
+    case $* in run*) opens="" ;; esac
+    echo "  2027-01-01T120000Z       5 files      1.2 MB   ledger row 9   ${opens}key k7" ;;
+  *"correl8 restore"*) [ ! -f "$STUB/refuse" ] || { echo "This installation already holds data" >&2; exit 1; }; echo 1 > "$STUB/admins"; echo "Restored from backup" ;;
+  *"backup status"*) echo "Last backup     Made on 2027-01-01" ;;
+  *"backup run"*) [ ! -f "$STUB/full" ] || { echo "The backup folder is full." >&2; exit 1; } ;;
+  *"--status running backup"*) echo beef ;;
   run*"correl8 setup"*) cat <<'ENV'
 POSTGRES_PASSWORD=stub-owner
 CORREL8_APP_PASSWORD=stub-app
@@ -37,6 +46,7 @@ ENV
   run*) exit 0 ;;
   *" ps -a --format"*worker) [ ! -f "$STUB/crash" ] || echo "Restarting (1) 2 seconds ago" ;;
   *" config --services") printf 'app\nworker\n' ;;
+  *" up -d"*"postgres minio") touch "$STUB/volume" ;;
   *" up -d"*) touch "$STUB/volume"; sed -n 's/^CORREL8_PORT=//p' "$STUB_DIR/.env" > "$STUB/up" ;;
   *"FROM app_user WHERE role"*) cat "$STUB/admins" 2>/dev/null || echo 0 ;;
   *"FROM app_user"*) cat "$STUB/admins" 2>/dev/null || echo 0 ;;
@@ -128,7 +138,7 @@ check "this machine only" env_is CORREL8_BIND=127.0.0.1
 check "no proxy trusted" env_is CORREL8_TRUSTED_PROXIES=0
 check "the temporary password is shown" says "stub-temporary"
 for secret in stub-owner stub-app stub-storage stub-key-not-a-key; do check "never prints $secret" never_says "$secret"; done
-check "warns that nothing backs up yet" says "no backup service"
+check "says when backups are made" says "every 24 hours, 14 copies kept"
 
 # -- twice ------------------------------------------------------------------------------------------------------------
 before=$(cat "$STUB_DIR/.env")
@@ -141,6 +151,48 @@ check ".env untouched" test "$before" = "$(cat "$STUB_DIR/.env")"
 run --yes --port 9999;                    check "a changed setting needs --configure" code 2
 run --yes --configure --port 9999;        check "configure changes it" code 0; check "port written" env_is CORREL8_PORT=9999
 check "base url follows" env_is CORREL8_BASE_URL=http://localhost:9999
+
+run --status;                             check "status" code 0; check "says when the last backup was" says "Last backup     Made on"
+run --update;                             check "updates" code 0; check "makes a backup first" called "backup run"
+check "stops the backup service for it" called "stop app worker parser backup"
+touch "$STUB/full"; ups=$(times ' up -d'); run --update
+check "no backup, no update" code 1; check "says why" says "folder is full"; check "nothing was restarted" test "$(times ' up -d')" = "$ups"
+run --update --no-backups;                check "unless that is accepted" code 0
+
+# -- an installation from before there were backups ------------------------------------------------------------------
+fresh; run "${ready[@]}"
+sed -i '/BACKUP/d;/CONFIGURED/d' "$STUB_DIR/.env"
+run --update;                             check "it updates" code 0; check "says backups are off" says "backups are OFF"
+check "and makes none" test "$(times 'backup run')" = 0
+run --status;                             check "status says so too" says "OFF (./install.sh --configure turns them on)"
+check "nothing was turned on behind their back" test "$(grep -c BACKUP "$STUB_DIR/.env")" = 0
+run --yes --key-saved --configure;        check "configure turns them on" code 0; check "every day" env_is CORREL8_BACKUP_EVERY_HOURS=24
+check "in a folder that is there" test -d "$HOME/correl8-backups"
+
+# -- a new machine -----------------------------------------------------------------------------------------------------
+A_KEY=$(printf 'k%.0s' $(seq 43))= WRONG=$(printf 'w%.0s' $(seq 43))=
+fresh; mkdir "$WORK/copy"; run --restore "$WORK/copy" --yes
+check "a restore needs the key" code 3;   check "and makes nothing without" test ! -e "$STUB_DIR/.env"
+CORREL8_KEK=short run --restore "$WORK/copy" --yes;    check "something that is no key" code 2; check "no .env from it" test ! -e "$STUB_DIR/.env"
+CORREL8_KEK=$WRONG run --restore "$WORK/copy" --yes;   check "the wrong key" code 1; check "says so" says "not the key this backup was made under"
+check "leaves no .env behind" test ! -e "$STUB_DIR/.env"; check "starts nothing" test "$(times ' up -d')" = 0
+CORREL8_KEK=$A_KEY run --restore "$WORK/copy" --yes;   check "restores" code 0; check "says so" says "Restored. Open"
+check "with the key given" env_is "CORREL8_KEK=$A_KEY"; check "under the name it had" env_is CORREL8_KEK_ID=k7
+check "never prints the key" never_says "$A_KEY"
+check "backups go on" env_is CORREL8_BACKUP_EVERY_HOURS=24
+check "the backup is only read" called "copy:/restore:ro"
+check "no second administrator is made" test "$(times create-user)" = 0
+run --restore "$WORK/copy" --yes;         check "not over a running one" code 1; check "says so" says "running here"
+fresh; mkdir -p "$WORK/copy/abc/runs/2027-01-01T120000Z"
+CORREL8_KEK=$A_KEY run --restore "$WORK/copy/abc/runs/2027-01-01T120000Z/" --yes
+check "one backup of several" code 0;     check "with the files it shares" called "correl8 restore /restore/runs/2027-01-01T120000Z"
+fresh; touch "$STUB/refuse"; CORREL8_KEK=$A_KEY run --restore "$WORK/copy" --yes
+check "a restore that fails is a failure" code 1; check "the app is not started" test "$(times ' up -d')" = 1
+rm "$STUB/refuse"; run --restore "$WORK/copy" --yes;   check "and can be run again" code 0
+fresh; touch "$STUB/nothing"; CORREL8_KEK=$A_KEY run --restore "$WORK/copy" --yes; check "a folder with no backup" code 1
+fresh; run --restore "$WORK/nowhere";     check "no such folder" code 2
+fresh; touch "$STUB/volume"; CORREL8_KEK=$A_KEY run --restore "$WORK/copy" --yes; check "data without .env" code 1; check "no new secrets" test ! -e "$STUB_DIR/.env"
+run --restore "$WORK/copy" --demo;        check "not with --demo" code 2
 
 # -- a demonstration, then the real thing ----------------------------------------------------------------------------
 fresh; run --demo --yes;                  check "demo installs" code 0;   check "demo has no backups" env_is CORREL8_BACKUP_EVERY_HOURS=0

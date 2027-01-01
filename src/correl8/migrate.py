@@ -24,7 +24,8 @@ def migration_files() -> list[tuple[str, str]]:
     return sorted((f.name, f.read_text()) for f in folder.iterdir() if f.name.endswith(".sql"))
 
 
-def migrate(owner_url: str | None = None, app_url: str | None = None) -> list[str]:
+def migrate(owner_url: str | None = None, app_url: str | None = None, *, upto: set[str] | None = None) -> list[str]:
+    """`upto` is for a restore: only the files the backup was made under, and no rights given yet."""
     applied: list[str] = []
     with psycopg.connect(owner_url or owner_database_url()) as conn:
         conn.execute("SELECT pg_advisory_xact_lock(824002)")
@@ -37,10 +38,13 @@ def migrate(owner_url: str | None = None, app_url: str | None = None) -> list[st
                 if seen[name] != digest:
                     raise RuntimeError(f"{name} was edited after it ran. Add a new file instead")
                 continue
+            if upto is not None and name not in upto:
+                continue
             conn.execute(text)
             conn.execute("INSERT INTO schema_migration (name, sha256) VALUES (%s, %s)", (name, digest))
             applied.append(name)
-        _grant(conn, app_url or settings().database_url)
+        if upto is None:
+            _grant(conn, app_url or settings().database_url)
     return applied
 
 

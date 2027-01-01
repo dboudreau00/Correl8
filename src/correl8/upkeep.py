@@ -17,6 +17,7 @@ from correl8 import (
     access,
     accounts,
     alerts,
+    backup,
     claims,
     crypto,
     events,
@@ -306,6 +307,7 @@ def _keys(conn: Conn) -> tuple[bool, str]:
 CHECKS = (("database", "Database", _database), ("storage", "Storage and object lock", _storage),
           ("sandbox", "File reader is offline", _sandbox), ("worker", "Worker", _worker),
           ("anchor", "Last ledger anchor", _anchored), ("ledger", "Last ledger check", _verified),
+          ("backup", "Last backup", backup.health_last), ("backup_check", "Last backup check", backup.health_check),
           ("keys", "Encryption keys", _keys))
 
 

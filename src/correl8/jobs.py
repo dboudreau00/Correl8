@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import importlib
 import logging
+import tempfile
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from correl8 import sandbox, store
 from correl8.db import Conn, Jsonb, all_rows, one, transaction, value
@@ -104,14 +106,17 @@ def run_all(limit: int = 1000) -> int:
 
 def work(stop: threading.Event) -> None:
     """The worker's loop: jobs as they come, upkeep once a day, and now and then what a killed process left behind."""
+    from correl8 import backup
     _load()
-    sweep_at = 0.0
+    sweep_at, began = 0.0, time.monotonic()
     while not stop.is_set():
         try:
             if time.monotonic() >= sweep_at:
                 sweep_at = time.monotonic() + 3600
                 store.sweep()
+                backup.watch(time.monotonic() - began)
             _daily()
+            Path(tempfile.gettempdir(), "correl8-worker.alive").touch()      # the container's health check: it runs, and the database answers
             busy = run_one()
         except Exception:  # noqa: BLE001 - the database may be away for a moment
             log.exception("the worker hit a problem and will try again")

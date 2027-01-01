@@ -28,8 +28,9 @@ With no options it installs Correl8, asking what it needs. Run it again at any t
 What to do
   --demo                 install with the invented demonstration case instead of your own administrator
   --configure            show the security settings of an installation and change them
-  --update               fetch or build the new version, update the database and restart; data is kept
-  --status               say what is running and how it is set up
+  --update               fetch or build the new version, update the database and restart; data is kept, and a backup is made first
+  --status               say what is running, how it is set up, and when the last backup was
+  --restore FOLDER       on a new machine: install, and put the newest backup in FOLDER back (or one backup, FOLDER/.../runs/TIME)
   --uninstall            remove Correl8 and destroy its data (asks twice)
   --help                 this text
 
@@ -44,9 +45,10 @@ Answers, for a run that cannot ask (each also has an environment variable)
   --backup-dir FOLDER    where backups go (default ~/correl8-backups)       CORREL8_BACKUP_DIR
   --backup-every HOURS   how often (default 24; 0 turns backups off)        CORREL8_BACKUP_EVERY_HOURS
   --backup-keep N        how many copies to keep (default 14)               CORREL8_BACKUP_KEEP
-  --no-backups           turn automatic backups off and accept the risk
+  --no-backups           turn automatic backups off and accept the risk; with --update, do not make one first
   --key-saved            you have a copy of CORREL8_KEK stored apart from this machine and the backups   CORREL8_KEY_SAVED=1
   --delete-everything    with --uninstall and --yes: really destroy the data
+  With --restore, the key of the backup is asked for. A run that cannot ask reads it from the environment       CORREL8_KEK
 
 Exit codes: 0 done, 1 refused or failed, 2 a wrong option or value, 3 stopped until you confirm or answer something.
 EOF
@@ -70,6 +72,8 @@ IN_BACKUP_EVERY=${CORREL8_BACKUP_EVERY_HOURS:-}
 IN_BACKUP_KEEP=${CORREL8_BACKUP_KEEP:-}
 IN_KEY_SAVED=${CORREL8_KEY_SAVED:-}
 IN_LOCAL=0
+IN_KEK=${CORREL8_KEK:-}
+RESTORE_FROM=""
 
 need_value() { [ "$1" -ge 2 ] || die "$2 needs a value. See ./install.sh --help" 2; }
 
@@ -82,6 +86,7 @@ while [ $# -gt 0 ]; do
     --update) ACTION=update ;;
     --status) ACTION=status ;;
     --uninstall) ACTION=uninstall ;;
+    --restore) need_value $# "$1"; ACTION=restore; RESTORE_FROM=$2; shift ;;
     --delete-everything) DELETE_EVERYTHING=1 ;;
     --local) IN_LOCAL=1 ;;
     --no-backups) NO_BACKUPS=1; IN_BACKUP_EVERY=0 ;;
@@ -132,6 +137,7 @@ if [ -n "$IN_BACKUP_KEEP" ]; then
   { valid_number "$IN_BACKUP_KEEP" && [ "$((10#$IN_BACKUP_KEEP))" -ge 1 ]; } || die "--backup-keep is a number of copies, at least 1, not '$IN_BACKUP_KEEP'." 2
 fi
 [ -z "$IN_EMAIL" ] || valid_email "$IN_EMAIL" || die "'$IN_EMAIL' does not look like an email address." 2
+[ "$DEMO" = 0 ] || [ "$ACTION" != restore ] || die "Give --demo or --restore, not both." 2
 [ "$DEMO" = 0 ] || [ -z "$IN_BASE_URL" ] || die "The demonstration has published sign-in details, so it is for this machine only." 2
 
 on_interrupt() {
@@ -424,7 +430,18 @@ absolute_folder() { # absolute_folder TYPED -> FOLDER
   FOLDER=$typed
 }
 
-# The folder belongs to uid 10001, the user inside the image, so that the backup service can write and nobody else can read.
+# The group that may read and copy the backups: that of the person installing, when nobody else is in it. They hold the key in .env
+# already, and the backups are encrypted. Empty when the group is shared.
+backup_group() {
+  local user group
+  user=${SUDO_USER:-$(id -un)}
+  group=$(id -gn "$user" 2>/dev/null) || return 0
+  [ "$group" = "$user" ] || return 0
+  [ -z "$(getent group "$group" 2>/dev/null | cut -d: -f4)" ] || return 0
+  printf '%s' "$OWNER_GID"
+}
+
+# The folder belongs to uid 10001, the user inside the image, so that only the backup service can write.
 prepare_backup_dir() {
   absolute_folder "$BACKUP_DIR"
   BACKUP_DIR=$FOLDER
@@ -450,8 +467,13 @@ prepare_backup_dir() {
     (umask 077; mkdir -p "$BACKUP_DIR") || die "$BACKUP_DIR could not be created. Create it yourself (sudo mkdir -p '$BACKUP_DIR' && sudo chown $OWNER_UID '$BACKUP_DIR') and run this again." 2
     chmod 700 "$BACKUP_DIR"
   fi
+  # Backups carried over from another machine are in the name of whoever copied them.
+  local group rights=700
+  group=$(backup_group)
+  [ -z "$group" ] || rights=2750
   docker run --rm --network none --user 0:0 --security-opt label=disable -v "$BACKUP_DIR":/backup "$IMAGE" \
-    sh -c 'chown 10001:10001 /backup && chmod 700 /backup' >/dev/null 2>&1 || true
+    sh -c "find /backup ! -user 10001 -exec chown -h 10001:${group:-10001} {} + ; chown 10001:${group:-10001} /backup && chmod $rights /backup" \
+    >/dev/null 2>&1 || true
   docker run --rm --network none --user 10001:10001 --security-opt label=disable -v "$BACKUP_DIR":/backup "$IMAGE" \
     sh -c 'touch /backup/.correl8-backup' >/dev/null 2>&1 ||
     die "Correl8 cannot write to $BACKUP_DIR. Network shares and Windows drives often refuse this. Choose a folder on a Linux disk." 2
@@ -463,7 +485,12 @@ choose_backups() {
   if [ "$INTERACTIVE" = 1 ]; then
     say ""
     say "2. Backups. A copy on another disk survives the failure of this one."
-    say "   The folder will be closed to every account but Correl8's own (reading it later needs sudo)."
+    if [ -n "$(backup_group)" ]; then
+      say "   Only Correl8 will be able to write there, and only you to read it, so you can copy it elsewhere."
+    else
+      say "   The folder will be closed to every account but Correl8's own (reading it later needs sudo)."
+    fi
+    say "   Backups are encrypted with the key of step 3, and the key is never in them."
     ask "   Backup folder" "$BACKUP_DIR"; BACKUP_DIR=$REPLY_VALUE
     while :; do
       ask "   Hours between backups, 0 for none" "$BACKUP_EVERY"
@@ -518,7 +545,14 @@ confirm_key() {
 Store a copy of CORREL8_KEK, then run ./install.sh again (without a terminal: add --key-saved)." 3
 }
 
-backup_service() { compose config --services 2>/dev/null | grep -qx backup; }
+# In words, from .env. An installation made before there were backups has none of these lines.
+backup_plan() {
+  local every keep
+  every=$(env_get CORREL8_BACKUP_EVERY_HOURS); keep=$(env_get CORREL8_BACKUP_KEEP)
+  if ! valid_number "$every" || [ "$((10#$every))" -eq 0 ]; then printf 'OFF (./install.sh --configure turns them on)'; return 0; fi
+  printf 'every %s hours, %s copies kept' "$every" "${keep:-14}"
+}
+backups_on() { case $(backup_plan) in OFF*) return 1 ;; esac; }
 
 summary() {
   head1 "Your choices"
@@ -531,7 +565,6 @@ summary() {
   say "  Backup folder   $BACKUP_DIR"
   if [ "$((10#$BACKUP_EVERY))" -eq 0 ]; then say "  Backups         OFF"; else say "  Backups         every $BACKUP_EVERY hours, $BACKUP_KEEP copies kept"; fi
   say "  Key             CORREL8_KEK in $ENV_FILE$([ -z "$(env_get CORREL8_KEY_CONFIRMED)" ] || printf ', saved elsewhere (confirmed %s)' "$(env_get CORREL8_KEY_CONFIRMED)")"
-  backup_service || say "  NOTE            this version has no backup service yet: nothing is backed up automatically."
 }
 
 configure() {
@@ -559,10 +592,10 @@ configure_demo() {
 
 # -- running ------------------------------------------------------------------------------------------------------
 
-# --wait only watches services with a health check. The worker and the parser have none, so a crash loop is looked for too.
+# A part can pass its first health check and then fall over, so a crash loop is looked for too.
 restarts() {
   local id
-  for id in $(compose ps -q worker parser app 2>/dev/null); do
+  for id in $(compose ps -q worker parser backup app 2>/dev/null); do
     docker inspect -f '{{.RestartCount}}' "$id" 2>/dev/null || true
   done
 }
@@ -571,7 +604,7 @@ stack_failed() {
   printf '\nCorrel8 did not start properly. The state of each part:\n' >&2
   compose ps -a >&2 || true
   local service
-  for service in migrate postgres minio app worker parser; do
+  for service in migrate postgres minio app worker parser backup; do
     if compose ps -a --format '{{.Status}}' "$service" 2>/dev/null | grep -Eq 'unhealthy|^Restarting|^Exited \([1-9]|^Created' ||
        [ "$service" = "${1:-}" ]; then
       printf '\nThe last lines from %s:\n' "$service" >&2
@@ -591,16 +624,17 @@ start_stack() {
   sleep "${CORREL8_SETTLE_SECONDS:-6}"
   after=$(restarts)
   [ "$before" = "$after" ] || stack_failed worker
-  for service in app worker parser; do
+  for service in app worker parser backup; do
     ! compose ps -a --format '{{.Status}}' "$service" 2>/dev/null | grep -Eq '^Restarting|^Exited' || stack_failed "$service"
   done
 }
 
 sql() { compose exec -T postgres psql -U correl8 -d correl8 -tAc "$1" </dev/null | tr -d '[:space:]'; }
 
-in_app() { # a correl8 command inside the running app; its output is not kept in Docker's logs
-  if [ -t 0 ] && [ -t 1 ]; then compose exec app "$@"; else compose exec -T app "$@" </dev/null; fi
+in_service() { # in_service NAME COMMAND...: a command inside a running part; its output is not kept in Docker's logs
+  if [ -t 0 ] && [ -t 1 ]; then compose exec "$@"; else compose exec -T "$@" </dev/null; fi
 }
+in_app() { in_service app "$@"; }
 
 next_steps() {
   say ""
@@ -718,7 +752,7 @@ do_configure() {
   head1 "Current settings"
   say "  Address         $(env_get CORREL8_BASE_URL) (listens on $(env_get CORREL8_BIND):$(env_get CORREL8_PORT))"
   say "  Backup folder   $(env_get CORREL8_BACKUP_DIR)"
-  say "  Backups         every $(env_get CORREL8_BACKUP_EVERY_HOURS) hours, $(env_get CORREL8_BACKUP_KEEP) copies (0 hours means off)"
+  say "  Backups         $(backup_plan)"
   say "  Key confirmed   $(env_get CORREL8_KEY_CONFIRMED)"
   if [ "$INTERACTIVE" = 1 ]; then
     ask "Port" "$PORT"; valid_port "$REPLY_VALUE" && PORT=$REPLY_VALUE
@@ -731,12 +765,24 @@ do_configure() {
   start_stack
   say ""
   say "Settings applied. Open $(open_url)"
+  ! backups_on || say "The backup service was started again with them. It makes a backup when the last one is older than that."
 }
 
 do_update() {
   need_installation; check_room
   load_settings
-  say "Updating keeps all data. The database can only move forwards, so take a copy first if you have no recent backup."
+  say "Updating keeps all data. The database can only move forwards, so a backup is the way back."
+  if ! backups_on; then
+    warn "Automatic backups are OFF, so none was made. ./install.sh --configure turns them on."
+  elif [ "$NO_BACKUPS" = 1 ]; then
+    warn "No backup is made first, as you asked."
+  elif [ -n "$(compose ps -q --status running backup 2>/dev/null)" ]; then
+    head1 "Making a backup first"
+    in_service backup correl8 backup run || die "No backup could be made, for the reason above, so nothing was updated.
+Put that right and run this again. To update without one: ./install.sh --update --no-backups"
+  else
+    warn "The backup service is not running, so no backup was made first."
+  fi
   local old new
   old=$(docker image inspect --format '{{.Id}}' "$(image_ref)" 2>/dev/null || true)
   # A checkout is built from the files as they are (run `git pull` first). A package names its version in compose.yml.
@@ -744,7 +790,7 @@ do_update() {
   new=$(docker image inspect --format '{{.Id}}' "$IMAGE" 2>/dev/null || true)
   [ "$old" != "$new" ] || say "This is already the version that was here."
   head1 "Stopping the application"
-  compose stop app worker parser
+  compose stop app worker parser backup 2>/dev/null || compose stop app worker parser
   start_stack
   say ""
   say "Updated. Open $(open_url)"
@@ -759,8 +805,10 @@ do_status() {
   say "Address         $(open_url) (listens on $BIND:$PORT)"
   say "Installed from  $DIR"
   say "Backup folder   $(env_get CORREL8_BACKUP_DIR)"
-  say "Backups         every $(env_get CORREL8_BACKUP_EVERY_HOURS) hours, $(env_get CORREL8_BACKUP_KEEP) copies (0 hours means off)"
-  backup_service || say "                this version has no backup service yet: nothing is backed up automatically."
+  say "Backups         $(backup_plan)"
+  if backups_on; then
+    compose exec -T backup correl8 backup status </dev/null 2>/dev/null || say "                Look into that: cd '$DIR' && docker compose logs --tail 50 backup"
+  fi
   say "Key confirmed   $(env_get CORREL8_KEY_CONFIRMED)"
   local admins
   if admins=$(sql "SELECT count(*) FROM app_user WHERE role = 'ADMIN' AND is_active" 2>/dev/null); then
@@ -768,6 +816,78 @@ do_status() {
   else
     say "Administrators  unknown: the database is not running (./install.sh starts it)"
   fi
+}
+
+# A new machine: the backup, the key that was stored apart from it, and this. What the backup holds decides everything else.
+do_restore() {
+  check_platform; check_docker; check_room; check_docker_tcp; check_files
+  if [ ! -f "$ENV_FILE" ] && has_data; then
+    die "This machine already holds Correl8 data (Docker volume ${PROJECT}_database), and a restore only goes into an empty installation.
+Only if that data is to be thrown away: ./install.sh --uninstall, and then this again."
+  fi
+  [ -z "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=app" 2>/dev/null)" ] ||
+    die "Correl8 is running here, and a restore only goes into an empty installation. Use a new machine or a new folder.
+Only if what is here is to be thrown away: ./install.sh --uninstall, and then this again."
+  absolute_folder "$RESTORE_FROM"
+  local from=$FOLDER inside=/restore listed newest kid made_env=0 reader key
+  [ -d "$from" ] || die "There is no folder $from." 2
+  # One backup shares its files with the others beside it, so the folder above is what has to be seen.
+  case $from in */runs/*) inside=/restore/runs/${from##*/}; from=${from%/runs/*} ;; esac
+  load_settings
+  check_bind
+  ! port_busy "$BIND" "$PORT" || die "Port $PORT is in use by another program. Choose another with --port."
+  get_image
+  # Read as whoever the folder belongs to. It is only read, and nothing is changed in it.
+  reader=$(owner_of "$from"):$(stat -c %g "$from" 2>/dev/null || stat -f %g "$from")
+  listed=$(docker run --rm --network none --user "$reader" --security-opt label=disable -v "$from":/restore:ro "$IMAGE" correl8 backup list "$inside" 2>&1) ||
+    die "$listed
+Give the folder that holds .correl8-backup, or a copy of it."
+  head1 "Backups in $RESTORE_FROM"
+  say "$listed"
+  newest=$(printf '%s\n' "$listed" | grep ' key ' | head -n 1)
+  kid=${newest##* key }
+
+  if [ ! -f "$ENV_FILE" ]; then
+    key=$IN_KEK
+    if [ -z "$key" ]; then
+      [ "$INTERACTIVE" = 1 ] || die "A restore needs the key you stored when Correl8 was installed. Copy the old .env into $DIR, or give the key in the
+environment: CORREL8_KEK=... ./install.sh --restore ..." 3
+      say ""
+      say "The key. You stored a copy of CORREL8_KEK when Correl8 was installed: 44 characters, ending in =."
+      printf '   Paste it here (it is not shown): ' >&2
+      IFS= read -rs key || die "No answer could be read." 3
+      printf '\n' >&2
+    fi
+    key=$(printf '%s' "${key#CORREL8_KEK=}" | tr -d '[:space:]')
+    printf '%s' "$key" | grep -Eq '^[A-Za-z0-9+/]{43}=$' || die "That is not a key: it has 44 characters and ends in =. Nothing was installed." 2
+    make_env
+    made_env=1
+    env_set CORREL8_KEK "$key"
+    env_set CORREL8_KEK_ID "$kid"
+    key="" IN_KEK=""
+  else
+    say "Using the key in $ENV_FILE."
+  fi
+  if ! compose run --rm -T --no-deps --user "$reader" -v "$from:/restore:ro,z" migrate correl8 backup list "$inside" </dev/null 2>/dev/null |
+       grep ' key ' | head -n 1 | grep -q 'opens'; then
+    [ "$made_env" = 0 ] || rm -f "$ENV_FILE"
+    die "That is not the key this backup was made under. Nothing was installed.
+The key is the CORREL8_KEK line of the .env that the old machine had."
+  fi
+  [ "$made_env" = 0 ] || env_set CORREL8_KEY_CONFIRMED "$(date -u +%Y-%m-%d)"
+  configure                       # an .env brought along names the folders of the old machine
+
+  head1 "Restoring"
+  compose up -d --wait --wait-timeout 300 --no-build postgres minio || stack_failed
+  compose run --rm -T --no-deps --user "$reader" -v "$from:/restore:ro,z" migrate correl8 restore "$inside" </dev/null || {
+    compose stop postgres minio >/dev/null 2>&1 || true
+    die "
+The restore did not finish, for the reason above. The backup was not changed. Put that right and run the same command again."
+  }
+  start_stack
+  say ""
+  say "Restored. Open $(open_url) and sign in with the account, password and authenticator you had before."
+  say "  Backups         $(backup_plan)"
 }
 
 do_uninstall() {
@@ -802,4 +922,5 @@ case $ACTION in
   update) do_update ;;
   status) do_status ;;
   uninstall) do_uninstall ;;
+  restore) do_restore ;;
 esac

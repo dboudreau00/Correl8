@@ -140,10 +140,10 @@ def ledger_verify(args) -> int:
         ledger.record(conn, ledger.SYSTEM, "LEDGER_VERIFIED", intact=v.intact, rows=v.rows, anchors=v.anchors,
                       problems=len(v.problems))
     if v.intact:
-        print(f"The ledger is intact: {v.rows} rows, compared with {v.anchors} anchors in locked storage.")
+        print("\n".join([f"The ledger is intact: {v.rows} rows, compared with {v.anchors} anchors in locked storage.", *v.restored]))
         return 0
     print("The ledger is NOT intact. Keep the database as it is and find out what changed it.", file=sys.stderr)
-    for problem in v.problems:
+    for problem in v.problems + v.restored:
         print(f"  {problem}", file=sys.stderr)
     return 1
 
@@ -168,6 +168,83 @@ def policy_load(args) -> int:
     with transaction() as conn:
         row = upkeep.load_policy(conn, text, ledger.SYSTEM)
     print(f"Policy edition {row['version']} is in force.")
+    return 0
+
+
+def backup_run(args) -> int:
+    from correl8 import backup
+    print(backup.made_words(backup.run(reread=args.full, say=print)))
+    return 0
+
+
+def backup_verify(args) -> int:
+    from correl8 import backup
+    checked = backup.verify(args.folder)
+    if checked.problems:
+        print(f"Backup {checked.run.name} did NOT pass its check.", file=sys.stderr)
+        print("\n".join(f"  {p}" for p in checked.problems), file=sys.stderr)
+        return 1
+    print(f"Backup {checked.run.name} is whole: {checked.files} files, {backup.size_words(checked.bytes)}. " + (
+        "Every stored file opened with the key and is the one that was taken in." if checked.opened else
+        "Every file is as it was written. Without the key it was not tried whether they open."))
+    if missing := checked.catalogue.get("missing"):
+        print(f"{len(missing)} stored files were already gone or damaged when it was made, and are not in it.")
+    return 0
+
+
+def backup_list(args) -> int:
+    from correl8 import backup, backup_set
+    folder = Path(args.folder) if args.folder else backup.folder_of(None)
+    try:
+        alone = [(folder, [backup_set.load(folder)], {})] if (folder / backup_set.MANIFEST).is_file() else []
+        found = alone or [(place, *backup_set.runs(place)) for place in backup_set.places(folder)]
+    except (OSError, ValueError) as exc:
+        print(f"{folder} cannot be read: {exc}", file=sys.stderr)
+        return 1
+    for place, good, bad in found:
+        if len(found) > 1:
+            print(f"{place}:")
+        for run in reversed(good):
+            print(f"  {run.name}   {len(run.objects):>6} files   {backup.size_words(run.size):>9}   ledger row {run.manifest['ledger']['row']}   "
+                  f"{backup.key_words(run)}key {run.manifest['key']['id']}")
+        for name, why in bad.items():
+            print(f"  {name}   CANNOT BE READ: {why}")
+    if not any(good for _, good, _ in found):
+        print(f"There is no backup in {folder}.", file=sys.stderr)
+        return 1
+    return 0
+
+
+def backup_status(args) -> int:
+    from correl8 import backup
+    from correl8.db import transaction
+    with transaction() as conn:
+        last, check = backup.health_last(conn), backup.health_check(conn)
+    print(f"Last backup     {last[1]}\nLast check      {check[1]}")
+    return 0 if last[0] and check[0] else 1
+
+
+def backup_service(args) -> int:
+    from correl8 import backup
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))           # a run in hand is thrown away, and made again at the next start
+    backup.serve()
+    return 0
+
+
+def restore(args) -> int:
+    from correl8.restore import restore as put_back
+    done = put_back(args.folder, keep_storage=args.keep_storage)
+    print(f"\nRestored from backup {done['run']}.\n  {done['files']} stored files are back, each read back from storage and the same as when it was taken in.")
+    print(f"  The ledger is {'intact' if done['intact'] else 'NOT intact, as it was when the backup was made'}: {done['rows']} rows, compared with {done['anchors']} anchors.")
+    for n, words in ((done["expired"], "files are back without a lock, because the date they were locked until has passed."),
+                     (done["left_behind"], "ledger anchors are newer than the backup. They are on record as left behind."),
+                     (done["strays"], "files in storage belong to nothing any more: they came in after the backup was made.")):
+        if n:
+            print(f"  {n} {words}")
+    if done["missing"]:
+        print(f"  {len(done['missing'])} files were already gone or damaged when the backup was made, and are not back:")
+        print("\n".join(f"    {i}" for i in done["missing"]))
+    print("  Everybody signs in again. What was entered after the backup was made is not here.")
     return 0
 
 
@@ -207,6 +284,17 @@ def _arguments() -> argparse.ArgumentParser:
     add(group, "anchor", ledger_anchor, "copy the head of the ledger to locked storage")
     group = commands.add_parser("policy", help="change the rules reports are held to").add_subparsers(required=True, metavar="action")
     add(group, "load", policy_load, "load a new edition of the policy file").add_argument("file")
+    group = commands.add_parser("backup", help="make, check and list backups").add_subparsers(required=True, metavar="action")
+    add(group, "run", backup_run, "make a backup now").add_argument(
+        "--full", action="store_true", help="also read every file copied before, and copy again what is damaged")
+    add(group, "verify", backup_verify, "read a backup from end to end").add_argument(
+        "folder", nargs="?", help="a backup folder or one backup in it (default: the newest in this installation's own folder)")
+    add(group, "list", backup_list, "list the backups in a folder").add_argument("folder", nargs="?")
+    add(group, "status", backup_status, "say when the last backup and the last check were, and how they went")
+    add(group, "service", backup_service, "make backups on the schedule in .env")
+    p = add(commands, "restore", restore, "put a backup back into an empty installation")
+    p.add_argument("folder", help="a backup folder, for its newest backup, or one backup in it")
+    p.add_argument("--keep-storage", action="store_true", help="only the database was lost: what is in storage stays")
     add(commands, "demo", demo, "fill an empty database with a fictional case")
     return top
 
@@ -224,8 +312,9 @@ def main(argv: list[str] | None = None) -> int:
     except Refused as exc:
         print("\n".join([exc.message, *(f"  {r}" for r in exc.reasons)]), file=sys.stderr)
         return 1
-    except psycopg.OperationalError:
-        print("The database did not answer. Check that it is running and that .env points at it.", file=sys.stderr)
+    except psycopg.OperationalError as exc:
+        from correl8.db import why_not
+        print(why_not(exc), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130

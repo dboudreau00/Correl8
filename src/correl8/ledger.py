@@ -30,6 +30,7 @@ class Verdict:
     rows: int
     problems: list[str] = field(default_factory=list)
     anchors: int = 0
+    restored: list[str] = field(default_factory=list)      # each recorded restore, in words
 
     @property
     def intact(self) -> bool:
@@ -44,7 +45,8 @@ def verify(conn: Conn, *, check_anchors: bool = True, limit: int = 20) -> Verdic
     anchors = all_rows(conn, "SELECT seq, hash, object_key FROM ledger_anchor ORDER BY seq")
     # Listed before the walk, so that every row anchored by now is one the walk will reach.
     locked = {key: _row_of(key) for key in store.list_anchors()} if check_anchors else {}
-    wanted = {a["seq"] for a in anchors} | set(locked.values())
+    restores = store.restores() if check_anchors else {}
+    wanted = {a["seq"] for a in anchors} | set(locked.values()) | {_read_restore(b).get("row") for b in restores.values()}
     with conn.cursor(name="ledger_walk") as cur:
         cur.itersize = 2000
         cur.execute("""SELECT l.seq, l.prev_hash, l.hash,
@@ -64,9 +66,11 @@ def verify(conn: Conn, *, check_anchors: bool = True, limit: int = 20) -> Verdic
             previous, expected = row["hash"], row["seq"] + 1
             if row["seq"] in wanted:
                 hashes[row["seq"]] = row["hash"]
+    restored: list[str] = []
     if check_anchors and len(problems) < limit:
-        problems += _check_anchors(anchors, locked, hashes)
-    return Verdict(expected - 1, problems, len({a["object_key"] for a in anchors} | locked.keys()))
+        left, restored, wrong = _left_behind(conn, restores, hashes)
+        problems += wrong + _check_anchors(anchors, locked, hashes, left)
+    return Verdict(expected - 1, problems, len({a["object_key"] for a in anchors} | locked.keys()), restored)
 
 
 def _row_of(key: str) -> int | None:
@@ -75,24 +79,61 @@ def _row_of(key: str) -> int | None:
     return int(found[1]) if found else None
 
 
-def _check_anchors(anchors: list[dict], locked: dict[str, int | None], hashes: dict[int, bytes]) -> list[str]:
+def _read_restore(body: bytes) -> dict:
+    try:
+        said = json.loads(body)
+        return {"row": int(said["row"]), "hash": str(said["hash"]), "at": str(said["at"]), "backup": str(said["backup"]),
+                "left_behind": [(str(key), str(version)) for key, version in said["left_behind"]], "replaces": {str(key) for key in said["replaces"]}}
+    except (ValueError, KeyError, TypeError):
+        return {}
+
+
+def _left_behind(conn: Conn, restores: dict[str, bytes], hashes: dict[int, bytes]) -> tuple[set[str], list[str], list[str]]:
+    """What the locked records of restores (`correl8 restore`) account for: the versions of anchors written after the backup that
+    was put back, each restore in words, and what is wrong with a record. A record counts only when the ledger has the row and the
+    hash it went back to, and a LEDGER_RESTORED row that names it. It never excuses an anchor at or before its own row."""
+    left, words, problems, replaced = set(), [], [], set()
+    named = {r["marker"] for r in all_rows(conn, "SELECT detail->>'marker' AS marker FROM ledger WHERE action = 'LEDGER_RESTORED'")}
+    for key in sorted(restores, reverse=True):
+        if key in replaced:                         # the ledger went back to before this restore
+            continue
+        said = _read_restore(restores[key])
+        if not said:
+            problems.append(f"The locked record of a restore {key} cannot be read.")
+        elif key not in named:
+            problems.append(f"The locked record {key} tells of a restore that the ledger does not.")
+        elif hashes.get(said["row"], b"").hex() != said["hash"]:
+            problems.append(f"Row {said['row']} is not the one the ledger was restored to ({key}).")
+        else:
+            behind = {version for anchor_, version in said["left_behind"] if (_row_of(anchor_) or 0) > said["row"]}
+            left |= behind
+            replaced |= said["replaces"]
+            words.append(f"Restored on {said['at'][:16].replace('T', ' at ')} UTC to row {said['row']}, from backup {said['backup']}. "
+                         f"Anchors written after that backup and left behind: {len(behind)}.")
+    return left, words[::-1], problems
+
+
+def _check_anchors(anchors: list[dict], locked: dict[str, int | None], hashes: dict[int, bytes], left: set[str] = frozenset()) -> list[str]:
     """Each locked anchor against the row it names. One the database does not know, as when the worker stopped between the two
     writes, confirms the chain when it matches that row and is a problem when it does not. The locked copies decide, so
     forgetting an anchor hides nothing."""
     known, problems = {a["object_key"]: a["seq"] for a in anchors}, []
     for key in sorted(locked.keys() | known.keys()):
         seq = known.get(key, locked.get(key))
-        wrong = _against(key, seq, hashes.get(seq))
+        versions = {v for _, v in store.anchor_versions(key)} if left and key not in known else set()
+        if versions and versions <= left:
+            continue                                # every copy of it is from before a restore
+        wrong = _against(key, seq, hashes.get(seq), left)
         if wrong and key not in known:
             wrong = f"Anchor {key} is in locked storage but not in the database. {wrong}"
         problems += [wrong] if wrong else []
     return problems
 
 
-def _against(key: str, seq: int | None, found: bytes | None) -> str | None:
+def _against(key: str, seq: int | None, found: bytes | None, left: set[str]) -> str | None:
     """What is wrong between one locked anchor and its row, or None."""
     try:
-        body = store.read_anchor(key)
+        body = store.read_anchor(key, left)
     except crypto.Tampered:
         body = None
     if body is None:

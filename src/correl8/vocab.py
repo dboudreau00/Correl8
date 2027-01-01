@@ -105,6 +105,8 @@ ACTIONS: dict[str, str] = {
     "ACCOUNT_RESET": "Sign-in details reset",
     # the deployment
     "POLICY_LOADED": "Rules file loaded", "DECLARATION_MADE": "Declaration recorded", "LEDGER_VERIFIED": "Ledger checked",
+    "BACKUP_MADE": "Backup made", "BACKUP_FAILED": "Backup failed", "BACKUP_VERIFIED": "Backup checked", "BACKUPS_REMOVED": "Old backups removed",
+    "BACKUP_SETTINGS": "Backup schedule set", "LEDGER_RESTORED": "Restored from a backup", "FILE_RESTORED": "File put back from a backup",
     # profiles
     "HOME_OPENED": "Home page opened", "PROFILE_CREATED": "Profile created", "PROFILE_OPENED": "Profile opened",
     "PROFILE_CHANGED": "Profile changed", "ACCESS_CHANGED": "Access changed", "PROFILE_MERGED": "Profiles merged",

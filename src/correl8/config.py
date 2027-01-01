@@ -84,9 +84,19 @@ class Settings:
     trusted_proxies: int
     source_url: str
     allow_weak_sandbox: bool = False
+    backup_dir: str = ""
+    backup_every_hours: int = 0     # 0 is off
+    backup_keep: int = 14
 
     def __repr__(self) -> str:      # never print keys
         return f"Settings(base_url={self.base_url!r})"
+
+
+def _whole(name: str, default: int, least: int) -> int:
+    said = os.environ.get(name, "").strip()
+    if said and not (said.isascii() and said.isdigit() and int(said) >= least):
+        raise ConfigError(f"{name} is {said!r}. Set it to a whole number, {least} or more")
+    return int(said) if said else default
 
 
 @lru_cache
@@ -111,6 +121,9 @@ def settings() -> Settings:
         trusted_proxies=int(os.environ.get("CORREL8_TRUSTED_PROXIES", "0")),
         source_url=os.environ.get("CORREL8_SOURCE_URL", "").strip() or "https://github.com/dboudreau00/Correl8",
         allow_weak_sandbox=_flag("CORREL8_ALLOW_WEAK_SANDBOX"),
+        backup_dir=os.environ.get("CORREL8_BACKUP_DIR", "").strip(),
+        backup_every_hours=_whole("CORREL8_BACKUP_EVERY_HOURS", 0, 0),
+        backup_keep=_whole("CORREL8_BACKUP_KEEP", 14, 1),
     )
 
 
