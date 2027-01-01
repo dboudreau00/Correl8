@@ -487,7 +487,7 @@ export function Registry({ kind }: { kind: T.ProfileKind }) {
                     const status = <StateChip value={p.status} group="status" />,
                       groups = p.groups.map((g) => g.name).join(', ') || 'None'
                     return [
-                      <div className="row nowrap">
+                      <div className="registry-name">
                         <input
                           type="checkbox"
                           aria-label={'Select ' + p.display_name}
@@ -501,12 +501,12 @@ export function Registry({ kind }: { kind: T.ProfileKind }) {
                         />
                         <div>
                           <ProfileLink p={p} />
-                          <div className="aliases mono">
+                          <div className="aliases mono" title={p.aliases.join(' · ')}>
                             {p.aliases.join(' · ')}
                             {p.alias_count > p.aliases.length && ' +' + (p.alias_count - p.aliases.length)}
                           </div>
-                          <TlpChip value={p.classification} />
                         </div>
+                        <TlpChip value={p.classification} />
                       </div>,
                       ...(group
                         ? [status, p.member_count, groups]
@@ -516,7 +516,7 @@ export function Registry({ kind }: { kind: T.ProfileKind }) {
                             status,
                             <Confidence value={p.attribution} />,
                           ]),
-                      <div className="row">
+                      <div className="completion">
                         <progress value={p.completeness} max="100" />
                         {p.completeness}%
                       </div>,

@@ -226,7 +226,7 @@ export function ReportActions({ a }: { a: T.ProfilePage }) {
 function Versions({ rows, none }: { rows: T.Version[]; none: string }) {
   return rows.length ? (
     rows.map((v) => (
-      <div key={v.id} className="line">
+      <div key={v.id} className="line report-row">
         <ProfileLink p={v.profile} />
         <Link to={'/versions/' + v.id}>Version {v.number}</Link>
         <StateChip group="version_state" value={v.state} />
@@ -243,7 +243,7 @@ function Versions({ rows, none }: { rows: T.Version[]; none: string }) {
 function Files({ rows, off = false }: { rows: T.ReportRow[]; off?: boolean }) {
   const { label } = useSession()
   return rows.map((r) => (
-    <div key={r.id} className="line">
+    <div key={r.id} className="line report-row">
       <ProfileLink p={r.profile} />
       <TlpChip value={r.classification} />
       {label('report', r.type)}

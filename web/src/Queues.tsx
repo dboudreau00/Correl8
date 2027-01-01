@@ -427,7 +427,7 @@ export function Events() {
                     {timeline && rows[n - 1]?.starts_on.slice(0, 7) !== e.starts_on.slice(0, 7) && (
                       <h2>{month(e.starts_on)}</h2>
                     )}
-                    <div className="line">
+                    <div className="line event-row">
                       <time>{when(e)}</time>
                       <StateChip value={e.kind} group="event" />
                       <Link to={'/events/' + e.id}>{e.title}</Link>

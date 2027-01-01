@@ -472,17 +472,23 @@ function Home() {
       <Heading>Home</Heading>
       <Data<T.Home> path="/home">
         {(h) => {
+          const known = new Map([...h.recent, ...h.reopened].map(p => [p.id, p]))
           const queue = (title: string, { rows, total }: T.Page<T.ItemCard>, path: string) =>
             rows.length > 0 && (
-              <Panel title={title} action={<Link to={path}>See all {total}</Link>}>
+              <Panel title={title} action={<Link className="button primary" to={path}>See all {total}</Link>}>
                 {rows.map((i) => (
-                  <div className="line" key={i.id}>
-                    <KindIcon kind={i.kind} />
-                    <ItemLink i={i} />
+                  <div className="line inbox" key={i.id}>
+                    <div>
+                      <ItemLink i={i} />
+                      <div className="row">
+                        <KindIcon kind={i.kind} />
+                        <code>{known.get(i.profile_id)?.display_name}</code>
+                        <small className={path === '/evidence' ? '' : 'due'}>
+                          {path === '/evidence' ? age(i.created_at) : date(i.retention_until)}
+                        </small>
+                      </div>
+                    </div>
                     <TlpChip value={i.classification} />
-                    <small className="end">
-                      {title === 'Possibles' ? age(i.created_at) : date(i.retention_until)}
-                    </small>
                   </div>
                 ))}
               </Panel>
@@ -491,8 +497,9 @@ function Home() {
             rows.length > 0 && (
               <Panel title={title}>
                 {rows.map((p) => (
-                  <div className="line" key={p.id}>
+                  <div className="line recent" key={p.id}>
                     <ProfileLink p={p} />
+                    {p.possibles > 0 && <Link to={urlFor(p) + '?tab=evidence'}>Possibles {p.possibles}</Link>}
                     <TlpChip value={p.classification} />
                     <small className="end">{age(p.updated_at)}</small>
                   </div>
@@ -501,6 +508,7 @@ function Home() {
             )
           return (
             <div className="home">
+              <div className="stack priorities">
               {profiles('Reopened profiles', h.reopened)}
               {!!h.reviews.length && (
                 <Panel title="Reviews waiting for me">
@@ -524,8 +532,9 @@ function Home() {
                           Done
                         </Action>
                       )}
-                      {t.title}
+                      <span className="grow">{t.title}</span>
                       <ProfileLink p={t.profile} />
+                      <TlpChip value={t.profile.classification} />
                       <small className="end">{t.due && 'Due ' + date(t.due)}</small>
                     </div>
                   ))}
@@ -533,6 +542,8 @@ function Home() {
               )}
               {queue('Possibles', { rows: h.possibles.oldest, total: h.possibles.total }, '/evidence')}
               {queue('Due for deletion within 14 days', h.expiring, '/evidence?expiring=true')}
+              </div>
+              <div className="stack updates">
               {!!h.events.length && (
                 <Panel title="Recent events">
                   {h.events.map((e) => (
@@ -545,6 +556,7 @@ function Home() {
                 </Panel>
               )}
               {profiles('Recently updated profiles', h.recent)}
+              </div>
               {![
                 h.reviews,
                 h.tasks,
