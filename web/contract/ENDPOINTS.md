@@ -154,6 +154,6 @@ code, `POST /auth/confirm`, then repeat the request.
 | POST | `/users/{id}/reset` ⟲ | | `NewCredentials` |
 | GET | `/ledger` | `action, actor, profile_id, from, to` | `Page<LedgerRow>`. Admin and reviewer |
 | POST | `/ledger/verify` | | `LedgerVerdict` |
-| GET | `/settings` | | `Settings` |
+| GET | `/settings` | | `Settings`. `health` is for administrators, and has a line each for `backup` and `backup_check`: when they were and how they went. Backups are made, listed and restored on the command line only |
 | POST | `/settings/policy` ⟲ | `{text}` | `Settings`. 400 with each problem |
 | POST | `/settings/declarations` ⟲ | `{key, value}` | `Settings` |

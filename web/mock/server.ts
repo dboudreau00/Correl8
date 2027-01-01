@@ -185,6 +185,20 @@ const settings: T.Settings = {
   health: [
     { key: 'jobs', label: 'Processing queue', ok: true, detail: 'No delayed jobs' },
     { key: 'storage', label: 'Evidence storage', ok: true, detail: 'Available' },
+    {
+      key: 'backup',
+      label: 'Last backup',
+      ok: false,
+      detail:
+        'The backup on 2027-01-01 at 03:00 UTC failed. The backup folder is full. Free some space, choose another folder or keep fewer backups (./install.sh --configure). The last good one is from 2026-12-31 at 03:00 UTC.',
+    },
+    {
+      key: 'backup_check',
+      label: 'Last backup check',
+      ok: true,
+      detail:
+        'Backup 2026-12-31T030000Z was read from end to end on 2026-12-31 at 03:02 UTC. All 42 files opened and matched.',
+    },
   ],
   calibrations: [calibration],
   sessions: [
