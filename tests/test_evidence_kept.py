@@ -44,7 +44,7 @@ def trash(b, *ids, status=200):
 def admin(tx, role="ADMIN") -> Browser:
     with tx() as conn:
         u = make.user(conn, role)
-    return Browser(u)
+    return Browser(make.master(u) if role == "ADMIN" else u)
 
 
 def seen(conn, sql, params=()):
@@ -197,7 +197,7 @@ def test_purging_now_is_for_an_administrator_with_a_fresh_code_and_only_from_the
     card, kept = text(b, p, title="Must not be kept"), text(b, p, title="Still in use")
     trash(b, card["id"])
     body = {"ids": [card["id"], kept["id"]], "reason": "Prohibited content."}
-    assert "Only an administrator" in error(b.post("/items/purge", json=body), 403)["message"]
+    assert "Only the master administrator" in error(b.post("/items/purge", json=body), 403)["message"]
     boss = admin(tx)
     assert boss.get("/items/trash").json()["can_purge_now"] is True
     error(boss.stale().post("/items/purge", json=body), 403, "confirm")
@@ -505,7 +505,7 @@ def test_the_command_checks_every_file_and_fails_when_one_does_not_match(tx, des
     said = capsys.readouterr()
     assert "stored files match the hash taken when they arrived" in said.out and f"does not match: item {lost['id']}" in said.err
     with tx() as conn:
-        assert value(conn, "SELECT actor_name FROM ledger WHERE action = 'EVIDENCE_VERIFIED_ALL' ORDER BY seq DESC LIMIT 1") == "system"
+        assert value(conn, "SELECT actor_name FROM ledger WHERE action = 'EVIDENCE_VERIFIED_ALL' ORDER BY seq DESC LIMIT 1") == "command line"
 
 
 def test_the_daily_job_purges_the_trash_among_its_steps(monkeypatch):

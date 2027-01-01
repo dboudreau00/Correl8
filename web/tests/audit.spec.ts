@@ -10,7 +10,7 @@ test('Activity answers an auditor: every action, ready-made views, filters in th
   // Every action the ledger can hold can be asked for, not only those in the newest rows.
   const offered = await p.getByLabel('Action').locator('option').allTextContents()
   expect(offered.length).toBeGreaterThan(120)
-  for (const name of ['Sign-in failed', 'Account changed', 'Item put in the trash', 'Request refused', 'Activity log exported'])
+  for (const name of ['Sign-in failed', 'Account changed', 'Item deleted, in the trash', 'Request refused', 'Activity log exported'])
     expect(offered).toContain(name)
   // A row reads as a sentence, with the time to the second and its number in the ledger.
   const refusal = rows(p).filter({ hasText: 'Request refused' })

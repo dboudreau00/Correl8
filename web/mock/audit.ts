@@ -124,6 +124,7 @@ export function audit({ path, method, b, query, user }: Asked): Answer | undefin
           checked_at: time(),
           unanchored: ledgerState().unanchored,
           unanchored_since: ledgerState().unanchored_since,
+          restored: [],
         } satisfies T.LedgerVerdict,
       }
     if (key === 'anchor') {

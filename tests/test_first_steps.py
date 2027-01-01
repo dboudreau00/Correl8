@@ -32,7 +32,7 @@ def ticked(conn, user) -> list[str]:
 
 def test_an_administrator_starts_with_security_and_an_analyst_with_an_actor(empty):
     admin, analyst, viewer = (make.user(empty, r) for r in ("ADMIN", "ANALYST", "VIEWER"))
-    assert list(steps(empty, admin)) == ["declarations", "second_person", "keys", "https", *CASE]
+    assert list(steps(empty, admin)) == ["declarations", "second_person", "keys", "backup", "https", *CASE]
     assert list(steps(empty, analyst)) == CASE and steps(empty, viewer) == {}
     assert ticked(empty, admin) == ["keys", "https"], "nothing is stored under a missing key, and localhost goes nowhere"
 

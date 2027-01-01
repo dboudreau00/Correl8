@@ -403,7 +403,7 @@ def test_purging_deletes_the_bytes_and_keeps_the_record(tx, desk):
     error(Browser(make_fresh(tx, u)).post("/items/purge", json=body), 403)        # an analyst deletes, and does not destroy before its time
     with tx() as conn:
         admin = make.user(conn, "ADMIN")
-    b = Browser(admin)
+    b = Browser(make.master(admin))
     r = b.post("/items/purge", json=body).json()
     assert r["purged"] == 1 and len(r["refused"]) == 3
     d = read(b, gone["id"])

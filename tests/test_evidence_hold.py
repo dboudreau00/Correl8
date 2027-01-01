@@ -144,7 +144,7 @@ def test_a_purge_is_on_record_before_a_byte_is_gone(tx, desk, storage, monkeypat
     assert b.post("/items/trash", json={"ids": ids, "reason": "Not them."}).json()["trashed"] == 3
     with tx() as conn:
         admin = make.user(conn, "ADMIN")
-    b = Browser(admin)
+    b = Browser(make.master(admin))
     enqueue = jobs.enqueue
     monkeypatch.setattr(jobs, "enqueue", lambda *a, **k: 1 / 0)          # the very last step fails
     assert b.post("/items/purge", json={"ids": ids, "reason": "Not them."}).status_code == 500

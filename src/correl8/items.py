@@ -1429,8 +1429,8 @@ def _trash_seen(conn: Conn):
 
 
 def may_purge_now(user: User) -> bool:
-    """Who may destroy what is in the trash before its 30 days are over. The one place that decides it."""
-    return user.is_admin
+    """Who may destroy what is in the trash before its 30 days are over: the master administrator. The one place that decides it."""
+    return user.master
 
 
 def trash_days(conn: Conn) -> int:
@@ -1570,7 +1570,7 @@ def purge(conn: Conn, user: User, item_ids: list, reason: str) -> dict:
     """{purged, refused}. Purge now, for what must not be kept for the rest of its time in the trash, such as prohibited
     content. Only what is in the trash, only for `may_purge_now`, and the route asks for a fresh code."""
     if not may_purge_now(user):
-        raise Refused(403, "Only an administrator can purge what is in the trash before its time. It is purged by itself on the date shown.")
+        raise Refused(403, "Only the master administrator can purge what is in the trash before its time. It is purged by itself on the date shown.")
     if not reason.strip():
         raise invalid("Say why they cannot wait in the trash.")
 

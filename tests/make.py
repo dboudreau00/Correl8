@@ -21,6 +21,16 @@ def user(conn, role="ANALYST", clearance="RED", sections=SECTIONS, name=None) ->
     return User(row["id"], row["name"], row["email"], role, clearance, frozenset(sections), session, dt.datetime.now(dt.UTC))
 
 
+def master(u: User) -> User:
+    """The same administrator with the master flag, which only the owner of the tables can set. Call it once the account is committed."""
+    import dataclasses
+
+    import psycopg
+    with psycopg.connect(os.environ["CORREL8_OWNER_DATABASE_URL"], autocommit=True) as conn:
+        conn.execute("UPDATE app_user SET is_master = true WHERE id = %s", (u.id,))
+    return dataclasses.replace(u, master=True)
+
+
 def profile(conn, owner: User, name=None, **more) -> dict:
     fields = {"kind": "INDIVIDUAL", "display_name": name or f"actor_{uuid.uuid4().hex[:8]}",
               "subject_basis": "Sells access to networks, in this story.", "owner_id": owner.id, "created_by": owner.id} | more

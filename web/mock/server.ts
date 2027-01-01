@@ -915,7 +915,7 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         ...JSON.parse(JSON.stringify({ rows: trash.filter((t) => !q.profile_id || t.profile_id === q.profile_id) })),
         total: trash.filter((t) => !q.profile_id || t.profile_id === q.profile_id).length,
         days: 30,
-        can_purge_now: admin,
+        can_purge_now: !!user.master,
       })
     if (path === 'items/restore') {
       const back = trash.filter((t) => b.ids.includes(t.id))
@@ -1224,7 +1224,8 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       return send(c)
     }
     if (path === 'items/purge') {
-      if (!admin) return fail('Only an administrator can purge what is in the trash before its time.', 403, 'refused')
+      if (!user.master)
+        return fail('Only the master administrator can purge what is in the trash before its time.', 403, 'refused')
       const selected = trash.filter((t) => b.ids.includes(t.id))
       selected.forEach((t) => {
         const { profile: home, trashed_at, trashed_by, trash_reason, purge_after, ...card } = t

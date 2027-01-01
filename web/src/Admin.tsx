@@ -31,7 +31,6 @@ import {
 import { Password, Theme } from './Account'
 import { KeysAndChecks } from './Kept'
 import { Declarations } from './Declarations'
-import { Ledger } from './Profile'
 import { ActivityLog, LedgerNotice, views } from './Audit'
 function Codes({ codes }: { codes: string[] }) {
   return (
@@ -374,6 +373,9 @@ export function Activity() {
                 this check.
               </p>
             )}
+            {verdict.restored.map((s) => (
+              <p key={s}>{s}</p>
+            ))}
             {!!verdict.problems.length && (
               <ul>
                 {verdict.problems.map((s) => (

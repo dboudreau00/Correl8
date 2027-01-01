@@ -308,6 +308,7 @@ def test_a_database_that_holds_cases_takes_the_new_columns_and_keeps_what_it_had
     old_app, old_owner = f"{conftest.APP}/{name}", f"{conftest.BASE}/{name}"
     files = migrate.migration_files()
     new = [f for f in files if f[0].startswith("0022")]
+    later = [f[0] for f in files if f[0] > "0022_zz"]
     assert len(new) == 1
     monkeypatch.setattr(migrate, "migration_files", lambda: [f for f in files if f[0] < "0022"])
     assert len(migrate.migrate(old_owner, old_app)) == 21
@@ -325,7 +326,7 @@ def test_a_database_that_holds_cases_takes_the_new_columns_and_keeps_what_it_had
         before = {r["id"]: r for r in all_rows(conn, "SELECT * FROM item WHERE profile_id = %s", (p["id"],))}
         ledger = value(conn, "SELECT count(*) FROM ledger")
     monkeypatch.setattr(migrate, "migration_files", lambda: files)
-    assert migrate.migrate(old_owner, old_app) == [new[0][0]] and migrate.migrate(old_owner, old_app) == []
+    assert migrate.migrate(old_owner, old_app) == [new[0][0], *later] and migrate.migrate(old_owner, old_app) == []
     with connect(old_app) as conn:
         after = {r["id"]: r for r in all_rows(conn, "SELECT * FROM item WHERE profile_id = %s", (p["id"],))}
         assert set(after) == set(before) and all({k: after[i][k] for k in before[i]} == before[i] for i in before), "every row as it was"
