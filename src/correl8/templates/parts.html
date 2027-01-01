@@ -1,0 +1,37 @@
+{# Every value printed here passes through reports.show: see `finalize` in reports.py. #}
+{% macro grade(x) %}{% if x.confidence %}{{ word("confidence", x.confidence) }} <span class="small">{{ x.reliability }}{{ x.credibility }}</span>{% else %}Not graded{% endif %}{% endmacro %}
+
+{% macro cites(ids, exhibit) %}{% set ns = namespace(n=0) %}{% for i in ids if i in exhibit %}{% if ns.n %}, {% endif %}{{ exhibit[i] }}{% set ns.n = ns.n + 1 %}{% endfor %}{% if not ns.n %}None{% endif %}{% endmacro %}
+
+{% macro claims(rows, numbers, exhibit) %}
+<table>
+  <thead><tr><th style="width:8mm">No.</th><th>Statement</th><th style="width:22mm">Confidence</th><th style="width:38%">Why</th><th style="width:20mm">Evidence</th></tr></thead>
+  {% for c in rows %}
+  <tr><td>{{ numbers[c.id] }}</td>
+    <td><b>{{ c.label }}</b><br><span class="pre">{{ c.value }}</span>{% if c.stance %}<br><span class="small">{{ word("stance", c.stance) }}</span>{% endif %}</td>
+    <td class="grade">{{ grade(c) }}</td>
+    <td><span class="pre">{{ c.rationale or "No reason is recorded." }}</span>
+      {% if c.basis %}<br><span class="small">{{ word("basis", c.basis) }}</span>{% endif %}
+      {% if c.contradiction_note %}<br><span class="small">Contradicted. {{ c.contradiction_note }}</span>{% elif c.has_open_contradiction %}<br><b class="small">Contradicted, and nobody has said how that was dealt with.</b>{% endif %}
+      {% if c.section == "IDENTITY" %}<br><span class="small">{% if c.second_review %}Claim reviewed by {{ c.second_review.name }}.{% else %}Claim not reviewed by a second person.{% endif %}</span>{% endif %}</td>
+    <td>{{ cites(c["items"] | selectattr("role", "equalto", "SUPPORTS") | map(attribute="id") | list, exhibit) }}{% set against = c["items"] | selectattr("role", "equalto", "CONTRADICTS") | map(attribute="id") | list %}{% if against %}<br><span class="small">Against: {{ cites(against, exhibit) }}</span>{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% endmacro %}
+
+{% macro review_line(v, approved, working) %}
+{% if working %}Not reviewed. This is a working export.
+{% elif approved and approved.kind == "SELF" %}Not independently reviewed. {{ approved.by.name }} wrote it and approved it on {{ approved.at | day }}.
+{% elif approved %}Approved by {{ approved.by.name }} on {{ approved.at | day }}.
+{% else %}No second reviewer was required, and none has looked at it.
+{% endif %}
+{% endmacro %}
+
+{% macro scale() %}
+<table>
+  <tr><td class="grade" style="width:24mm">High</td><td>Two or more independent sources, at least one of them sealed, and every contradiction dealt with.</td></tr>
+  <tr><td class="grade">Moderate</td><td>Credible support that is thinner than that: one independent source, nothing sealed, or an inference about behaviour or belief.</td></tr>
+  <tr><td class="grade">Low</td><td>Little support, such as the actor's own word about themselves, or the typing signature alone.</td></tr>
+  <tr><td class="grade">Not graded</td><td>Recorded, and not assessed by anybody.</td></tr>
+</table>
+{% endmacro %}

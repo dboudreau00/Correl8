@@ -1,0 +1,341 @@
+"""A small case in which every name, word and number is invented, made through the services as a person would make it.
+
+It touches each phase: evidence, graded claims, a group map, a dump, analysis, versions, a review and reports. So it is
+the demonstration and an end to end check at once. It locks files that cannot be deleted before their date, so it runs
+only on a database with no profiles in it: use a throwaway deployment.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import io
+import itertools
+import json
+import os
+import time
+from collections.abc import Callable
+from contextlib import contextmanager
+
+from correl8 import (
+    accounts,
+    attribution,
+    behaviour,
+    claims,
+    events,
+    gates,
+    groups,
+    imports,
+    items,
+    jobs,
+    ledger,
+    profiles,
+    reports,
+    search,
+    store,
+    style,
+    upkeep,
+    versions,
+    workspace,
+)
+from correl8.db import all_rows, transaction, value
+from correl8.errors import conflict
+
+_ACTOR, _MAKER, _GROUP = "vexmarrow", "quillfen", "Copper Lantern"
+_JABBER, _MAIL = "vexmarrow@jabber.example.test", "vexmarrow@mail.example.test"
+_WALLET = "bc1qexampleexampleexampleexample"             # not an address anybody holds
+_TOX = "C0FFEE" * 10 + "D00D"
+_PEOPLE = {_ACTOR: "user999999999999101", _MAKER: "user999999999999202", "drossel": "user999999999999303"}   # as the chat export names them
+
+_POSTS = (
+    f"Selling access to a freight firm in the lowlands. VPN login with a domain user, about four hundred hosts. Escrow only, no "
+    f"direct deals. Price is negotiable. Contact {_JABBER}",
+    f"New lot today: remote access to a dental supplier, two sites. I work through the forum guarantor and never in private. "
+    f"Write to {_JABBER} and say which lot you mean.",
+    "The buyer is lying about the last lot. Open an arbitration case and I will show the guarantor the logs. I do not send "
+    "anything without escrow. I am here for the money and nothing else.")
+
+
+def _posts_by_the_actor() -> str:
+    """A thousand words and more of forum talk, so the typing signature has something to describe."""
+    starts = ("Listen,", "For the record,", "As I said before,", "Honestly,", "Again,", "So,", "Look,", "To be clear,")
+    middles = ("the guarantor holds the money until you have logged in", "I do not work with anyone who asks for a free sample",
+               "every lot is checked twice before I post it here", "the price does not move because you are in a hurry",
+               "my contact stays the same and I answer in the evening", "you get the domain user and the notes I made",
+               "if the access dies in the first day we talk about it", "I sell to one buyer and then I close the thread")
+    ends = ("and that is the whole of it.", "so read the thread first.", "and I will not repeat myself.", "as the rules here say.")
+    return "\n".join(" ".join(x) for x in itertools.islice(itertools.product(starts, middles, ends), 0, None, 2))
+
+
+def _chat() -> bytes:
+    """A channel export in Telegram's shape."""
+    said = [(_ACTOR, "the loader you sent works on the test box", None), (_MAKER, "good, the second build is smaller", 1),
+            (_ACTOR, "send it over tonight then", 2), (_MAKER, "tonight, same price as before", 3),
+            (_ACTOR, "fine, half now and half when it runs", 4), (_MAKER, "agreed, pay the usual wallet", 5),
+            ("drossel", "who is handling the freight firm", None), (_ACTOR, "me, the listing is already up", 7),
+            ("drossel", "tell me when a buyer writes", 8), (_MAKER, "do not mix the two jobs again", 2)]
+    start = int(dt.datetime(2026, 10, 5, 19, 0, tzinfo=dt.UTC).timestamp())
+    messages = [{"id": n, "type": "message", "date_unixtime": str(start + n * 240), "from": who, "from_id": _PEOPLE[who], "text": text,
+                 **({"reply_to_message_id": reply} if reply else {})} for n, (who, text, reply) in enumerate(said, 1)]
+    return json.dumps({"name": "lantern talk (invented)", "type": "private_group", "messages": messages}).encode()
+
+
+def _screenshot() -> bytes:
+    from PIL import Image, ImageDraw, ImageFont
+    picture = Image.new("RGB", (900, 260), "white")
+    draw = ImageDraw.Draw(picture)
+    font = ImageFont.load_default(size=30)
+    for row, line in enumerate(("Lot 3: access to a freight firm", "Escrow only. No direct deals.", f"Contact {_JABBER}")):
+        draw.text((30, 30 + row * 70), line, fill="black", font=font)
+    out = io.BytesIO()
+    picture.save(out, "PNG")
+    return out.getvalue()
+
+
+def _dump() -> bytes:
+    rows = ["uid;email;jabber;registered;note", f"1041;{_MAIL};{_JABBER};2025-03-02;paid seller",
+            "1042;first.bystander@mail.example.test;;2025-04-11;", "1043;second.bystander@mail.example.test;;2025-05-29;",
+            f"1044;{_MAKER}@mail.example.test;{_MAKER}@jabber.example.test;2025-06-07;"]
+    return ("\n".join(rows) + "\n").encode()
+
+
+@contextmanager
+def _file(data: bytes):
+    received = store.receive(io.BytesIO(data))
+    try:
+        yield received
+    finally:
+        os.unlink(received.path)
+
+
+def _do(service, *args, **kwargs):
+    """One action, one transaction, as one request would be."""
+    with transaction() as conn:
+        return service(conn, *args, **kwargs)
+
+
+def _read_through(item_ids: list, seconds: int = 180) -> None:
+    """Work through the queue here, or wait for a worker that got there first."""
+    until = time.monotonic() + seconds
+    while True:
+        jobs.run_all()
+        rows = _do(all_rows, "SELECT title, processing, derived FROM item WHERE id = ANY(%s)", (item_ids,))
+        if not any(r["processing"] == "PENDING" for r in rows):
+            break
+        if time.monotonic() > until:
+            raise conflict("The evidence was not read in time. Check that the worker and the parser are running.")
+        time.sleep(1)
+    failed = [f"{r['title']}: {r['derived'].get('note', '')}" for r in rows if r["processing"] == "FAILED"]
+    if failed:
+        raise conflict("Some of the demonstration files could not be read.", failed)
+
+
+def _person(email: str, name: str, role: str) -> tuple[accounts.User, dict]:
+    made = _do(accounts.create, ledger.SYSTEM, email=email, name=name, role=role, clearance="RED", sections=list(accounts.SECTIONS))
+    user = accounts.User(made["id"], name, email, role, "RED", frozenset(accounts.SECTIONS), None, dt.datetime.now(dt.UTC))
+    return user, {"email": email, "role": role, "password": made["password"], "otpauth": made["otpauth"]}
+
+
+def _people() -> tuple[accounts.User, accounts.User, list[dict]]:
+    admin, first = _person("demo.admin@example.test", "Alex Marsh (demo)", "ADMIN")
+    analyst, second = _person("demo.analyst@example.test", "Robin Vale (demo)", "ANALYST")
+    reviewer, third = _person("demo.reviewer@example.test", "Sam Okoro (demo)", "REVIEWER")
+    for key, words in (("PROHIBITED_CONTENT_POLICY", "Demonstration only. Nothing real is stored here."),
+                       ("RESPONSIBLE_PERSON", "Alex Marsh, who exists only in this demonstration."),
+                       ("LAWFUL_BASIS", "Invented data about invented people.")):
+        _do(upkeep.declare, admin, key, words)
+    return analyst, reviewer, [first, second, third]
+
+
+def _profiles(analyst) -> dict:
+    def profile(name, about, aliases, ids, roles, kind="INDIVIDUAL", force=False):
+        return _do(profiles.create, analyst, kind=kind, display_name=name, subject_basis=about, aliases=aliases, roles=roles,
+                   languages=["en"], tags=["demonstration"], force=force, identifiers=[{"type": t, "value": v} for t, v in ids])["id"]
+
+    return {
+        "group": profile(_GROUP, "An invented ransomware crew, here to show how Correl8 works.", ["lantern"], [], ["ransomware"], "GROUP"),
+        "actor": profile(_ACTOR, "An invented seller of network access, here to show how Correl8 works.", ["vxm", "marrow_v"],
+                         [("JABBER", _JABBER), ("TOX_PK", _TOX), ("TELEGRAM_ID", "u:999999999999101"), ("BTC_ADDR", _WALLET), ("EMAIL", _MAIL)],
+                         ["initial access broker"]),
+        # The shared wallet raises the shared-identifier alert, and would have stopped a second profile being made by mistake.
+        "maker": profile(_MAKER, "An invented developer of loaders, here to show how Correl8 works.", ["qfen"],
+                         [("JABBER", f"{_MAKER}@jabber.example.test"), ("BTC_ADDR", _WALLET)], ["developer"], force=True)}
+
+
+def _evidence(analyst, p: dict) -> dict:
+    who = p["actor"]
+    made = {}
+    for key, title, body, month, day in (("sale", "Access sale, forum thread", _POSTS[0], 9, 14),
+                                         ("second", "Second listing, another forum", _POSTS[1], 10, 3),
+                                         ("dispute", "Answer to a scam accusation", _POSTS[2], 10, 20),
+                                         ("posts", "Collected forum posts", _posts_by_the_actor(), 10, 25)):
+        made[key] = _do(items.add_text, analyst, who, title=title, body=body, written_by_subject=True,
+                        occurred_at=dt.datetime(2026, month, day, 12, 0, tzinfo=dt.UTC))["id"]
+    _do(items.add_text, analyst, who, title="Unchecked paste, possibly the same seller",
+        body="Someone calling themselves vxm offers access somewhere else. Not looked into yet.")
+    made["link"] = _do(items.add_link, analyst, who, url="http://forum.example.test/threads/access-for-sale",
+                       title="Thread page of the first listing", note="Address of the sale thread.")["id"]
+    for key, data, kind, media, name, title, footing in (
+            ("picture", _screenshot(), "IMAGE", "image/png", "listing.png", "Screenshot of the listing", None),
+            ("chat", _chat(), "CHAT", "application/json", "lantern-talk.json", "Channel export", "OPEN_GROUP"),
+            ("dump", _dump(), "DUMP", "text/csv", "forum-members.csv", "Forum member list", "LEAKED")):
+        with _file(data) as received:
+            made[key] = _do(items.add_file, analyst, who, received, kind=kind, media_type=media, filename=name, title=title,
+                            provenance_class=footing)["id"]
+    _read_through(list(made.values()))
+
+    for key, relevance, reason in (("second", "HIGH", "Same jabber address and the same way of selling."),
+                                   ("dispute", "HIGH", "Posted by the account that made the listings."),
+                                   ("posts", "HIGH", "Posts of the forum account that made the listings."),
+                                   ("link", "MODERATE", "The thread the first listing was captured from."),
+                                   ("chat", "MODERATE", "The speaker uses the same handle and talks about the listing.")):
+        _do(items.set_state, analyst, made[key], "LINKED", reason=reason, relevance=relevance)
+    for key, reason in (("sale", "Carries the actor's jabber address."), ("picture", "The listing itself, with the contact address.")):
+        _do(items.seal, analyst, made[key], relevance="HIGH", reason=reason)
+    made["match"] = _do(value, "SELECT id FROM item WHERE parent_id = %s AND kind = 'DUMP_MATCH' ORDER BY title LIMIT 1",
+                        (made["dump"],))
+    if made["match"] is None:
+        raise conflict("The dump gave no matching rows, which it should have. Look at the parser's log.")
+    _do(items.set_state, analyst, made["match"], "LINKED", reason="The row holds the actor's address and jabber.", relevance="MODERATE")
+    for name, profile_id in ((_ACTOR, p["actor"]), (_MAKER, p["maker"])):
+        _do(items.set_speaker, analyst, made["chat"], key=_PEOPLE[name], profile_id=profile_id, incidental=False)
+    return made
+
+
+def _grade(analyst, claim_id, confidence: str, basis: str, why: str) -> None:
+    _do(claims.grade, analyst, claim_id, confidence=confidence, reliability="B", credibility="2", basis=basis, rationale=why)
+
+
+def _claim(analyst, profile_id, section: str, label: str, says: str, support: list, stance: str, grade: tuple, key: bool = False) -> None:
+    claim = _do(claims.create, analyst, profile_id, section=section, label=label, value_=says, items=support, stance=stance,
+                key_judgement=key)
+    _grade(analyst, claim["id"], *grade)
+
+
+def _analysis(analyst, p: dict, e: dict) -> None:
+    who = p["actor"]
+    _claim(analyst, who, "OVERVIEW", "Role", "Sells access to company networks", [e["sale"], e["second"], e["link"]], "OBSERVED",
+           ("HIGH", "DIRECT_OBSERVATION", "Two separate listings and the sealed thread say so."), key=True)
+    _claim(analyst, who, "ACTIVITY", "Sells through", "A forum guarantor, and refuses private deals", [e["second"], e["dispute"]],
+           "OBSERVED", ("MODERATE", "DIRECT_OBSERVATION", "Seen in two posts, neither of them sealed."))
+    _claim(analyst, who, "CAPABILITY", "Reach", "Says they hold domain access inside a freight firm", [e["sale"]], "STATED",
+           ("LOW", "SELF_CLAIM", "Only the seller's own advertisement says it."))
+
+    excerpts = [{"item_id": str(e[key]), "quote": quote, "said_at": dt.datetime(2026, month, day, tzinfo=dt.UTC)}
+                for key, quote, month, day in (("sale", "Escrow only, no direct deals", 9, 14),
+                                               ("second", "I work through the forum guarantor and never in private", 10, 3),
+                                               ("dispute", "I do not send anything without escrow", 10, 20))]
+    indicator = _do(behaviour.add_indicator, analyst, who, dimension="TRUST", mode="OBSERVED", excerpts=excerpts,
+                    statement="Insists on escrow and a guarantor for every sale.",
+                    counter_evidence="No private deal has been seen, but only public forums were read.")
+    _grade(analyst, indicator["claim"]["id"], "MODERATE", "DIRECT_OBSERVATION", "The same rule in three posts over five weeks.")
+    motive = _do(behaviour.add_motivation, analyst, who, value="personal-gain", rank="PRIMARY", stance="STATED",
+                 quote="I am here for the money", item_ids=[e["dispute"]])
+    _grade(analyst, motive["claim"]["id"], "LOW", "SELF_CLAIM", "Their own words, once.")
+    _do(style.fingerprint, analyst, who)
+
+    together = _do(attribution.add, analyst, who, f"{_ACTOR} and {_MAKER} are two people who trade with each other.")["id"]
+    one_person = _do(attribution.add, analyst, who, f"{_ACTOR} and {_MAKER} are one person using two accounts.")["id"]
+    for hypothesis, item, stance in ((together, "chat", "CONSISTENT"), (together, "match", "CONSISTENT"),
+                                     (one_person, "chat", "INCONSISTENT"), (one_person, "match", "CONSISTENT")):
+        _do(attribution.weigh, analyst, hypothesis, e[item], stance)
+    _do(attribution.change, analyst, together, status="LEADING")
+    _do(attribution.change, analyst, one_person, status="REJECTED", reason="They answer each other within minutes and haggle over a price.")
+    _claim(analyst, who, "ATTRIBUTION", f"Relation to {_MAKER}", "A separate person who shares a payment address",
+           [e["chat"], e["match"]], "INFERRED",
+           ("MODERATE", "ANALYST_INFERENCE", "The chat shows two people trading. The wallet alone would not."))
+
+
+def _group_map(analyst, p: dict, e: dict) -> None:
+    who = p["actor"]
+    tie = _do(groups.add, analyst, who, type="AFFILIATE_OF", direction="OUT", other_id=p["group"], role="affiliate",
+              valid_from=dt.date(2026, 10, 1), item_ids=[e["chat"]])
+    _grade(analyst, tie["claim"]["id"], "MODERATE", "ANALYST_INFERENCE", "Takes jobs discussed in the group's channel.")
+
+    # A pasted roster on the group's page: names already profiled are matched, the rest get a profile.
+    roster = f"name,role,jabber\n{_MAKER},developer,{_MAKER}@jabber.example.test\ndrossel,negotiator,drossel@jabber.example.test\n"
+    batch = _do(imports.start, analyst, p["group"], source="ROSTER", text=roster)
+    _do(imports.decide, analyst, batch["id"], [{"id": x["id"], "decision": "MATCH" if x["match"] else "NEW"} for x in batch["parties"]],
+        [{"id": t["id"], "decision": "ACCEPT"} for t in batch["ties"]])
+    _do(imports.apply, analyst, batch["id"])
+
+    # Who answered whom in the chat: a suggestion, which the page draws dashed until somebody accepts it.
+    batch = _do(imports.start, analyst, who, source="CHAT", item_id=e["chat"])
+    _do(imports.decide, analyst, batch["id"],
+        [{"id": x["id"], "decision": "MATCH" if x["match"] else "NAME_ONLY"} for x in batch["parties"]],
+        [{"id": t["id"], "decision": "ACCEPT" if _ACTOR in (t["source_name"], t["target_name"]) else "IGNORE"} for t in batch["ties"]])
+    _do(imports.apply, analyst, batch["id"])
+
+
+def _around_it(analyst, reviewer, p: dict, e: dict) -> None:
+    who = p["actor"]
+    sale = _do(events.create, analyst, title="Access to a freight firm offered for sale", kind="SALE", starts_on=dt.date(2026, 9, 14),
+               summary="First listing seen.", participants=[{"profile_id": who, "part": "seller"}], item_ids=[e["sale"]])
+    _do(events.grade, analyst, sale["id"], confidence="MODERATE", reliability="B", credibility="2",
+        rationale="The thread was captured and sealed the same day.")
+    _do(events.create, analyst, title="A buyer accuses the seller of cheating", kind="DISPUTE", starts_on=dt.date(2026, 10, 20),
+        participants=[{"profile_id": who, "part": "accused"}, {"name": "an unnamed buyer", "part": "accuser"}], item_ids=[e["dispute"]])
+    _do(workspace.add_note, analyst, who, "Watch the second forum for a third listing.")
+    _do(workspace.add_task, analyst, who, title="Check the unverified paste", assignee_id=reviewer.id,
+        due=dt.date.today() + dt.timedelta(days=14))
+    _do(workspace.save_view, analyst, name="Access brokers", kind="INDIVIDUAL", params={"role": "initial access broker"}, shared=True)
+
+
+def _reports(analyst, reviewer, who) -> list[str]:
+    _do(profiles.mark_reviewed, analyst, who)
+    made: list[str] = []
+
+    def submit(purpose):
+        with gates.remembering(analyst) as conn:
+            return versions.submit(conn, analyst, who, purpose=purpose)
+
+    def build(version, types):
+        for type_ in types:
+            with gates.remembering(analyst) as conn:
+                made.append(reports.make(conn, analyst, version["id"], type_=type_)["filename"])
+
+    build(submit("ACTOR"), ("ONE_PAGE", "ACTOR", "STIX", "EVIDENCE_PACK"))
+    attributed = submit("ATTRIBUTION")
+    _do(versions.review, reviewer, attributed["id"], decision="APPROVED", note="Both explanations were weighed fairly.")
+    build(attributed, ("ATTRIBUTION",))
+    return made
+
+
+def _read_back(analyst, p: dict) -> None:
+    """The ways a person would look at it."""
+    who = p["actor"]
+    _do(profiles.page, analyst, who)
+    _do(profiles.timeline, analyst, who)
+    _do(groups.network, analyst, who, 2)
+    _do(workspace.compare, analyst, who, p["maker"])
+    _do(workspace.home, analyst)
+    _do(profiles.export, analyst, who, "identifiers")
+    found = _do(search.everything, analyst, _JABBER)
+    pasted = _do(search.identifiers, analyst, f"Seen today: {_JABBER} paying {_WALLET}")
+    if not found["profiles"] or not any(h["profiles"] for h in pasted):
+        raise conflict("The actor could not be found by an identifier, which it should be.")
+
+
+def run(say: Callable[[str], None] = print) -> dict:
+    if _do(value, "SELECT 1 FROM profile LIMIT 1"):
+        raise conflict("The demo runs only on a database with no profiles in it, so that invented material is never mixed with real.")
+    say("Making an invented case. Sealed items and reports stay locked for the periods in the rules file.")
+    analyst, reviewer, sign_ins = _people()
+    p = _profiles(analyst)
+    e = _evidence(analyst, p)
+    say("Evidence taken in, read and judged.")
+    _analysis(analyst, p, e)
+    _group_map(analyst, p, e)
+    _around_it(analyst, reviewer, p, e)
+    say("Claims, analysis, group map and events recorded.")
+    files = _reports(analyst, reviewer, p["actor"])
+    _read_back(analyst, p)
+    _do(ledger.anchor)
+    with transaction() as conn:
+        verdict = ledger.verify(conn)
+        ledger.record(conn, ledger.SYSTEM, "LEDGER_VERIFIED", intact=verdict.intact, rows=verdict.rows, anchors=verdict.anchors,
+                      problems=len(verdict.problems))
+    if not verdict.intact:
+        raise conflict("The ledger did not check out after the demonstration.", verdict.problems)
+    say(f"Reports made: {', '.join(files)}.\nThe ledger is intact: {verdict.rows} rows.\n\nSign in with these, shown once:")
+    for s in sign_ins:
+        say(f"  {s['role']:<9} {s['email']}  {s['password']}\n            {s['otpauth']}")
+    return {"profiles": p, "items": e, "reports": files, "sign_ins": sign_ins}
