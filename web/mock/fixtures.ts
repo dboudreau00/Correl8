@@ -143,6 +143,7 @@ export function profile(
     behaviour: [],
     ideology: { motivations: [] },
     attribution: { hypotheses: [], identity_locked: false },
+    sharing: 0,
   }
 }
 export const pages: T.ProfilePage[] = [

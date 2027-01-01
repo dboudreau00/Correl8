@@ -111,10 +111,11 @@ def test_an_objection_that_was_answered_is_not_asked_again_until_it_changes(pair
     _decide(a, tid, "keep", {"key": claim})
     b.good("PATCH", f"/sharing/{tid}", json={"note": "Something else."})
     firms.send(b, tid)
-    assert a.good("GET", "/sharing")["total"] == 0
+    asked = lambda: [t["attention"] for t in a.good("GET", "/sharing?which=all")["rows"]]       # noqa: E731
+    assert asked() == [0]
     _decide(b, tid, "deny", {"keys": [claim], "reason": "No, and here is why."})
     firms.send(b, tid)
-    assert a.good("GET", "/sharing")["total"] == 1
+    assert asked() == [1]
     error(_decide(a, tid, "keep", ask="ask", body={"key": "status"}), 409)           # they do not object to that
 
 
@@ -812,7 +813,49 @@ def test_declining_leaves_no_pictures_behind_and_keeps_the_record(pair):
     error(a.ask("POST", f"/sharing/{t['id']}/close", json={"reason": " "}), 400)
     a.good("POST", f"/sharing/{t['id']}/close", json={"reason": "Not ours to look at."})
     assert a.rows("SELECT 1 FROM share_file") == [] and a.rows("SELECT deleted_at FROM blob WHERE size = 8")[0]["deleted_at"]
-    assert len(a.rows("SELECT 1 FROM share_state")) == 1 and a.good("GET", "/sharing")["total"] == 0
+    [t] = a.good("GET", "/sharing")["rows"]
+    assert len(a.rows("SELECT 1 FROM share_state")) == 1 and t["attention"] == 0 and t["unsent"]           # they have yet to be told
+
+
+def test_what_was_decided_waits_until_it_is_sent(pair):
+    a, b = pair
+    _, pb, tid = _both(a, b)
+    todo = lambda: b.good("GET", "/sharing")["rows"]                                            # noqa: E731
+    while keys := [r["key"] for r in _rows(b, tid).values() if r["cells"][0]["to_do"] == "DECIDE"]:
+        _decide(b, tid, "deny", {"keys": keys, "reason": "No."})
+    assert [(t["attention"], t["unsent"]) for t in todo()] == [(0, True)]
+    assert b.good("GET", "/auth/me")["counts"]["sharing"] == 1 and b.good("GET", f"/profiles/{pb}")["sharing"] == 1
+    firms.send(b, tid)
+    assert todo() == [] and b.good("GET", "/auth/me")["counts"]["sharing"] == 0 and b.good("GET", f"/profiles/{pb}")["sharing"] == 0
+    b.good("POST", f"/sharing/{tid}/close", json={"reason": "Done with it."})
+    assert [(t["status"], t["unsent"]) for t in todo()] == [("CLOSED", True)]
+    b.good("POST", f"/partners/{b.partner}/end", "boss", json={"reason": "No more."})
+    assert todo() == []                                                                         # nothing can be sent to them any more
+
+
+def test_the_preview_says_what_is_new_to_them_and_what_they_lose(pair):
+    a, _ = pair
+    pa = _actor(a)
+    keys = list(_keys(a, pa).values())
+    tid = _share(a, pa, keys[:2])
+    a.good("POST", f"/sharing/{tid}/offer", json={"add": [keys[2]], "drop": [keys[0]]})
+    look = a.good("GET", f"/sharing/{tid}/preview")
+    words = {r["key"]: r["ours"]["words"] for r in a.good("GET", f"/profiles/{pa}/sharing")["rows"] if r["ours"]}
+    assert {e["words"]: e["new"] for e in look["entries"]} == {words[keys[1]]: False, words[keys[2]]: True}
+    assert look["dropped"] == [words[keys[0]]]
+    a.good("POST", f"/sharing/{tid}/offer", json={"add": [keys[0]], "drop": [keys[2]]})
+    assert a.good("GET", f"/sharing/{tid}")["threads"][0]["unsent"] is False                     # as it was: there is nothing to send
+    a.good("POST", f"/sharing/{tid}/withdraw", json={"reason": "All of it."})
+    assert a.good("GET", f"/sharing/{tid}/preview")["dropped"] == []
+
+
+def test_a_paused_firm_is_named_and_nothing_is_prepared_for_it(pair):
+    a, _ = pair
+    pa = _actor(a)
+    a.good("POST", f"/partners/{a.partner}/pause", "boss")
+    page = a.good("GET", f"/profiles/{pa}/sharing")
+    assert [p["state"] for p in page["partners"]] == ["PAUSED"]
+    error(a.ask("POST", f"/profiles/{pa}/sharing", json={"partner_id": a.partner, "keys": list(_keys(a, pa).values())}), 409)
 
 
 def test_once_sent_there_is_nothing_left_to_send(pair):

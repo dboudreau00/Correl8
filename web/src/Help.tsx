@@ -80,6 +80,23 @@ const words: [string, Slot, string?][] = [
     'Firm',
     'Another team with its own Correl8. What it sends waits under Sharing and changes nothing until you add it. Your copy stays yours.',
   ],
+  ['Entry', 'One thing said about a subject: a name, an identifier, a claim. Firms share and answer entry by entry.'],
+  [
+    'Invitation and shared secret',
+    'What connects two firms. They are shown once and sent by two different ways, so that one that is stolen opens nothing.',
+  ],
+  [
+    'Fingerprint',
+    'A short form of the key a firm signs with. Two people read it to each other before anything flows, and again when the key changes.',
+  ],
+  [
+    'Adequate, not adequate',
+    'What one firm thinks of another’s profile as a whole. It changes nothing: each firm can keep its own.',
+  ],
+  [
+    'Withdraw',
+    'To say that you no longer stand by what you shared. The other firm is told. What it added to its own profile stays there.',
+  ],
   ['Clearance', 'The highest label a person may open. What lies above it is not shown to them at all.'],
   [
     'Restricted section',

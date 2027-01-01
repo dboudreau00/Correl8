@@ -256,8 +256,9 @@ def listing(conn: Conn, user: User) -> list[dict]:
 
 
 def for_sharing(conn: Conn, user: User, profile_id=None) -> list[dict]:
-    """Those a person here may share with now: a name, a limit and whether this profile was chosen for them. Nothing of how we are connected."""
-    return all_rows(conn, """SELECT id, name, most, partner_may_get(id, %s) AS covers FROM partner WHERE state = 'ACTIVE' AND sharing_allowed()
+    """Those a person here may share with, and those paused just now: a name, a limit and whether this profile was chosen for them. Nothing of how
+    we are connected."""
+    return all_rows(conn, """SELECT id, name, state, most, partner_may_get(id, %s) AS covers FROM partner WHERE state IN ('ACTIVE', 'PAUSED') AND sharing_allowed()
                               ORDER BY lower(name), id""", (profile_id,))
 
 
@@ -269,10 +270,20 @@ def _scope(conn: Conn, user: User, partner_ids: list) -> dict:
                               WHERE s.partner_id = ANY(%s) ORDER BY lower(p.display_name), p.id""", (list(partner_ids),))
     refs = views.refs(conn, user, [r["profile_id"] for r in rows])
     out: dict = {i: [] for i in partner_ids}
+    now = _members(conn, user, [r["profile_id"] for r in rows if refs.get(r["profile_id"], {}).get("kind") == "GROUP"])
     for r in rows:
         if r["profile_id"] in refs:
-            out[r["partner_id"]].append({"profile": refs[r["profile_id"]], "members": r["members"]})
+            out[r["partner_id"]].append({"profile": refs[r["profile_id"]], "members": r["members"], "count": now.get(r["profile_id"], 0)})
     return out
+
+
+def _members(conn: Conn, user: User, group_ids: list) -> dict:
+    """{group id: how many members it has now that this person may open}, counted as partner_may_get counts them."""
+    return {r["id"]: r["n"] for r in all_rows(conn, f"""
+        SELECT r.target_id AS id, count(DISTINCT p.id) AS n FROM relationship r JOIN profile p ON p.id = r.source_id LEFT JOIN claim c ON c.id = r.claim_id
+         WHERE r.target_id = ANY(%(groups)s) AND p.kind = 'INDIVIDUAL' AND r.type IN ('MEMBER_OF', 'LEADS', 'AFFILIATE_OF') AND NOT r.suggested AND r.removed_at IS NULL
+           AND c.withdrawn_at IS NULL AND (r.valid_to IS NULL OR r.valid_to >= current_date) AND {access.VISIBLE} GROUP BY 1""",
+        access.params(user, groups=group_ids))} if group_ids else {}
 
 
 def covers(conn: Conn, partner_id, profile_id) -> bool:

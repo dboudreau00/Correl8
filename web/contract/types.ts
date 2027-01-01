@@ -80,7 +80,7 @@ export interface User {
 /** GET /auth/me. Refresh after each change that could move a badge. */
 export interface Me {
   user: User;
-  counts: { alerts: number; possibles: number; reviews: number; tasks: number; sharing: number };     // sharing: shared profiles with something to decide
+  counts: { alerts: number; possibles: number; reviews: number; tasks: number; sharing: number };     // sharing: shared profiles with something to decide, or decided and not sent
   sharing: boolean;                        // whether this firm shares with others at all. Off until a master administrator allows it
   notices?: { ledger_broken?: boolean };   // for administrators and reviewers: the last check of the ledger found changes
 }
@@ -289,6 +289,7 @@ export interface ProfilePage {
   behaviour: Indicator[] | null;
   ideology: { motivations: Motivation[] } | null;
   attribution: { hypotheses: Hypothesis[]; identity_locked: boolean };
+  sharing: number;                    // firms with something to decide or to send on this profile
 }
 export interface Merge { id: string; loser: ProfileRef; reason: string; by: PersonRef; at: string; reversed: boolean }
 
@@ -495,7 +496,7 @@ export interface PartnerSelf { name: string; sharing: boolean; sharing_at: strin
 export interface Partner {
   id: string; name: string; their_name: string; state: PartnerState; we_invited: boolean; url: string; most: MayLeave;
   everything: boolean;                    // every profile may be sent to them, later ones too. Otherwise only those in `scope`
-  scope: { profile: ProfileRef; members: boolean }[];      // as far as this administrator may open them. members: of a group, its members too, also later ones
+  scope: { profile: ProfileRef; members: boolean; count?: number }[];      // as far as this administrator may open them. members: of a group, its members too, also later ones. count: how many it has now
   calls: "WE" | "THEY";                   // who calls whom. Everything goes both ways on one call
   expires_at: string | null; expired: boolean; created_at: string; confirmed_at: string | null; ended_at: string | null; last_ok_at: string | null; last_problem: string;
   fingerprint: string | null;             // of the key their statements are signed with. WAITING: compare it with them, then confirm
@@ -535,6 +536,7 @@ export type ShareStatus = "DRAFT" | "SENDING" | "UP_TO_DATE" | "TO_PLACE" | "TO_
 export interface ShareThread {
   id: string; title: string; kind: ProfileKind; classification: Tlp; started_by_us: boolean; status: ShareStatus; attention: number; created_at: string; updated_at: string;
   closed_at: string | null; closed_reason: string; profile: ProfileRef | null; delivered: boolean; theirs: ShareSaid | null; ours: ShareSaid | null;
+  unsent: boolean;                        // somebody here decided or changed something that they have not been sent
   partner: { id: string; name: string; state: PartnerState; most: MayLeave; problem: string; covers: boolean | null };      // covers: this profile was chosen for them. Null while it is with none of ours
   similar: ProfileCard[];                 // until it is put to one of ours: profiles this reader may open that look like it, each with `match`
 }
@@ -544,7 +546,7 @@ export interface ShareDraft {
   why_not: string | null;                 // why nothing can be sent now
   hidden?: number;                        // offered entries this reader cannot open, or that are gone. Their keys would name them
 }
-export interface ShareList extends Page<ShareThread> { allowed: boolean; partners: { id: string; name: string; most: MayLeave; covers: boolean }[] }      // covers: the profile this was asked for was chosen for them
+export interface ShareList extends Page<ShareThread> { allowed: boolean; partners: { id: string; name: string; state: "ACTIVE" | "PAUSED"; most: MayLeave; covers: boolean }[] }      // nothing can be prepared for a paused one. covers: the profile this was asked for was chosen for them
 /** All firms side by side on one subject. */
 export interface SharePage {
   profile: ProfileRef | null; can_write: boolean; allowed: boolean; partners: ShareList["partners"]; rows: ShareRow[];
@@ -554,7 +556,8 @@ export interface ShareTaken { taken: string[]; refused: { key: string; what: str
 /** Word for word what would leave. Send `mark` back to release exactly this. */
 export interface SharePreview {
   partner: string; title: string; label: Tlp; mark: string; why_not: string | null; held: ShareDraft["held"];
-  entries: { type: ShareType; words: string; more?: { name: string; text: string }[]; label: Tlp; confidence: Confidence | null; sources: number | null }[];
+  entries: { type: ShareType; new: boolean; words: string; more?: { name: string; text: string }[]; label: Tlp; confidence: Confidence | null; sources: number | null }[];      // new: they do not have it yet, or have other words
+  dropped: string[];                      // they have it from us, and after this send they are told that we share it no more
   hidden?: number;
   answers: { decision: "TAKEN" | "DENIED"; reason: string; words: string }[]; kept: { reason: string; words: string }[];
   verdict: ShareVerdict | null; note: string; withdrawn: string | null; closed: string | null;

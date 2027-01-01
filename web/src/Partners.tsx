@@ -3,6 +3,7 @@ import type * as T from '../contract/types'
 import {
   Action,
   Age,
+  announce,
   Confirm,
   Copy,
   Data,
@@ -47,13 +48,13 @@ function MayLeave({ first = null }: { first?: T.MayLeave }) {
 }
 type Scope = Pick<T.Partner, 'everything' | 'scope'>
 const nothing: Scope = { everything: false, scope: [] }
-// What may be sent with this key: actors and groups by name, or every profile, which somebody has to say.
+// What may be sent to this firm: actors and groups by name, or every profile, which somebody has to say.
 function Choose({ value, on }: { value: Scope; on: (v: Scope) => void }) {
   const { scope, everything } = value,
     put = (scope: Scope['scope']) => on({ ...value, scope })
   return (
     <fieldset className="stack tight choose">
-      <legend>What may be shared with this key</legend>
+      <legend>What may be shared with this firm</legend>
       {[false, true].map((all) => (
         <label className="check" key={String(all)}>
           <input type="radio" name="which" checked={everything === all} onChange={() => on({ ...value, everything: all })} />{' '}
@@ -72,7 +73,7 @@ function Choose({ value, on }: { value: Scope; on: (v: Scope) => void }) {
                     checked={s.members}
                     onChange={() => put(scope.map((x) => (x === s ? { ...s, members: !s.members } : x)))}
                   />{' '}
-                  and its members, also later ones
+                  and its members, also later ones{s.count !== undefined && '. Now ' + s.count}
                 </label>
               )}
               <button
@@ -121,7 +122,9 @@ function Secret({ title, text, way }: { title: string; text: string; way: string
 function Made({ made, close }: { made: T.NewConnection; close: () => void }) {
   return (
     <div className="stack">
-      <div className="warning">Shown once. Send the two by two different ways.</div>
+      <div className="warning" role="status">
+        Shown once. Send the two by two different ways.
+      </div>
       <Secret title="Invitation" text={made.invitation} way="By mail or chat" />
       <Secret title="Shared secret" text={made.secret} way="By telephone, or in person" />
       <small>Both lapse {date(made.partner.expires_at)}.</small>
@@ -213,7 +216,7 @@ function Join() {
     </Popup>
   )
 }
-function Compare({ p }: { p: T.Partner }) {
+function Compare({ p, self }: { p: T.Partner; self: T.PartnerSelf }) {
   const key = p.offered_fingerprint ?? p.fingerprint!
   return (
     <Popup label={p.offered_fingerprint ? 'Compare new key' : 'Compare and confirm'} title={'Confirm ' + p.name} primary>
@@ -230,6 +233,15 @@ function Compare({ p }: { p: T.Partner }) {
           <label className="check">
             <input type="checkbox" required /> They read out the same
           </label>
+          <div>If it differs, do not confirm. End the connection.</div>
+          <div>
+            <strong>Yours, when they ask</strong>
+            <Fingerprint value={self.fingerprint} />
+          </div>
+          <div>
+            <strong>May leave for them</strong>
+            <May p={p} />
+          </div>
         </Form>
       )}
     </Popup>
@@ -292,32 +304,65 @@ function EditForm({ p, close }: { p: T.Partner; close: () => void }) {
 }
 // Both have to say yes: the label, and the choice of profiles.
 function May({ p }: { p: T.Partner }) {
-  if (!p.most) return 'Nothing'
-  if (!p.everything && !p.scope.length) return 'No profile chosen'
+  if (p.state === 'ENDED' || (!p.most && !p.everything && !p.scope.length)) return 'Nothing'
+  if (!p.everything && !p.scope.length) return 'Nothing, no profile chosen'
   return (
     <div className="stack tight">
-      <TlpChip value={p.most} />
+      {p.most ? (
+        <span>
+          Up to <TlpChip value={p.most} />
+        </span>
+      ) : (
+        'Nothing, no label chosen'
+      )}
       <small>
         {p.everything
           ? 'Every profile'
           : p.scope
               .slice(0, 3)
-              .map((s) => s.profile.display_name + (s.members ? ' and its members' : ''))
+              .map((s) => s.profile.display_name + (s.members ? ' and its members' + (s.count === undefined ? '' : ', now ' + s.count) : ''))
               .join(', ') + (p.scope.length > 3 ? ' and ' + (p.scope.length - 3) + ' more' : '')}
       </small>
     </div>
   )
 }
-function Buttons({ p, on }: { p: T.Partner; on: boolean }) {
+function Buttons({ p, on, self }: { p: T.Partner; on: boolean; self: T.PartnerSelf }) {
   const at = '/partners/' + p.id,
     up = ['ACTIVE', 'PAUSED'].includes(p.state)
   return (
     <div className="row">
-      {on && (p.state === 'WAITING' || p.offered_fingerprint) && <Compare p={p} />}
+      {on && (p.state === 'WAITING' || p.offered_fingerprint) && <Compare p={p} self={self} />}
       {p.state !== 'ENDED' && <Edit p={p} />}
-      {on && p.state === 'ACTIVE' && p.url && <Action doIt={() => request(at + '/call', {})}>Call now</Action>}
-      {p.state === 'ACTIVE' && <Action doIt={() => request(at + '/pause', {})}>Pause</Action>}
-      {on && p.state === 'PAUSED' && <Action doIt={() => request(at + '/resume', {})}>Resume</Action>}
+      {on && p.state === 'ACTIVE' && p.url && (
+        <Action
+          doIt={async () => {
+            await request(at + '/call', {})
+            announce('Calling ' + p.name)
+          }}
+        >
+          Call now
+        </Action>
+      )}
+      {p.state === 'ACTIVE' && (
+        <Action
+          doIt={async () => {
+            await request(at + '/pause', {})
+            announce(p.name + ' is paused')
+          }}
+        >
+          Pause
+        </Action>
+      )}
+      {on && p.state === 'PAUSED' && (
+        <Action
+          doIt={async () => {
+            await request(at + '/resume', {})
+            announce(p.name + ' is connected again')
+          }}
+        >
+          Resume
+        </Action>
+      )}
       {on && (up || ['ENDED', 'INVITED'].includes(p.state) || p.expired) && <Renew p={p} />}
       {p.state !== 'ENDED' && (
         <Confirm
@@ -332,7 +377,13 @@ function Buttons({ p, on }: { p: T.Partner; on: boolean }) {
     </div>
   )
 }
-function Firms({ rows, on }: { rows: T.Partner[]; on: boolean }) {
+function next(p: T.Partner) {
+  if (p.expired) return 'Renew it, and send the new one'
+  if (p.state === 'INVITED') return 'They join, then you compare fingerprints'
+  if (p.state === 'WAITING') return 'Compare fingerprints with them. Both firms confirm'
+}
+function Firms({ rows, self }: { rows: T.Partner[]; self: T.PartnerSelf }) {
+  const on = self.sharing
   return (
     <Table
       look="partners"
@@ -343,18 +394,21 @@ function Firms({ rows, on }: { rows: T.Partner[]; on: boolean }) {
           {p.their_name && p.their_name !== p.name && <small>Calls itself {p.their_name}</small>}
           {p.last_problem && <div className="problem">{p.last_problem}</div>}
         </div>,
-        <>
-          <span className="chip">{p.expired ? 'Invitation lapsed' : states[p.state]}</span>
-        </>,
+        <div className="stack tight">
+          <span className="chip">
+            {p.expired ? 'Invitation lapsed' : !on && p.state === 'ACTIVE' ? 'Stopped' : states[p.state]}
+          </span>
+          {on && next(p) && <small>{next(p)}</small>}
+        </div>,
         <May p={p} />,
         p.last_ok_at ? <Age at={p.last_ok_at} /> : 'Never',
         p.state === 'INVITED' ? '' : p.calls === 'WE' ? 'We call them' : 'They call us',
-        <Buttons p={p} on={on} />,
+        <Buttons p={p} on={on} self={self} />,
       ])}
     />
   )
 }
-function Ours({ self }: { self: T.PartnerSelf }) {
+function Ours({ self, some }: { self: T.PartnerSelf; some: boolean }) {
   const { user } = useSession()
   return (
     <Panel
@@ -386,6 +440,7 @@ function Ours({ self }: { self: T.PartnerSelf }) {
                   <input name="name" required maxLength={120} defaultValue={self.name} />
                 </label>
                 <ul>
+                  {some && <li>Connections that were not ended or paused start again.</li>}
                   <li>Nothing is sent by this alone. Each firm is connected, and each profile sent, by hand.</li>
                   <li>TLP:AMBER+STRICT, TLP:RED and the restricted sections never leave.</li>
                 </ul>
@@ -442,7 +497,7 @@ export function Console() {
     <Data<T.Partners> path="/partners">
       {({ self, partners }) => (
         <div className="stack">
-          <Ours self={self} />
+          <Ours self={self} some={partners.some((p) => p.state === 'ACTIVE')} />
           <Panel
             title="Connections"
             action={
@@ -454,7 +509,7 @@ export function Console() {
               )
             }
           >
-            {partners.length ? <Firms rows={partners} on={self.sharing} /> : <Empty>No firm is connected</Empty>}
+            {partners.length ? <Firms rows={partners} self={self} /> : <Empty>No firm is connected</Empty>}
           </Panel>
         </div>
       )}

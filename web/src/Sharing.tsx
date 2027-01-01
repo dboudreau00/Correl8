@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import type * as T from '../contract/types'
 import {
   Action,
@@ -60,6 +60,12 @@ const order = ['CLEAR', 'GREEN', 'AMBER', 'AMBER_STRICT', 'RED']
 const above = (label: T.Tlp, most: T.MayLeave) => !most || order.indexOf(label) > order.indexOf(most)
 const at = (t: { id: string }) => '/sharing/' + t.id
 const many = (n: number, one: string, more: string) => n + ' ' + (n === 1 ? one : more)
+// A reason of theirs or ours before more words: with one full stop, whatever they wrote.
+const ended = (s: string) => s.replace(/[.\s]+$/, '') + '.'
+const stopped: Partial<Record<T.PartnerState, string>> = {
+  PAUSED: 'The connection is paused. Nothing is sent or received.',
+  ENDED: 'The connection has ended. Nothing more is sent or received.',
+}
 const verdicts = { ADEQUATE: 'Adequate', NOT_ADEQUATE: 'Not adequate' }
 
 // A decision is made on what was on the screen. When that moved on, the page is fetched again with the refusal.
@@ -77,9 +83,9 @@ const More = ({ of }: { of: { name: string; text: string }[] | undefined }) =>
 
 // ---------------------------------------------------------------- what is sent
 
-function Send({ t, label = 'Review and send' }: { t: Thread; label?: string }) {
+function Send({ t, start }: { t: Thread; start?: boolean }) {
   return (
-    <Popup label={label} title={'To ' + t.partner.name} primary roomy step="send">
+    <Popup label="Review and send" title={'To ' + t.partner.name} primary roomy start={start} step="send">
       {(close) => (
         <Data<T.SharePreview> path={at(t) + '/preview'}>
           {(p) => (
@@ -103,8 +109,21 @@ function Send({ t, label = 'Review and send' }: { t: Thread; label?: string }) {
                     {p.entries.map((e, i) => (
                       <li key={i}>
                         <span className="words">{e.words}</span>
+                        {!!t.ours && e.new && <span className="chip">New</span>}
                         <Graded e={e} />
                         <More of={e.more} />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {!!p.dropped.length && (
+                <section>
+                  <h3>No longer shared</h3>
+                  <ul className="leaving">
+                    {p.dropped.map((w, i) => (
+                      <li key={i}>
+                        <span className="words">{w}</span>
                       </li>
                     ))}
                   </ul>
@@ -191,7 +210,10 @@ function WordForm({ t, close }: { t: Thread; close: () => void }) {
   return (
         <Form
           label="Keep for sending"
-          done={close}
+          done={() => {
+            announce('Kept. ' + t.partner.name + ' is told when you send it')
+            close()
+          }}
           save={(v) =>
             request(
               at(t),
@@ -241,7 +263,14 @@ function Keep({ t, k, name }: { t: Thread; k: string; name: string }) {
   return (
     <Popup label="Keep ours" title="Keep ours">
       {(close) => (
-        <Form label="Keep ours" done={close} save={(v) => decide(at(t) + '/keep', { key: k, reason: v.reason, number: t.theirs!.number })}>
+        <Form
+          label="Keep ours"
+          done={() => {
+            announce('We keep ours: ' + name)
+            close()
+          }}
+          save={(v) => decide(at(t) + '/keep', { key: k, reason: v.reason, number: t.theirs!.number })}
+        >
           <p className="words">{name}</p>
           <label>
             Why, if you want to say
@@ -362,10 +391,11 @@ function Firm({ t, here, write }: { t: Thread; here?: string; write: boolean }) 
           <Link to={'/sharing/' + t.id}>{t.partner.name}</Link>
         )
       }
-      action={<span className="chip">{t.status === 'TO_DECIDE' ? t.attention + ' to decide' : states[t.status]}</span>}
+      action={<State t={t} />}
     >
       <div className="pad stack">
-        {t.partner.problem && <div className="problem">{t.partner.problem}</div>}
+        {stopped[t.partner.state] && <div className="warning">{stopped[t.partner.state]}</div>}
+        {t.partner.problem && t.partner.state !== 'ENDED' && <div className="problem">{t.partner.problem}</div>}
         {s?.withdrawn && (
           <div className="warning">
             They withdrew it: {s.withdrawn}
@@ -382,9 +412,12 @@ function Firm({ t, here, write }: { t: Thread; here?: string; write: boolean }) 
             )}
             {t.verdict_kept && !t.verdict_to_answer && (
               <small>
-                We keep ours{t.verdict_kept.reason && ': ' + t.verdict_kept.reason}. {t.verdict_kept.by.name},{' '}
+                {ended('We keep ours' + (t.verdict_kept.reason && ': ' + t.verdict_kept.reason))} {t.verdict_kept.by.name},{' '}
                 {date(t.verdict_kept.at)}
               </small>
+            )}
+            {t.verdict_kept && !t.verdict_to_answer && write && open && (
+              <Undo t={t} k="objection:verdict" name="the profile as a whole" />
             )}
           </div>
         )}
@@ -400,7 +433,7 @@ function Firm({ t, here, write }: { t: Thread; here?: string; write: boolean }) 
           </small>
           {s && (
             <small>
-              {many(s.entries, 'entry', 'entries')}, {date(s.at ?? s.written)}
+              Theirs: {many(s.entries, 'entry', 'entries')}, {date(s.at ?? s.written)}
               {!!s.unread && '. ' + many(s.unread, 'entry', 'entries') + ' could not be read'}
             </small>
           )}
@@ -471,10 +504,13 @@ function Close({ t }: { t: Thread }) {
     </Action>
   ) : (
     <Confirm
-      label={t.profile ? 'Close' : 'Decline'}
-      title={t.profile ? 'Close this' : 'Decline this'}
+      label={t.profile ? 'Close sharing' : 'Decline'}
+      title={t.profile ? 'Close sharing with ' + t.partner.name : 'Decline this'}
       reason="Why? They read this"
-      doIt={(reason) => request(at(t) + '/close', { reason })}
+      doIt={async (reason) => {
+        await request(at(t) + '/close', { reason })
+        nav(at(t)) // where it still waits to be sent, and not the page of another firm
+      }}
     >
       They are told when you send it. It stays closed until you open it again.
     </Confirm>
@@ -516,7 +552,7 @@ function Cell({ r, c, t, write }: { r: T.ShareRow; c: T.ShareCell; t: Thread; wr
       {e && c.same && <Graded e={e} />}
       {c.decision && (
         <small>
-          {c.decision.decision === 'TAKEN' ? 'Added' : 'Denied: ' + c.decision.reason}. {c.decision.by.name},{' '}
+          {c.decision.decision === 'TAKEN' ? 'Added.' : ended('Denied: ' + c.decision.reason)} {c.decision.by.name},{' '}
           {date(c.decision.at)}
           {c.decision.changed && '. They changed it since'}
         </small>
@@ -527,6 +563,7 @@ function Cell({ r, c, t, write }: { r: T.ShareRow; c: T.ShareCell; t: Thread; wr
           <Take
             t={t}
             keys={[r.key]}
+            name={words}
             replace={!!r.ours && ['status', 'summary', 'id'].includes(r.type)}
             label={r.ours && ['status', 'summary', 'id'].includes(r.type) ? 'Use theirs' : 'Add to ours'}
           />
@@ -534,20 +571,19 @@ function Cell({ r, c, t, write }: { r: T.ShareRow; c: T.ShareCell; t: Thread; wr
         </div>
       )}
       {may && c.decision?.decision === 'DENIED' && !c.decision.changed && (
-        <Action doIt={() => request(at(t) + '/undecide', { keys: [r.key] })}>Take back</Action>
+        <Undo t={t} k={r.key} name={words} />
       )}
       {c.answer && (
         <small>{c.answer.decision === 'TAKEN' ? 'They added ours' : 'They deny ours: ' + c.answer.reason}</small>
       )}
       {c.kept && c.to_do !== 'ANSWER' && <small>We keep ours{c.kept.reason && ': ' + c.kept.reason}</small>}
+      {may && c.kept && c.to_do !== 'ANSWER' && <Undo t={t} k={'objection:' + r.key} name={words} />}
       {may && c.to_do === 'ANSWER' && <Keep t={t} k={r.key} name={words} />}
       {r.ours &&
-        (!e || c.offered) &&
+        (!e || c.offered || c.sent) &&
         (c.stays ? (
           // The limit of a firm is said once, on its card. Any other reason is said here.
-          <small title={c.stays}>
-            {t.partner.covers === false || above(r.ours.label, t.partner.most) ? 'Stays here' : c.stays}
-          </small>
+          <small>{t.partner.covers === false || above(r.ours.label, t.partner.most) ? 'Stays here: ' + (t.partner.covers === false ? 'not chosen for them' : 'above their limit') : c.stays}</small>
         ) : (
           may && t.profile && <Offer t={t} r={r} c={c} />
         ))}
@@ -567,13 +603,25 @@ function Offer({ t, r, c }: { t: Thread; r: T.ShareRow; c: T.ShareCell }) {
             act.run(() => request(at(t) + '/offer', c.offered ? { drop: [r.key] } : { add: [r.key] }))
           }
         />{' '}
-        {c.offered ? (c.sent ? 'Shared' : 'Goes with the next') : 'Share'}
+        {c.offered ? (c.sent ? 'Shared' : 'Share, not sent yet') : c.sent ? 'Comes off with the next send' : 'Share'}
       </label>
       {act.note}
     </>
   )
 }
-function Take({ t, keys, label, replace = false }: { t: Thread; keys: string[]; label: string; replace?: boolean }) {
+function Take({
+  t,
+  keys,
+  label,
+  name,
+  replace = false,
+}: {
+  t: Thread
+  keys: string[]
+  label: string
+  name?: string
+  replace?: boolean
+}) {
   return (
     <Action
       doIt={async () => {
@@ -586,8 +634,7 @@ function Take({ t, keys, label, replace = false }: { t: Thread; keys: string[]; 
           got.refused.push(...part.refused)
         }
         announce(
-          many(got.taken.length, 'entry', 'entries') +
-            ' added' +
+          (keys.length === 1 && got.taken.length ? 'Added: ' + name : many(got.taken.length, 'entry', 'entries') + ' added') +
             (got.refused.length
               ? '. ' + got.refused.length + ' not added: ' + got.refused[0].what + '. ' + got.refused[0].why
               : ''),
@@ -602,12 +649,42 @@ function Deny({ t, keys, words }: { t: Thread; keys: string[]; words: string }) 
   return (
     <Popup label={keys.length > 1 ? 'Deny all ' + keys.length : 'Deny'} title="Deny">
       {(close) => (
-        <Form label="Deny" done={close} save={(v) => decide(at(t) + '/deny', { keys, reason: v.reason, number: t.theirs!.number })}>
+        <Form
+          label="Deny"
+          done={() => {
+            announce('Denied: ' + words)
+            close()
+          }}
+          save={(v) => decide(at(t) + '/deny', { keys, reason: v.reason, number: t.theirs!.number })}
+        >
           <p className="words">{words}</p>
           <Why label="Why? They read this" />
         </Form>
       )}
     </Popup>
+  )
+}
+function Undo({ t, k, name }: { t: Thread; k: string; name: string }) {
+  return (
+    <Action
+      doIt={async () => {
+        await request(at(t) + '/undecide', { keys: [k] })
+        announce('Taken back: ' + name)
+      }}
+    >
+      Take back
+    </Action>
+  )
+}
+function State({ t }: { t: T.ShareThread }) {
+  return (
+    <div className="row states">
+      {t.partner.state !== 'ACTIVE' && <span className="chip">{t.partner.state === 'PAUSED' ? 'Paused' : 'Ended'}</span>}
+      {!(t.unsent && ['UP_TO_DATE', 'DRAFT'].includes(t.status)) && (
+        <span className="chip">{t.status === 'TO_DECIDE' ? t.attention + ' to decide' : states[t.status]}</span>
+      )}
+      {t.unsent && t.partner.state !== 'ENDED' && <span className="chip">Not sent</span>}
+    </div>
   )
 }
 function Rows({ a, rows, write }: { a: T.SharePage; rows: T.ShareRow[]; write: boolean }) {
@@ -630,7 +707,7 @@ function Rows({ a, rows, write }: { a: T.SharePage; rows: T.ShareRow[]; write: b
             <tr key={r.key} className={i && list[i - 1].group === r.group && r.type === 'claim' ? 'again' : ''}>
               {r.type === 'claim' && (
                 <td data-label="Question">
-                  {i && list[i - 1].group === r.group ? '' : (r.ours ?? r.cells.find((c) => c.entry)!.entry!).about}
+                  <span>{(r.ours ?? r.cells.find((c) => c.entry)!.entry!).about}</span>
                 </td>
               )}
               <td data-label="Ours">
@@ -661,13 +738,43 @@ function Rows({ a, rows, write }: { a: T.SharePage; rows: T.ShareRow[]; write: b
 }
 function Board({ a, here }: { a: T.SharePage; here?: string }) {
   const todo = a.rows.filter((r) => r.cells.some((c) => c.to_do)),
-    differ = a.rows.filter((r) => r.cells.some((c) => c.entry || c.answer) && !r.cells.every((c) => c.same)),
+    differ = a.rows.filter((r) => r.cells.some((c) => c.answer || (c.entry && !c.same))),
+    decide = a.threads.reduce((n, t) => n + t.attention, 0),
+    { state } = useLocation() as { state: { send?: string } | null },
     { params, change } = useParamsState(),
     show = params.show || (todo.length ? 'todo' : 'all'),
     rows = show === 'todo' ? todo : show === 'differ' ? differ : a.rows,
-    waiting = a.threads.filter((t) => t.draft.changed)
+    waiting = a.threads.filter((t) => t.draft.changed && t.partner.state !== 'ENDED'),
+    board = useRef<HTMLDivElement>(null),
+    last = useRef(-1),
+    bar = a.can_write && !!waiting.length && (
+      // A profile has a bar of its own at the bottom, so this one stands in the page there.
+      <footer className={here ? 'complete sendbar' : 'panel pad sendbar'}>
+        {waiting.map((t) => (
+          <div className="row" key={t.id}>
+            <span className="grow">{(t.ours ? 'Changes not sent to ' : 'Not sent to ') + t.partner.name}</span>
+            <Send t={t} start={state?.send === t.id} />
+          </div>
+        ))}
+      </footer>
+    )
+  // A decision takes its own row away. Whoever works with the keyboard goes on at the next one.
+  useEffect(() => {
+    if (last.current < 0 || document.activeElement !== document.body) return
+    const left = [...board.current!.querySelectorAll('.board tbody tr')],
+      next = left[Math.min(last.current, left.length - 1)]
+    next?.querySelector<HTMLElement>('button, input')?.focus({ preventScroll: true })
+  }, [a.rows])
   return (
-    <div className={waiting.length && a.can_write ? 'stack sharing waits' : 'stack sharing'}>
+    <div
+      ref={board}
+      onFocus={(e) => {
+        const at = (e.target as HTMLElement).closest('.board tbody tr')
+        last.current = at ? [...board.current!.querySelectorAll('.board tbody tr')].indexOf(at) : -1
+      }}
+      className={here && bar ? 'stack sharing waits' : 'stack sharing'}
+    >
+      {!here && bar}
       <div className="firms">
         {a.threads.map((t) => (
           <Firm key={t.id} t={t} here={here} write={a.can_write} />
@@ -676,7 +783,7 @@ function Board({ a, here }: { a: T.SharePage; here?: string }) {
       {!!a.rows.length && (
         <div className="between">
           <Tabs
-            items={{ todo: 'To decide ' + todo.length, differ: 'Differs ' + differ.length, all: 'All ' + a.rows.length }}
+            items={{ todo: 'To decide ' + decide, differ: 'Differs ' + differ.length, all: 'All ' + a.rows.length }}
             current={show}
             on={(k) => change({ show: k })}
           />
@@ -705,18 +812,9 @@ function Board({ a, here }: { a: T.SharePage; here?: string }) {
       {rows.length ? (
         <Rows a={a} rows={rows} write={a.can_write} />
       ) : (
-        !!a.rows.length && <Empty>{show === 'todo' ? 'Nothing waits for you here' : 'You say the same'}</Empty>
+        !!a.rows.length && <Empty>{show === 'todo' ? 'No entry waits for you here' : 'You say the same'}</Empty>
       )}
-      {a.can_write && !!waiting.length && (
-        <footer className="complete sendbar">
-          {waiting.map((t) => (
-            <div className="row" key={t.id}>
-              <span className="grow">Not sent to {t.partner.name} yet</span>
-              <Send t={t} />
-            </div>
-          ))}
-        </footer>
-      )}
+      {here && bar}
     </div>
   )
 }
@@ -725,11 +823,13 @@ function Board({ a, here }: { a: T.SharePage; here?: string }) {
 
 function Share({ a }: { a: T.SharePage }) {
   const nav = useNavigate(),
-    [firm, pick] = useState((a.partners.find((p) => p.most && p.covers) ?? a.partners[0])?.id),
+    [firm, pick] = useState(
+      (a.partners.find((p) => p.state === 'ACTIVE' && p.most && p.covers) ?? a.partners.find((p) => p.state === 'ACTIVE') ?? a.partners[0])?.id,
+    ),
     mine = a.rows.filter((r) => r.ours)
   return (
     <Popup label="Share with a firm" title={'Share ' + a.profile!.display_name} primary roomy step="share">
-      {() => <Chosen mine={mine} a={a} firm={firm} pick={pick} go={(id) => nav('/sharing/' + id)} />}
+      {() => <Chosen mine={mine} a={a} firm={firm} pick={pick} go={(id) => nav('/sharing/' + id, { state: { send: id } })} />}
     </Popup>
   )
 }
@@ -746,15 +846,18 @@ function Chosen({
   pick: (id: string) => void
   go: (id: string) => void
 }) {
-  const { label } = useSession(),
+  const { label, user } = useSession(),
     to = a.partners.find((p) => p.id === firm),
-    most = to?.covers ? to.most : null,
-    may = (r: T.ShareRow) => !above(r.ours!.label, most),
+    most = to?.covers && to.state === 'ACTIVE' ? to.most : null,
+    nth = a.threads.findIndex((t) => t.partner.id === firm && !t.closed_at),
+    has = (r: T.ShareRow) => nth >= 0 && r.cells[nth].offered,
+    fits = (r: T.ShareRow) => !above(r.ours!.label, most),
+    may = (r: T.ShareRow) => fits(r) && !has(r),
     [on, set] = useState<string[]>([]),
     chosen = on.filter((k) => mine.some((r) => r.key === k && may(r)))
   return (
     <Form
-      label={'Prepare ' + many(chosen.length, 'entry', 'entries')}
+      label={'Review ' + many(chosen.length, 'entry', 'entries')}
       disabled={!chosen.length}
       pinned
       save={async () =>
@@ -768,9 +871,11 @@ function Chosen({
         Firm
         <select value={firm} onChange={(e) => pick(e.target.value)}>
           {a.partners.map((p) => (
-            <option key={p.id} value={p.id}>
+            <option key={p.id} value={p.id} disabled={p.state !== 'ACTIVE'}>
               {p.name}
-              {!p.covers
+              {p.state === 'PAUSED'
+                ? ', paused'
+                : !p.covers
                 ? ', not chosen for them'
                 : p.most
                   ? ', up to ' + label('classification', p.most)
@@ -779,9 +884,9 @@ function Chosen({
           ))}
         </select>
       </label>
-      {most ? (
+      {most && mine.some(fits) ? (
         <div className="row">
-          <button type="button" onClick={() => set(mine.filter(may).map((r) => r.key))}>
+          <button type="button" disabled={!mine.some(may)} onClick={() => set(mine.filter(may).map((r) => r.key))}>
             All that may leave
           </button>
           <button type="button" disabled={!chosen.length} onClick={() => set([])}>
@@ -790,8 +895,18 @@ function Chosen({
         </div>
       ) : (
         <div className="warning">
-          {to?.covers ? 'Nothing may leave for this firm yet.' : 'This profile was not chosen for this firm.'} An
-          administrator changes that under API access.
+          {to?.state === 'PAUSED'
+            ? 'The connection with this firm is paused.'
+            : !to?.covers
+              ? 'This profile was not chosen for this firm.'
+              : most
+                ? 'Everything here is above ' + label('classification', most) + '.'
+                : 'Nothing may leave for this firm yet.'}{' '}
+          {user.role === 'ADMIN' ? (
+            <Link to="/sharing?tab=access">Change it under API access</Link>
+          ) : (
+            'An administrator changes that under API access.'
+          )}
         </div>
       )}
       {[...Map.groupBy(mine, (r) => kinds[r.type])].map(([title, list]) => (
@@ -802,10 +917,15 @@ function Chosen({
               <input
                 type="checkbox"
                 disabled={!may(r)}
-                checked={chosen.includes(r.key)}
+                checked={has(r) || chosen.includes(r.key)}
                 onChange={(e) => set(e.target.checked ? [...on, r.key] : on.filter((k) => k !== r.key))}
               />{' '}
-              <span className="words">{r.ours!.words}</span> {!may(r) && most && <TlpChip value={r.ours!.label} />}
+              <span className="words">{r.ours!.words}</span>{' '}
+              {has(r) ? (
+                <span className="chip">{r.cells[nth].sent ? 'Shared' : 'Chosen'}</span>
+              ) : (
+                !fits(r) && most && <TlpChip value={r.ours!.label} />
+              )}
             </label>
           ))}
         </fieldset>
@@ -870,13 +990,13 @@ function Threads({ which }: { which: string }) {
                   <TlpChip value={t.classification} />
                 </div>,
                 t.partner.name,
-                <span className="chip">{t.status === 'TO_DECIDE' ? t.attention + ' to decide' : states[t.status]}</span>,
+                <State t={t} />,
                 t.profile ? (
                   <ProfileLink p={t.profile} />
                 ) : (
                   t.similar.slice(0, 3).map((p) => (
-                    <div key={p.id}>
-                      <ProfileLink p={p} /> <small>{p.match}</small>
+                    <div key={p.id} className="suggestion">
+                      Looks like <ProfileLink p={p} /> <small>{p.match}</small>
                     </div>
                   ))
                 ),
@@ -897,7 +1017,7 @@ export function Sharing() {
     admin = user.role === 'ADMIN',
     tab = params.tab || (me.sharing || !admin ? 'todo' : 'access'),
     tabs: Record<string, Slot> = {
-      ...(me.sharing && { todo: 'To decide ' + me.counts.sharing, all: 'All' }),
+      ...(me.sharing && { todo: 'To do ' + me.counts.sharing, all: 'All' }),
       ...(admin && { access: 'API access' }),
     }
   return (

@@ -87,6 +87,8 @@ SELECT thread_id, key, digest, origin, label, decided_at FROM share_decision WHE
 
 -- When the number of things to decide was last worked out. It is done again when the profile has changed since.
 ALTER TABLE share_thread ADD COLUMN counted_at timestamptz NOT NULL DEFAULT now();
+-- Somebody here decided or changed something on it that the other firm has not been sent.
+ALTER TABLE share_thread ADD COLUMN unsent boolean NOT NULL DEFAULT false;
 
 -- A number can be moved on by a partner's word, so it is wide enough that nobody uses it up.
 ALTER TABLE share_thread ALTER COLUMN our_number TYPE bigint, ALTER COLUMN delivered TYPE bigint, ALTER COLUMN their_number TYPE bigint;

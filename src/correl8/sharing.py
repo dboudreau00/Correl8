@@ -300,7 +300,20 @@ def _count(conn: Conn, thread_id) -> int:
     return n
 
 
+def _settle(conn: Conn, user: User, thread_id) -> None:
+    """After somebody did something here: what still waits, and whether the other firm has yet to be told."""
+    _count(conn, thread_id)
+    t, p = open_thread(conn, user, thread_id)
+    mine = {e["key"]: e for e in shared_entries.of_profile(conn, user, p)} if p else {}
+    draft = _draft(conn, user, t, p, newest(conn, [t["id"]])[t["id"]], _decisions(conn, [t["id"]])[t["id"]], mine)
+    conn.execute("UPDATE share_thread SET unsent = %s WHERE id = %s", (draft["changed"], t["id"]))
+
+
 # -- lists -----------------------------------------------------------------------------------------------------
+
+#: Threads `t` that wait for somebody here: to decide, or to send what was decided. Nothing more can be sent to a firm whose connection ended.
+WAITS = "(t.attention > 0 AND t.closed_at IS NULL OR t.unsent AND EXISTS (SELECT 1 FROM partner w WHERE w.id = t.partner_id AND w.state <> 'ENDED'))"
+
 
 def _recount(conn: Conn) -> None:
     """What somebody added to a profile by hand no longer waits. Worked out again for threads whose profile changed since."""
@@ -310,9 +323,15 @@ def _recount(conn: Conn) -> None:
 
 
 def waiting(conn: Conn, user: User) -> int:
-    """For the badge: threads with something to decide that this person may open."""
+    """For the badge: threads with something to decide or to send that this person may open."""
     _recount(conn)
-    return value(conn, f"SELECT count(*) FROM share_thread t WHERE t.attention > 0 AND sharing_allowed() AND {SEEN}", access.params(user)) if user.can_write else 0
+    return value(conn, f"SELECT count(*) FROM share_thread t WHERE {WAITS} AND sharing_allowed() AND {SEEN}", access.params(user)) if user.can_write else 0
+
+
+def waiting_on(conn: Conn, user: User, profile_id) -> int:
+    """The same, on one profile."""
+    return value(conn, f"SELECT count(*) FROM share_thread t WHERE t.profile_id = %(pid)s AND {WAITS} AND sharing_allowed() AND {SEEN}",
+                 access.params(user, pid=profile_id)) if user.can_write else 0
 
 
 def _status(t: dict, theirs: dict | None) -> str:
@@ -348,11 +367,11 @@ def _shown(conn: Conn, user: User, rows: list[dict], *, similar: bool = False) -
                     "partner": {"id": t["partner_id"], "name": t["partner_name"], "state": t["partner_state"], "most": t["most"], "problem": t["partner_problem"],
                                 "covers": t["covered"] if t["profile_id"] else None},
                     "profile": refs.get(t["profile_id"]), "status": _status(t, theirs), "theirs": _said(theirs), "ours": _said(ours),
-                    "delivered": t["our_number"] > 0 and t["delivered"] == t["our_number"], "similar": found})
+                    "delivered": t["our_number"] > 0 and t["delivered"] == t["our_number"], "unsent": t["unsent"], "similar": found})
     return out
 
 
-LISTS = {"todo": "t.attention > 0 AND t.closed_at IS NULL", "all": "true"}
+LISTS = {"todo": WAITS, "all": "true"}
 
 
 def listing(conn: Conn, user: User, page, *, which: str = "todo", partner_id=None) -> dict:
@@ -455,6 +474,7 @@ def _board(conn: Conn, user: User, p: dict | None, rows: list[dict]) -> dict:
         shown |= {"draft": _draft(conn, user, t, p, states[t["id"]], decided[t["id"]], mine),
                   "verdict_to_answer": todo[t["id"]]["verdict"],
                   "verdict_kept": kept and {"reason": kept["reason"], "by": views.person(kept["decided_by"], kept["by_name"]), "at": kept["decided_at"]}}
+        shown["unsent"] = shown["draft"]["changed"]         # exactly, for this reader: the stored one is from the last time somebody did something
     return {"profile": p and views.refs(conn, user, [p["id"]]).get(p["id"]), "can_write": _may_write(conn, user, p), "threads": threads, "rows": lines,
             "allowed": partners.allowed(conn), "partners": partners.for_sharing(conn, user, p and p["id"]) if user.can_write else []}
 
@@ -509,6 +529,7 @@ def start(conn: Conn, user: User, profile_id, partner_id, keys: list[str]) -> st
     conn.execute("""INSERT INTO share_thread (id, partner_id, started_by_us, profile_id, title, kind, classification, offered) VALUES (%s, %s, true, %s, %s, %s, %s, %s)""",
                  (tid, firm["id"], p["id"], p["display_name"], p["kind"], p["classification"], chosen))
     ledger.record(conn, user, "SHARE_DRAFTED", "share_thread", tid, p["id"], partner=firm["name"], entries=len(chosen))
+    _settle(conn, user, tid)
     return tid
 
 
@@ -545,7 +566,7 @@ def offer(conn: Conn, user: User, thread_id, *, add: list[str], drop: list[str])
     if set(wanted) != set(t["offered"]):
         ledger.record(conn, user, "SHARE_CHANGED", "share_thread", t["id"], t["profile_id"], partner=t["partner_name"],
                       added=len(set(wanted) - set(t["offered"])), removed=len(set(t["offered"]) - set(wanted)))
-    _count(conn, t["id"])
+    _settle(conn, user, t["id"])
 
 
 def say(conn: Conn, user: User, thread_id, changes: dict) -> None:
@@ -565,6 +586,7 @@ def say(conn: Conn, user: User, thread_id, changes: dict) -> None:
         conn.execute(f"UPDATE share_thread SET {', '.join(f'{k} = %({k})s' for k in new)}, updated_at = now() WHERE id = %(id)s", new | {"id": t["id"]})
         ledger.record(conn, user, "SHARE_CHANGED", "share_thread", t["id"], t["profile_id"], partner=t["partner_name"], fields=sorted(new),
                       **({"verdict": new["verdict"]} if "verdict" in new else {}))
+        _settle(conn, user, t["id"])
 
 
 def _content(conn: Conn, t: dict, p: dict | None, states: dict, decided: dict, mine: dict) -> tuple[dict, str, list[dict]]:
@@ -572,13 +594,13 @@ def _content(conn: Conn, t: dict, p: dict | None, states: dict, decided: dict, m
     theirs, over = states.get(False), t["withdrawn_at"] or t["closed_at"]
     here = shared_entries.have(conn, p) if p else {}
     go, held = [], []
-    for k in [] if over else t["offered"]:
-        said = why_not(mine[k], t["partner_id"], t["most"], t["covered"]) if k in mine else "It is no longer on the profile, or you cannot open it."
-        if said:
-            held.append({"key": k, "what": in_words(mine[k]) if k in mine else "An entry that is gone", "why": said})
+    # In the order of the profile, so that taking one off and choosing it again changes nothing. The key of an identifier is the identifier: what
+    # this reader cannot see is only counted.
+    for k in [] if over else [k for k in mine if k in set(t["offered"])]:
+        if said := why_not(mine[k], t["partner_id"], t["most"], t["covered"]):
+            held.append({"key": k, "what": in_words(mine[k]), "why": said})
         else:
             go.append(mine[k])
-    held = [h for h in held if h["key"] in mine]      # the key of an identifier is the identifier: what this reader cannot see is only counted
     own = access.strictest("CLEAR", *(e["label"] for e in go))
     # The name goes with it only where it may: one that another firm told us under a strict label stays, and they get a placeholder.
     title = ""
@@ -640,11 +662,15 @@ def preview(conn: Conn, user: User, thread_id) -> dict:
     states, decided = newest(conn, [t["id"]])[t["id"]], _decisions(conn, [t["id"]])[t["id"]]
     mine = {e["key"]: e for e in shared_entries.of_profile(conn, user, p)} if p else {}
     content, own, held = _content(conn, t, p, states, decided, mine)
-    theirs = states.get(False)
+    theirs, had = states.get(False), states[True]["entries"] if True in states else {}
+    going = {k for k in t["offered"] if k in mine} - {h["key"] for h in held} if content["entries"] else set()
     return {"partner": t["partner_name"], "title": content["title"], "label": content["label"], "mark": _mark(content | {"seen": t["their_number"]}), "held": held,
             "hidden": sum(k not in mine for k in t["offered"]), "why_not": _why_not_now(conn, user, t, p, own),
-            "entries": [{"type": e["type"], "words": in_words(e), "more": shared_entries.details(e), "label": e["label"], "confidence": e.get("confidence"), "sources": e.get("sources")}
-                        for e in (mine[k] for k in t["offered"] if k in mine and k not in {h["key"] for h in held})] if content["entries"] else [],
+            "entries": [{"type": e["type"], "new": had.get(e["key"], {}).get("digest") != e["digest"], "words": in_words(e), "more": shared_entries.details(e), "label": e["label"], "confidence": e.get("confidence"), "sources": e.get("sources")}
+                        for e in (mine[k] for k in mine if k in going)],
+            # They had it from us, and it is not in what goes now. One this reader cannot open is not named.
+            "dropped": [in_words(mine[k]) if k in mine else "An entry that is gone, or that you cannot open" for k in had if k not in going]
+                       if content["withdrawn"] is None and content["closed"] is None else [],
             "answers": [{"decision": a["decision"], "reason": a["reason"], "words": in_words(theirs["entries"][a["key"]])} for a in content["answers"]],
             "kept": [{"reason": k["reason"], "words": "The profile as a whole" if k["key"] == WHOLE else in_words(mine[k["key"]]) if k["key"] in mine else "An entry that is gone"}
                      for k in content["kept"]],
@@ -681,7 +707,7 @@ def release(conn: Conn, user: User, thread_id, mark: str) -> dict:
     ledger.record(conn, user, "SHARE_RELEASED", "share_thread", t["id"], t["profile_id"], partner=t["partner_name"], number=number, sha256=digest.hex(), label=content["label"],
                   entries=len(content["entries"]), answers=len(content["answers"]), **({"verdict": t["verdict"]} if t["verdict"] else {}),
                   **({"withdrawn": True} if t["withdrawn_at"] else {}), **({"closed": True} if t["closed_at"] else {}))
-    _count(conn, t["id"])
+    _settle(conn, user, t["id"])
     jobs.enqueue(conn, "partner_sync", {"partner_id": str(t["partner_id"])}, user=user)
     return _shown(conn, user, [_one(conn, user, t["id"])])[0]
 
@@ -699,7 +725,7 @@ def withdraw(conn: Conn, user: User, thread_id, reason: str) -> None:
         raise invalid("Say why you withdraw it. They are told.")
     conn.execute("UPDATE share_thread SET withdrawn_at = now(), withdrawn_reason = %s, offered = '{}', updated_at = now() WHERE id = %s", (reason.strip()[:2000], t["id"]))
     ledger.record(conn, user, "SHARE_WITHDRAWN", "share_thread", t["id"], t["profile_id"], partner=t["partner_name"], reason=reason.strip()[:2000])
-    _count(conn, t["id"])
+    _settle(conn, user, t["id"])
 
 
 def close(conn: Conn, user: User, thread_id, reason: str) -> None:
@@ -720,6 +746,7 @@ def close(conn: Conn, user: User, thread_id, reason: str) -> None:
         store.delete(conn, {"id": blob_id})
     ledger.record(conn, user, "SHARE_CLOSED", "share_thread", t["id"], t["profile_id"], partner=t["partner_name"], reason=reason.strip()[:2000],
                   **({"pictures_deleted": len(gone)} if gone else {}))
+    _settle(conn, user, t["id"])
 
 
 def reopen(conn: Conn, user: User, thread_id) -> None:
@@ -728,7 +755,7 @@ def reopen(conn: Conn, user: User, thread_id) -> None:
         raise conflict("This is open already.")
     conn.execute("UPDATE share_thread SET closed_at = NULL, closed_by = NULL, closed_reason = '', updated_at = now() WHERE id = %s", (t["id"],))
     ledger.record(conn, user, "SHARE_REOPENED", "share_thread", t["id"], t["profile_id"], partner=t["partner_name"])
-    _count(conn, t["id"])
+    _settle(conn, user, t["id"])
 
 
 # -- what they say, decided here -------------------------------------------------------------------------------
@@ -747,7 +774,7 @@ def place(conn: Conn, user: User, thread_id, profile_id) -> None:
         raise conflict("Entries were added to the profile it is with now, so it stays there.")
     conn.execute("UPDATE share_thread SET profile_id = %s, offered = '{}' WHERE id = %s", (p["id"], t["id"]))
     ledger.record(conn, user, "SHARE_PLACED", "share_thread", t["id"], p["id"], partner=t["partner_name"])
-    _count(conn, t["id"])
+    _settle(conn, user, t["id"])
 
 
 def new_profile(conn: Conn, user: User, thread_id, *, subject_basis: str, number: int, display_name: str = "", classification: str | None = None,
@@ -770,7 +797,7 @@ def new_profile(conn: Conn, user: User, thread_id, *, subject_basis: str, number
     if theirs_name and not set(theirs_name["origin"]) <= us:
         _told(conn, t["id"], theirs_name, None, us)
     ledger.record(conn, user, "SHARE_PLACED", "share_thread", t["id"], pid, partner=t["partner_name"], new=True)
-    _count(conn, t["id"])
+    _settle(conn, user, t["id"])
     return pid
 
 
@@ -809,7 +836,7 @@ def deny(conn: Conn, user: User, thread_id, keys: list[str], reason: str, *, num
     for e in es:
         _decide(conn, user, t, e, "DENIED", reason.strip()[:2000])
     ledger.record(conn, user, "SHARE_DENIED", "share_thread", t["id"], t["profile_id"], partner=t["partner_name"], entries=[e["key"] for e in es][:200], count=len(es), reason=reason.strip()[:2000])
-    _count(conn, t["id"])
+    _settle(conn, user, t["id"])
 
 
 def undecide(conn: Conn, user: User, thread_id, keys: list[str]) -> None:
@@ -820,7 +847,7 @@ def undecide(conn: Conn, user: User, thread_id, keys: list[str]) -> None:
     if not gone:
         raise conflict("There is no denial to take back. What you added is removed on the profile itself.")
     ledger.record(conn, user, "SHARE_UNDECIDED", "share_thread", t["id"], t["profile_id"], partner=t["partner_name"], entries=[r["key"] for r in gone][:200])
-    _count(conn, t["id"])
+    _settle(conn, user, t["id"])
 
 
 def keep(conn: Conn, user: User, thread_id, key: str, reason: str = "", *, number: int) -> None:
@@ -834,7 +861,7 @@ def keep(conn: Conn, user: User, thread_id, key: str, reason: str = "", *, numbe
         raise conflict("They do not object to that now.")
     _decide(conn, user, t, {"key": key, "objection": against}, "KEPT", reason.strip()[:2000], key=OBJECTION + key, digest=_objection(against))
     ledger.record(conn, user, "SHARE_KEPT", "share_thread", t["id"], t["profile_id"], partner=t["partner_name"], entry=key, **({"reason": reason.strip()[:2000]} if reason.strip() else {}))
-    _count(conn, t["id"])
+    _settle(conn, user, t["id"])
 
 
 # -- taking ----------------------------------------------------------------------------------------------------
@@ -926,7 +953,7 @@ def take(conn: Conn, user: User, thread_id, keys: list[str], *, number: int, rep
         return {"taken": [], "refused": refused}
     ledger.record(conn, user, "SHARE_TAKEN", "share_thread", t["id"], p["id"], partner=t["partner_name"], number=said["number"], entries=[e["key"] for e in taken][:200],
                   taken=len(taken), refused=len(refused))
-    _count(conn, t["id"])
+    _settle(conn, user, t["id"])
     return {"taken": [e["key"] for e in taken], "refused": refused}
 
 

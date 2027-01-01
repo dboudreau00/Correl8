@@ -90,7 +90,7 @@ function ours(a: T.ProfilePage): T.ShareEntry[] {
 }
 type Decision = NonNullable<T.ShareCell['decision']>
 type Thread = {
-  t: Omit<T.ShareThread, 'partner' | 'profile' | 'similar' | 'status' | 'attention'>
+  t: Omit<T.ShareThread, 'partner' | 'profile' | 'similar' | 'status' | 'attention' | 'unsent'>
   firm: T.Partner
   page?: T.ProfilePage
   like: [T.ProfilePage, string][]
@@ -233,6 +233,17 @@ function content(x: Thread) {
     closed: x.t.closed_at ? x.t.closed_reason : null,
   }
 }
+const nothing = JSON.stringify({
+  go: [],
+  answers: [],
+  kept: [],
+  draft: { verdict: null, verdict_reason: '', note: '', withdrawn: null },
+  closed: null,
+})
+const unsent = (x: Thread) => JSON.stringify(content(x)) !== (x.sent ?? nothing)
+// What they have from us, by the last thing that was sent.
+const had = (x: Thread): T.ShareEntry[] => (x.sent ? JSON.parse(x.sent).go : [])
+const waits = (x: Thread) => (shown(x).attention > 0 && !x.t.closed_at) || (unsent(x) && x.firm.state !== 'ENDED')
 function stays(e: T.ShareEntry, f: T.Partner, covered: boolean): string | null {
   if (!covered) return unchosen
   if (['RED', 'AMBER_STRICT'].includes(e.label)) return 'TLP:RED never leaves this firm.'
@@ -253,6 +264,7 @@ function shown(x: Thread): T.ShareThread {
   return {
     ...x.t,
     attention: n,
+    unsent: unsent(x),
     status: x.t.closed_at
       ? 'CLOSED'
       : x.t.theirs && !x.page
@@ -269,10 +281,13 @@ function shown(x: Thread): T.ShareThread {
     similar: x.page ? [] : x.like.map(([a, match]) => ({ ...(a.profile as T.ProfileCard), match })),
   }
 }
-export const sharingWaits = () => (self.sharing ? threads.filter((x) => shown(x).attention).length : 0)
+export const sharingWaits = () => (self.sharing ? threads.filter(waits).length : 0)
+export const sharingOf = (a: T.ProfilePage) => (self.sharing ? threads.filter((x) => x.page?.profile.id === a.profile.id && waits(x)).length : 0)
 export const sharingOn = () => self.sharing
 const connected = (a?: T.ProfilePage) =>
-  firms.filter((f) => f.state === 'ACTIVE' && self.sharing).map((f) => ({ id: f.id, name: f.name, most: f.most, covers: covers(f, a) }))
+  firms
+    .filter((f) => self.sharing && ['ACTIVE', 'PAUSED'].includes(f.state))
+    .map((f) => ({ id: f.id, name: f.name, state: f.state as 'ACTIVE' | 'PAUSED', most: f.most, covers: covers(f, a) }))
 function board(list: Thread[], page: T.ProfilePage | undefined, write: boolean): T.SharePage {
   const mine = page ? ours(page) : [],
     rows: T.ShareRow[] = [],
@@ -288,7 +303,7 @@ function board(list: Thread[], page: T.ProfilePage | undefined, write: boolean):
       ours: here,
       cells: list.map((x) => {
         const theirs = x.entries.find((y) => y.key === key) ?? null,
-          sent = !!x.t.ours && x.offered.includes(key)
+          sent = had(x).some((y) => y.key === key)
         return {
           thread_id: x.t.id,
           entry: theirs,
@@ -326,14 +341,22 @@ function board(list: Thread[], page: T.ProfilePage | undefined, write: boolean):
         entries: content(x).go.length,
         mark: mark(x),
         held: [],
-        changed: JSON.stringify(content(x)) !== (x.sent ?? JSON.stringify({ go: [], answers: [], kept: [], draft: { verdict: null, verdict_reason: '', note: '', withdrawn: null }, closed: null })),
-        why_not: self.sharing ? null : 'Sharing with other firms is off.',
+        changed: unsent(x),
+        why_not: whyNot(x),
       },
       verdict_to_answer: objects(x),
       verdict_kept: x.kept.get('verdict') ?? null,
     })),
   }
 }
+const whyNot = (x: Thread) =>
+  !self.sharing
+    ? 'Sharing with other firms is off.'
+    : x.firm.state !== 'ACTIVE'
+      ? 'The connection with ' + x.firm.name + ' is ' + x.firm.state.toLowerCase() + '.'
+      : x.firm.most
+        ? null
+        : 'Nothing may leave for ' + x.firm.name + ' yet.'
 // Not a hash, but it changes when what would leave does.
 function mark(x: Thread) {
   let n = 7
@@ -390,7 +413,7 @@ export function sharing({ path, method, b, q, user }: Asked): Answer | undefined
   if (area === 'partners') return partners(path, get, b, user)
   if (area !== 'sharing') return
   if (!one) {
-    const all = threads.map(shown).filter((t) => q.which === 'all' || (t.attention && !t.closed_at))
+    const all = threads.filter((x) => q.which === 'all' || waits(x)).map(shown)
     return send({ rows: all, total: all.length, allowed: self.sharing, partners: write ? connected() : [] } satisfies T.ShareList)
   }
   const x = threads.find((x) => x.t.id === one)
@@ -407,9 +430,15 @@ export function sharing({ path, method, b, q, user }: Asked): Answer | undefined
       title: now.go.length ? x.page!.profile.display_name : '',
       label: 'AMBER',
       mark: mark(x),
-      why_not: x.firm.most ? null : 'Nothing may leave for ' + x.firm.name + ' yet.',
+      why_not: whyNot(x),
+      dropped:
+        now.closed === null && x.draft.withdrawn === null
+          ? had(x)
+              .filter((e) => !now.go.some((y) => y.key === e.key))
+              .map((e) => e.words)
+          : [],
       held: [],
-      entries: now.go.map((e) => ({ type: e.type, words: e.words, label: e.label, confidence: e.confidence ?? null, sources: e.sources ?? null })),
+      entries: now.go.map((e) => ({ type: e.type, new: !had(x).some((y) => y.key === e.key && y.value === e.value), words: e.words, label: e.label, confidence: e.confidence ?? null, sources: e.sources ?? null })),
       answers: now.answers.map((a) => ({ ...a, words: word(a.key) })),
       kept: now.kept.map((k) => ({ ...k, words: word(k.key) })),
       verdict: x.draft.verdict && { value: x.draft.verdict, reason: x.draft.verdict_reason },
@@ -448,7 +477,7 @@ export function sharing({ path, method, b, q, user }: Asked): Answer | undefined
     return send(page())
   }
   if (step === 'undecide') {
-    for (const k of b.keys as string[]) x.decided.delete(k)
+    for (const k of b.keys as string[]) if (!x.kept.delete(k.replace(/^objection:/, ''))) x.decided.delete(k)
     return send(page())
   }
   if (step === 'keep') {
@@ -456,6 +485,7 @@ export function sharing({ path, method, b, q, user }: Asked): Answer | undefined
     return send(page())
   }
   if (step === 'release') {
+    if (whyNot(x)) return refuse(409, 'Nothing was sent. ' + whyNot(x))
     if (b.mark !== mark(x)) return refuse(409, 'Something changed since you looked at it, so nothing was sent. Look at it again, then send it.')
     x.sent = JSON.stringify(content(x))
     x.t.ours = said({
@@ -486,9 +516,11 @@ export function sharing({ path, method, b, q, user }: Asked): Answer | undefined
   }
   return undefined
 }
+const members = (g: string) => pages.filter((a) => a.relationships.some((r) => r.direction === 'OUT' && r.other.id === g)).length
+const counted = (f: T.Partner): T.Partner => ({ ...f, scope: f.scope.map((s) => ({ ...s, count: members(s.profile.id) })) })
 function partners([, one, step]: string[], get: boolean, b: Record<string, unknown>, user: T.User): Answer {
   if (user.role !== 'ADMIN') return refuse(403, 'Only an administrator can do that.', 'refused')
-  if (get) return send({ self, partners: [...firms].sort((x, y) => +(x.state === 'ENDED') - +(y.state === 'ENDED')) } satisfies T.Partners)
+  if (get) return send({ self, partners: firms.map(counted).sort((x, y) => +(x.state === 'ENDED') - +(y.state === 'ENDED')) } satisfies T.Partners)
   if (one === 'self') {
     if (step === 'sharing') {
       if (!user.master) return refuse(403, 'Only a master administrator can do that. Ask the person who answers for this installation.', 'refused')

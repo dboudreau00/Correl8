@@ -698,7 +698,7 @@ def _item_rows(conn: Conn, user: User, profile_id) -> list[dict]:
 def page(conn: Conn, user: User, profile_id) -> dict:
     """ProfilePage."""
     p = access.open_profile(conn, user, profile_id)
-    from correl8 import attribution, behaviour, gates, groups, payments, reports, versions, workspace
+    from correl8 import attribution, behaviour, gates, groups, payments, reports, sharing, versions, workspace
     pid = p["id"]
     creator = value(conn, "SELECT name FROM app_user WHERE id = %s", (p["created_by"],))
     profile = cards(conn, user, [pid])[0] | {
@@ -728,7 +728,8 @@ def page(conn: Conn, user: User, profile_id) -> dict:
                                        ORDER BY b.created_at DESC""", access.params(user, id=pid)),
         "behaviour": behaviour.indicators(conn, user, pid),
         "ideology": None if (motives := behaviour.motivations(conn, user, pid)) is None else {"motivations": motives},
-        "attribution": {"hypotheses": attribution.hypotheses(conn, user, pid), "identity_locked": "IDENTITY" not in user.sections}}
+        "attribution": {"hypotheses": attribution.hypotheses(conn, user, pid), "identity_locked": "IDENTITY" not in user.sections},
+        "sharing": sharing.waiting_on(conn, user, pid)}
     opened(conn, user, pid)     # last, because everybody's ledger rows wait for this one until the page is sent
     return out
 
