@@ -138,7 +138,10 @@ export function Ledger({ path, profile }: { path: string; profile?: T.ProfilePag
 function Timeline({ a }: Props) {
   const [kind, pick] = useState(''),
     { label } = useSession(),
-    links = new Map(a.items.filter((i) => i.kind === 'LINK').map((i) => [i.id, excerpt(i)]))
+    links = new Map(a.items.filter((i) => i.kind === 'LINK').map((i) => [i.id, excerpt(i)])),
+    // Material dated to a day has no time of day: the hour its date is kept at was never said by anybody.
+    days = new Set(a.items.filter((i) => i.occurred_at && i.occurred_offset === null).map((i) => i.id)),
+    timed = (r: T.TimelineEntry) => r.precision === 'time' && !(r.ref.type === 'item' && days.has(r.ref.id))
   return (
     <div className="stack">
       <label className="narrow">
@@ -158,7 +161,7 @@ function Timeline({ a }: Props) {
                   <article className={'line entry ' + (r.suggested ? 'suggested' : '')} key={i}>
                     <time>
                       {date(r.at)}
-                      {r.precision === 'time' && ' ' + r.at.slice(11, 16)}
+                      {timed(r) && ' ' + r.at.slice(11, 16)}
                     </time>
                     <div>
                       <div className="row">

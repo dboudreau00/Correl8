@@ -55,6 +55,13 @@ export const fromOffset = (minutes?: number | null) => offsetWords(minutes ?? 0)
 // The instant a date, a time of day and an offset name together, as the server takes it.
 export const instant = (on: string, time: string, offset: number) =>
   new Date(Date.parse(on + 'T' + time + ':00Z') - offset * 60000).toISOString()
+/** The field a UTC offset is typed in, wherever a time of day is asked for. */
+export const offsetField = {
+  className: 'mono',
+  pattern: '[+\\-](0\\d|1[0-4]):[0-5]\\d',
+  placeholder: '+00:00',
+  title: 'The clock the time was read on, such as +02:00. Leave it empty for UTC.',
+}
 export function TimeFields({ at, offset }: { at?: string | null; offset?: number | null }) {
   const timed = at && offset !== null && offset !== undefined
   const local = timed ? new Date(Date.parse(at) + offset * 60000).toISOString() : ''
@@ -72,11 +79,8 @@ export function TimeFields({ at, offset }: { at?: string | null; offset?: number
         UTC offset
         <input
           name="occurred_offset"
-          className="mono"
-          pattern="[+\-](0\d|1[0-4]):[0-5]\d"
-          placeholder="+00:00"
+          {...offsetField}
           defaultValue={timed ? fromOffset(offset) : ''}
-          title="The clock the time was read on, such as +02:00. Leave it empty for UTC."
         />
       </label>
     </div>
@@ -91,9 +95,30 @@ export function occurred(v: Record<string, string>) {
 }
 
 // -- deleting, and the trash ------------------------------------------------------------------------------------
+/** Why something was refused, one line for each thing that holds it. The server says it in one run of sentences: a sentence
+ * that says what to do first stays with the one it is about, and a full stop inside a quoted title ends nothing. */
+export function reasonsOf(why: string) {
+  const out: string[] = []
+  let quoted = 0,
+    from = 0
+  const end = (to: number) => {
+    const sentence = why.slice(from, to).trim()
+    if (sentence && out.length && /\bfirst\b/.test(sentence)) out[out.length - 1] += ' ' + sentence
+    else if (sentence) out.push(sentence)
+    from = to
+  }
+  for (let n = 0; n < why.length; n++) {
+    if (why[n] === '“') quoted++
+    else if (why[n] === '”') quoted = Math.max(0, quoted - 1)
+    else if (!quoted && '.!?'.includes(why[n]) && /^\s+\S/.test(why.slice(n + 1))) end(n + 1)
+  }
+  end(why.length)
+  return out
+}
+const refusals = (r: Refused) => r.refused.flatMap((x) => reasonsOf(x.why))
 async function restore(ids: string[]) {
   const r = await request<{ restored: number } & Refused>('/items/restore', { ids })
-  if (r.refused.length) throw { ...failure('It was not restored'), reasons: r.refused.map((x) => x.why) }
+  if (r.refused.length) throw { ...failure('It was not restored'), reasons: refusals(r) }
   announce(r.restored === 1 ? 'Restored' : r.restored + ' restored')
 }
 export function DeleteItem({ i, done }: { i: T.ItemCard; done?: () => void }) {
@@ -111,7 +136,7 @@ export function DeleteItem({ i, done }: { i: T.ItemCard; done?: () => void }) {
               ids: [i.id],
               reason: v.reason,
             })
-            if (r.refused.length) throw { ...failure('It was not deleted'), reasons: r.refused.map((x) => x.why) }
+            if (r.refused.length) throw { ...failure('It was not deleted'), reasons: refusals(r) }
             announce('In the trash until ' + date(r.purge_after), {
               label: 'Restore',
               run: () => void restore([i.id]).then(refresh),
@@ -139,7 +164,7 @@ function PurgeNow({ r }: { r: T.TrashRow }) {
           done={close}
           save={async (v) => {
             const out = await request<{ purged: number } & Refused>('/items/purge', { ids: [r.id], reason: v.reason })
-            if (out.refused.length) throw { ...failure('It was not purged'), reasons: out.refused.map((x) => x.why) }
+            if (out.refused.length) throw { ...failure('It was not purged'), reasons: refusals(out) }
             announce('Purged')
           }}
         >

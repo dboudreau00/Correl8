@@ -12,26 +12,40 @@
   border: 1px solid var(--line);
   border-radius: var(--r-md);
 }
+/* The tick box has a narrow column to itself. What is said about the identifier is beside it, one thing under the other. */
 .read li {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 2px 12px;
-  padding: 8px 12px;
+  align-items: start;
+  gap: 6px 12px;
+  padding: 10px 12px;
 }
 .read li + li {
   border-top: 1px solid var(--line);
 }
-.read small {
+.read li > * {
   grid-column: 2;
 }
-@media (min-width: 480px) {
-  .read .identifier {
-    grid-template-columns: 170px minmax(0, 1fr) auto;
-    align-items: center;
-  }
-  .read .identifier > span {
-    grid-column: auto;
+.read li > input {
+  grid-column: 1;
+  grid-row: 1;
+}
+.read .identifier {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+.read .identifier code {
+  align-self: center;
+  overflow-wrap: anywhere;
+}
+/* Whose it is, and the name of whoever that is beside it where there is room. */
+.read .whose {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+@media (max-width: 479px) {
+  .read .whose {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 /* However much was pasted, the button that goes on is in view, and so is why it did not. */
@@ -40,10 +54,7 @@
   max-height: 46dvh;
   overflow: auto;
 }
-.read .identifier code {
-  overflow-wrap: anywhere;
-}
-.read li:has(input:not(:checked)) code {
+.read li:has(> input:not(:checked)) code {
   text-decoration: line-through;
   color: var(--ink-3);
 }
@@ -285,4 +296,24 @@ form.line.misread .row button {
 section .line.unreviewed > button:not(.primary, .icon) {
   border-color: var(--accent);
   color: var(--accent);
+}
+/* When the material is from: the day, and the time of day with its clock where they are known. */
+.times {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.newpictures .grid > label:only-child {
+  grid-column: 1/-1;
+}
+@media (max-width: 767px) {
+  .newpictures li .times {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+  }
+  .newpictures li .times > :first-child {
+    grid-column: 1/-1;
+  }
+  /* Beside a picture there is room for one field on a line. */
+  .newpictures li:has(canvas, .noshot) .times {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

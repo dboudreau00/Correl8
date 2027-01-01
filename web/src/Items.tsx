@@ -1452,7 +1452,17 @@ function Details({ d }: { d: T.ItemDetail }) {
     </>
   )
 }
-function Content({ d, keys, judged }: { d: T.ItemDetail; keys: boolean; judged?: () => void }) {
+function Content({
+  d,
+  keys,
+  judged,
+  gone,
+}: {
+  d: T.ItemDetail
+  keys: boolean
+  judged?: () => void
+  gone: () => void // it went to the trash: there is nothing left here to show
+}) {
   const path = '/items/' + d.id,
     { label } = useSession()
   const identifiers = (
@@ -1496,7 +1506,7 @@ function Content({ d, keys, judged }: { d: T.ItemDetail; keys: boolean; judged?:
                 {d.pinned ? 'Unpin' : 'Pin'}
               </Action>
               {d.state !== 'SEALED' && !d.parent_id && <Move d={d} />}
-              {['POSSIBLE', 'RULED_OUT'].includes(d.state) && d.processing !== 'PENDING' && <DeleteItem i={d} done={judged} />}
+              {['POSSIBLE', 'RULED_OUT'].includes(d.state) && d.processing !== 'PENDING' && <DeleteItem i={d} done={gone} />}
             </div>
           )}
           <div>
@@ -1601,6 +1611,8 @@ export function ItemDrawer({ id }: { id: string }) {
           keys={at >= 0 && r.data.can_write}
           // Working through a queue, the next one comes up by itself.
           judged={at >= 0 ? () => go(after ?? before) : undefined}
+          // What was deleted is out of sight. The next one comes up, or the drawer closes.
+          gone={() => go(after ?? before)}
         />
       )}
     </Dialog>

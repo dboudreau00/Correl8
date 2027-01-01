@@ -41,6 +41,14 @@ export function firstSteps(
               'A report that names a person needs somebody other than its author to approve it.',
             ),
             step('keys', 'Encryption keys', '/settings?tab=health#step-keys', true, 'Every key is present.'),
+            // A health check keeps the name it has on the Health page. A new installation has no backups yet.
+            step(
+              'backup',
+              'Last backup',
+              '/settings?tab=health#step-backup',
+              !fresh,
+              'Automatic backups are off. A failed disk would lose every case. Turn them on with ./install.sh --configure.',
+            ),
           ]
         : []),
       ...(user.role === 'VIEWER'

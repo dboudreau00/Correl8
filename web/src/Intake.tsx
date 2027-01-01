@@ -33,7 +33,8 @@ import {
   useSession,
   Why,
 } from './core'
-import { Blocked, brandKinds, guess, needDeclaration, noon } from './Items'
+import { Blocked, brandKinds, guess, needDeclaration } from './Items'
+import { occurred, offsetField } from './Kept'
 import { CreateProfile } from './Registry'
 type Kind = T.ItemKind | T.BrandingKind | ''
 type Entry = {
@@ -46,6 +47,8 @@ type Entry = {
   kind: Kind
   shape?: T.BrandingKind // what a picture would be as branding, by its shape
   date: string
+  time: string // of day, when it is known, and the clock it was read on
+  offset: string
   origin: string
   authority: string
   password: string
@@ -81,6 +84,8 @@ const entry = (x: Partial<Entry> & Pick<Entry, 'what'>): Entry => ({
   note: '',
   kind: '',
   date: '',
+  time: '',
+  offset: '',
   origin: '',
   authority: '',
   password: '',
@@ -311,7 +316,7 @@ function Row({
             <textarea required value={x.body} onChange={(e) => set({ body: e.target.value })} />
           </label>
         )}
-        <div className={'grid' + (x.file ? ' thirds' : x.what === 'link' ? ' address' : '')}>
+        <div className={'grid' + (x.what === 'link' ? ' address' : '')}>
           {x.many && (
             <label className="addresses">
               Addresses, one per line
@@ -380,13 +385,33 @@ function Row({
               </select>
             </label>
           )}
-          {x.what !== 'link' && (
+        </div>
+        {x.what !== 'link' && (
+          <div className="grid times">
             <label>
               Date of the material
-              <input type="date" value={x.date} onChange={(e) => set({ date: e.target.value })} />
+              <input
+                type="date"
+                required={!!x.time}
+                value={x.date}
+                onChange={(e) => set({ date: e.target.value })}
+              />
             </label>
-          )}
-        </div>
+            <label>
+              Time of day
+              <input
+                type="time"
+                required={!!x.offset.trim()}
+                value={x.time}
+                onChange={(e) => set({ time: e.target.value })}
+              />
+            </label>
+            <label>
+              UTC offset
+              <input {...offsetField} value={x.offset} onChange={(e) => set({ offset: e.target.value })} />
+            </label>
+          </div>
+        )}
         {sourced && (
           <div className="grid">
             <label>
@@ -523,7 +548,9 @@ function AddEvidence({
       () => ask.rows ?? read({ files: ask.files ?? [], text: ask.text ?? '', pasted: !!ask.pasted }),
     ),
     [refused, refuse] = useState(() => wrong(ask.files ?? [])),
-    [who, choose] = useState(ask.profile ?? here),
+    // Opened from an address, the dialog is there before the page knows its own profile.
+    [chosen, choose] = useState(ask.profile),
+    who = chosen ?? here,
     [making, make] = useState(false),
     [found, place] = useState(''),
     [places] = useState(() => kept<string>('found')),
@@ -597,7 +624,12 @@ function AddEvidence({
     return false
   }
   async function send(x: Entry, root: string) {
-    const occurred_at = noon(x.date)
+    // A day alone, or the instant a time of day names on the clock it was read on.
+    const { occurred_at, occurred_offset } = occurred({
+      occurred: x.date,
+      occurred_time: x.time,
+      occurred_offset: x.offset.trim(),
+    })
     if (x.what === 'link')
       return request<T.ItemCard>(root + 'link', {
         ...filled({ url: x.body, title: x.title, note: x.note }),
@@ -606,6 +638,7 @@ function AddEvidence({
     if (x.what === 'text')
       return request<T.ItemCard>(root + 'text', {
         ...filled({ title: x.title, occurred_at: occurred_at ?? '', source_url: found }),
+        ...(occurred_offset !== null && { occurred_offset }),
         body: x.body,
         written_by_subject: x.written,
       })
@@ -620,6 +653,7 @@ function AddEvidence({
         title: x.title,
         description: x.note,
         occurred_at: occurred_at ?? '',
+        occurred_offset: occurred_offset === null ? '' : String(occurred_offset),
         source_url: found,
         provenance_class: sourced ? x.origin : '',
         authority: ['SEIZED', 'DISCLOSED'].includes(x.origin) && sourced ? x.authority : '',

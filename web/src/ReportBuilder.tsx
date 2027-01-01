@@ -721,6 +721,8 @@ function ChosenList({
 // ------------------------------------------------------------------ templates
 
 // What two kinds of reader usually need. A restricted section is never ticked by either: somebody has to say why it is in.
+// A court follows the money, so its bundle has the payments. A SOC matches on the wallets, which are among the identifiers,
+// and is not handed who paid whom.
 const starting: { name: string; parts: T.ReportPart[]; cited: boolean }[] = [
   {
     name: 'Court bundle',
@@ -729,6 +731,7 @@ const starting: { name: string; parts: T.ReportPart[]; cited: boolean }[] = [
       'KEY_JUDGEMENTS',
       'IDENTIFIERS',
       'TIMELINE',
+      'PAYMENTS',
       'GROUPS',
       'CAPABILITY',
       'ATTRIBUTION',

@@ -39,7 +39,7 @@ import {
   useSession,
   type Values,
 } from './core'
-import { Whose, type Holder } from './Money'
+import { slips, slipWords, Whose, type Holder } from './Money'
 import './ease.css'
 // A sentence is no identifier, and neither is a heading or a rule of dashes. A telephone number may have spaces in it.
 const said = (line: string) =>
@@ -64,7 +64,7 @@ function useIdentifiers(
 ) {
   const { meta } = useSession(),
     [text, set] = useState(initial),
-    [read, keep] = useState<{ text: string; hits: T.IdentifierHit[] }>(),
+    [read, keep] = useState<{ text: string; hits: T.IdentifierHit[]; found: string[] }>(),
     // What kind it is was known where it came from.
     [types, choose] = useState<Values>(() => Object.fromEntries(given.map((x) => [x.value, x.type]))),
     [theirs, exclude] = useState<string[]>([]), // read from the text, and somebody else's
@@ -84,13 +84,16 @@ function useIdentifiers(
       linesOf(source).filter((line) => !known.some((h) => line.includes(h.value))),
     lines = unread(read?.text ?? '', hits),
     asked = lines.filter((line) => !plain(line)),
-    prose = lines.filter(plain)
+    prose = lines.filter(plain),
+    // The same check as Paste identifiers makes: an address that does not add up is not among what the server read.
+    // Once somebody has said what such a line is, or left it out, it is no longer in question.
+    odd = slips(read?.text ?? '', read?.found ?? []).filter((w) => !(asked.includes(w) && types[w]))
   async function look(now = text) {
     if (read?.text === now) return read.hits
     const found = now.trim() ? await request<T.IdentifierHit[]>('/search/identifiers', { text: now }) : [],
       // What could be several things is asked about below, like a line nothing was read from.
       hits = found.filter((h) => !h.unsure && meta.identifier_types.some((t) => t.key === h.type))
-    keep({ text: now, hits })
+    keep({ text: now, hits, found: found.map((h) => h.value) })
     return hits
   }
   async function result() {
@@ -196,8 +199,8 @@ function useIdentifiers(
                     exclude(e.target.checked ? theirs.filter((x) => x !== key) : [...theirs, key])
                   }
                 />
-                <Identifier a={{ ...h, strong: h.strong && holder(h).held_by === 'ACTOR' }} />
-                {h.type !== 'TXID' && !h.type.startsWith('HASH_') && (
+                <Identifier whole a={{ ...h, strong: h.strong && holder(h).held_by === 'ACTOR' }} />
+                {!theirs.includes(key) && h.type !== 'TXID' && !h.type.startsWith('HASH_') && (
                   <Whose
                     label={'Whose is ' + short(h.value, 12) + '?'}
                     value={holder(h)}
@@ -211,6 +214,16 @@ function useIdentifiers(
             )
           })}
         </ul>
+      )}
+      {!!odd.length && (
+        <div className="warning">
+          {slipWords(
+            odd,
+            odd.every((w) => asked.includes(w))
+              ? 'or say what it is below'
+              : 'and correct it in the text',
+          )}
+        </div>
       )}
       {!!asked.length && (
         <div className="stack sorting">

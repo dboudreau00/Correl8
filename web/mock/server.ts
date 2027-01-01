@@ -738,8 +738,9 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
       if (sub === 'history') return page(ledger.filter((l) => l.profile?.id === key))
       if (sub === 'timeline') {
         const rows: T.TimelineEntry[] = [
+          // As the server does it: material is placed by its own date, which is an instant even when only the day is known.
           ...a.items.map((i): T.TimelineEntry => ({
-            at: i.created_at,
+            at: i.occurred_at ?? i.created_at,
             precision: 'time',
             kind: 'EVIDENCE',
             title: i.title,
@@ -871,6 +872,8 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         d.provenance_class = b.provenance_class || null
         d.authority = b.authority || null
         i.occurred_at = b.occurred_at || null
+        // Minutes east of UTC, as a number or from a form. Without it only the day is known.
+        i.occurred_offset = i.occurred_at && b.occurred_offset != null && b.occurred_offset !== '' ? Number(b.occurred_offset) : null
         d.description = b.description || ''
         i.branding = b.branding || null
         if (bytes) {
@@ -901,7 +904,15 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
         else if (i.state === 'SEALED') refused.push({ id: x, why: 'It is sealed evidence.' })
         else if (i.state === 'LINKED') refused.push({ id: x, why: 'It is linked as evidence. Rule it out first.' })
         else if (owner.claims.some((c) => c.items.some((s) => s.id === x)))
-          refused.push({ id: x, why: 'It is kept, because something rests on it. A claim lists it. Take it off the claim first.' })
+          refused.push({
+            id: x,
+            why:
+              'It is kept, because something rests on it. ' +
+              owner.claims
+                .filter((c) => c.items.some((s) => s.id === x))
+                .map((c) => 'The claim “' + c.label + '” lists it. Take it off the claim first.')
+                .join(' '),
+          })
         else {
           owner.items = owner.items.filter((y) => y !== i)
           trash.push({ ...i, profile: ref(owner.profile), trashed_at: time(), trashed_by: person(user), trash_reason: b.reason, purge_after: after })

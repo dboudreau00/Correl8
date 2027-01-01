@@ -723,12 +723,15 @@ export function Copy({ text, option }: { text: string; option?: CopyOption }) {
     </>
   )
 }
+/** `whole`: every character of it, on as many lines as it takes, where it is there to be checked against its source. */
 export function Identifier({
   a,
   copyOption,
+  whole,
 }: {
   a: Pick<T.Account, 'value' | 'strong'> & { type_label?: string; belongs_to?: string }
   copyOption?: CopyOption
+  whole?: boolean
 }) {
   const v = defang(a.value)
   return (
@@ -745,7 +748,7 @@ export function Identifier({
         {a.belongs_to ? 'Belongs to ' + a.belongs_to : a.strong ? '✓ Strong' : '○ Weak'}
         {a.type_label && ' · ' + a.type_label}
       </span>
-      <code title={v}>{v.length > 28 ? v.slice(0, 14) + '…' + v.slice(-12) : v}</code>
+      <code title={whole ? undefined : v}>{!whole && v.length > 28 ? v.slice(0, 14) + '…' + v.slice(-12) : v}</code>
       <Copy text={a.value} option={copyOption} />
     </span>
   )

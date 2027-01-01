@@ -615,6 +615,18 @@ function Decisions({ batch: b, write, item }: { batch: T.ImportBatch; write: boo
     ignored = new Set(b.parties.filter((_, i) => parties[i].decision === 'IGNORE').map((p) => p.name)),
     without = (t: { source_name: string; target_name: string }) =>
       ignored.has(t.source_name) || ignored.has(t.target_name)
+  // Why it cannot be applied yet, said beside the button that is greyed.
+  const some = (n: number, one: string, more: string) => (n === 1 ? 'the ' + one : 'the ' + n + ' ' + more),
+    undecided = parties.filter((p) => !p.decision).length,
+    unmatched = parties.filter((p) => p.decision === 'MATCH' && !p.profile_id).length,
+    loose = ties.filter((t, i) => !t.decision && !without(b.ties[i])).length,
+    waiting = [
+      undecided && 'Say what to do with ' + some(undecided, 'party that has', 'parties that have') + ' no decision.',
+      unmatched && 'Choose the profile for ' + some(unmatched, 'match that has', 'matches that have') + ' none.',
+      loose && 'Accept or ignore ' + some(loose, 'tie', 'ties') + ' still marked Decide.',
+    ]
+      .filter(Boolean)
+      .join(' ')
   const enabled = write && b.state === 'REVIEW',
     ready =
       parties.every((p) => p.decision && (p.decision !== 'MATCH' || p.profile_id)) &&
@@ -842,6 +854,7 @@ function Decisions({ batch: b, write, item }: { batch: T.ImportBatch; write: boo
             <div className="row">
               <button
                 disabled={!ready}
+                aria-describedby={ready ? undefined : 'apply-waits'}
                 className="primary"
                 onClick={() =>
                   act.run(async () => {
@@ -884,6 +897,7 @@ function Decisions({ batch: b, write, item }: { batch: T.ImportBatch; write: boo
               >
                 Nothing is created, and this review cannot be opened again. The text stays as evidence.
               </Confirm>
+              {!ready && <small id="apply-waits">{waiting}</small>}
               {act.note}
             </div>
           )}

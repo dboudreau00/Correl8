@@ -188,6 +188,15 @@ function LabelSet({ a, clusters, now }: { a: T.ProfilePage; clusters: string[]; 
     </Popup>
   )
 }
+/** Long words with digits in them that nothing was read from: likelier a slip in an address than prose. The server works out
+ * the checksums, and a value that fails one is simply not among what it read. */
+export const slips = (text: string, read: string[]) =>
+  text
+    .split(/[\s,;"'()<>]+/)
+    .filter((w) => /^[\w:.+-]{26,}$/.test(w) && /\d/.test(w) && !read.some((v) => w.includes(v) || v.includes(w)))
+/** What is said about them, wherever text is pasted. */
+export const slipWords = (words: string[], then = 'or add it with its type') =>
+  'Not read: ' + words.slice(0, 5).map((w) => short(w, 44)).join(', ') + '. Check for a typing slip, ' + then + '.'
 // Nobody holds a transaction or a file's hash, so whose it is is not asked.
 const notHeld = /^(none|TXID|HASH_)/
 type Row = { key: string; readings: T.IdentifierHit[]; type: string; on: boolean; whose: Holder }
@@ -234,10 +243,10 @@ function PasteIdentifiers({ a, clusters }: { a: T.ProfilePage; clusters: string[
     chosen = rows.filter((r) => r.on && r.type !== 'none'),
     change = (row: Row, v: Partial<Row>) =>
       set((now) => now && { ...now, rows: now.rows.map((r) => (r.key === row.key ? { ...r, ...v } : r)) })
-  // A long word nothing was read from is likelier a slip in an address than prose.
-  const odd = (read?.text ?? '')
-    .split(/[\s,;"'()<>]+/)
-    .filter((w) => /^[\w:.+-]{26,}$/.test(w) && /\d/.test(w) && !rows.some((r) => r.readings.some((h) => w.includes(h.value) || h.value.includes(w))))
+  const odd = slips(
+    read?.text ?? '',
+    rows.flatMap((r) => r.readings.map((h) => h.value)),
+  )
   function input(v: string, wait = 500) {
     write(v)
     clearTimeout(timer.current)
@@ -346,9 +355,7 @@ function PasteIdentifiers({ a, clusters }: { a: T.ProfilePage; clusters: string[
             </div>
           )}
           {odd.length > 0 && (
-            <div className="warning">
-              Not read: {odd.slice(0, 5).map((w) => short(w, 44)).join(', ')}. Check for a typing slip, or add it with its type.
-            </div>
+            <div className="warning">{slipWords(odd)}</div>
           )}
           {rows.length > 0 && (
             <div className="grid">

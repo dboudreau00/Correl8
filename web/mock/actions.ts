@@ -80,6 +80,7 @@ export const actions: Record<string, string> = {
   ITEM_RETENTION_SET: 'Kept longer',
   ITEM_PURGED: 'Item purged, its file destroyed',
   DUMP_ORIGINAL_DELETED: 'Dump original deleted',
+  ITEM_DELETE_REFUSED: 'Deletion refused',
   ITEM_TRASHED: 'Item deleted, in the trash',
   ITEM_RESTORED: 'Item restored from the trash',
   ITEM_FILE_RESTORED: 'File put back from a copy',

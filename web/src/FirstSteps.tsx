@@ -8,6 +8,12 @@ export function useFirstSteps(on: boolean) {
     d = r.data
   return d && !d.hidden && d.steps.some((s) => !s.done) ? d.steps : undefined
 }
+// A health check is named for what it looks at. In a list of things to do, it is named for what is to be done.
+const todo: Record<string, string> = {
+  keys: 'Check the encryption keys',
+  backup: 'Turn on automatic backups',
+  https: 'Put the portal behind HTTPS',
+}
 export const putAway = (hidden: boolean) => request<T.FirstSteps>('/first-steps', { hidden }, 'PUT')
 export function FirstSteps({ steps }: { steps: T.FirstSteps['steps'] }) {
   const next = steps.find((s) => !s.done)
@@ -40,7 +46,7 @@ export function FirstSteps({ steps }: { steps: T.FirstSteps['steps'] }) {
             </span>
             <div>
               <Link to={s.to}>
-                {s.label}
+                {todo[s.key] ?? s.label}
                 {s.done && <span className="hidden"> (done)</span>}
               </Link>
               {!s.done && s.detail && <small>{s.detail}</small>}

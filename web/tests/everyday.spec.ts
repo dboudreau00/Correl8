@@ -137,7 +137,11 @@ test('a crew list on an actor takes a group name, and a line that does not read 
   await expect(left).toHaveCount(0)
   await expect(p.getByLabel('Decision for larch__ten')).toHaveValue('NAME_ONLY')
   await expect(p.getByLabel('Decision for umber__lark')).toHaveValue('NEW')
+  // A button that cannot be pressed yet says why.
+  await expect(btn(p, 'Apply')).toBeDisabled()
+  await expect(btn(p, 'Apply')).toHaveAccessibleDescription(/^Accept or ignore the (tie|\d+ ties) still marked Decide\.$/)
   await btn(p, 'Accept all ties').click()
+  await expect(p.locator('#apply-waits')).toHaveCount(0)
   const create = p.getByRole('button', { name: /^Create 2 profiles, match \d, add 3 ties/ })
   // The list itself can be judged here, with the two answers every piece of evidence needs.
   await p.getByLabel('Linked', { exact: true }).check()
@@ -256,6 +260,11 @@ test('the first steps lead to each place in turn, tick themselves off and can be
   const list = p.locator('.panel', { hasText: 'First steps' }),
     next = list.locator('[aria-current=step]')
   await expect(list.getByRole('listitem').first()).toContainText('Make the three declarations')
+  // A health check is named here for what is to be done, and says how.
+  await expect(list.getByRole('listitem').filter({ hasText: 'Turn on automatic backups' })).toContainText(
+    './install.sh --configure',
+  )
+  await expect(list).not.toContainText('Last backup')
   await link(list, 'Add a second administrator or a reviewer').click()
   await expect(btn(p, 'Add user')).toBeFocused()
   await p.goto('/')
@@ -489,6 +498,9 @@ test('a report starts as a court bundle or a SOC handover', async ({ page: p }) 
   await btn(p, 'Court bundle').click()
   await expect(p.getByLabel('Custody log')).toBeChecked()
   await expect(p.getByLabel('Reasoning behind each grade')).toBeChecked()
+  // A court follows the money. A SOC has the wallets among the identifiers, and is not handed who paid whom.
+  const payments = p.getByRole('group', { name: 'Standard' }).getByLabel(/^Payments/)
+  await expect(payments).toBeChecked()
   // A restricted section is never brought in without somebody saying why.
   for (const box of ['Behaviour', 'Ideology and motivation', 'Real identity']) {
     const one = p.getByLabel(box, { exact: true })
@@ -497,6 +509,7 @@ test('a report starts as a court bundle or a SOC handover', async ({ page: p }) 
   await expect(outline).toContainText(cited.length + (cited.length === 1 ? ' appendix' : ' appendices'))
   await btn(p, 'SOC handover').click()
   await expect(p.getByLabel('Custody log')).not.toBeChecked()
+  await expect(payments).not.toBeChecked()
   await expect(p.getByRole('group', { name: 'Standard' }).getByLabel(/identifiers/i)).toBeChecked()
   await expect(outline).toContainText('0 appendices')
 })
