@@ -82,6 +82,30 @@ jobs:
           [ "$before" = "$(sha256sum .env)" ]
       - run: docker compose run --rm -T app correl8 demo > /dev/null
       - run: curl -fsS http://127.0.0.1:8080/ | grep -q "<title>"
+      - name: Back it up, and restore it into a second, empty installation
+        shell: bash
+        run: |
+          docker compose exec -T backup correl8 backup run
+          docker compose exec -T backup correl8 backup verify
+          docker compose exec -T backup correl8 backup status
+          sudo cp -r "$RUNNER_TEMP/correl8-backups" "$RUNNER_TEMP/copy" && sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/copy"
+          if grep -rqiE 'example\.test|vexmarrow' "$RUNNER_TEMP/copy"; then echo "a backup can be read without the key"; exit 1; fi
+          mkdir "$RUNNER_TEMP/second" && cp install.sh compose.yml "$RUNNER_TEMP/second/"
+          key=$(sed -n 's/^CORREL8_KEK=//p' .env)
+          cd "$RUNNER_TEMP/second"
+          export COMPOSE_PROJECT_NAME=second
+          if CORREL8_KEK=$(head -c 32 /dev/zero | base64) ./install.sh --restore "$RUNNER_TEMP/copy" --yes --port 8090; then echo "the wrong key was taken"; exit 1; fi
+          CORREL8_KEK=$key ./install.sh --restore "$RUNNER_TEMP/copy" --yes --port 8090 --backup-dir "$RUNNER_TEMP/second-backups"
+          docker compose exec -T app correl8 ledger verify
+          curl -fsS http://127.0.0.1:8090/ | grep -q "<title>"
+          ./install.sh --status
+          # What a case holds is the same in both, and a restore does not go over it a second time.
+          count="SELECT (SELECT count(*) FROM item), (SELECT count(*) FROM blob WHERE removed_at IS NULL), (SELECT count(*) FROM claim), (SELECT count(*) FROM report)"
+          psql() { docker compose -p "$1" exec -T postgres psql -U correl8 -d correl8 -Atc "$count"; }
+          cd "$GITHUB_WORKSPACE" && [ "$(psql correl8)" = "$(psql second)" ]
+          cd "$RUNNER_TEMP/second"
+          if docker compose run --rm -T --no-deps -v "$RUNNER_TEMP/copy:/restore:ro" --user "$(id -u)" migrate correl8 restore /restore; then exit 1; fi
+          docker compose down -v
       - name: The release package builds and compose reads it
         run: |
           bash scripts/package.sh 0.0.0 correl8:local "$RUNNER_TEMP/dist"
