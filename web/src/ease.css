@@ -281,3 +281,8 @@ form.line.misread .row button {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* The one thing a reviewer can do about a claim is in plain sight, and not only under the pointer. */
+section .line.unreviewed > button:not(.primary, .icon) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
