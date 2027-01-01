@@ -8,10 +8,12 @@ RUN npm run build
 
 FROM python:3.12-slim AS build
 WORKDIR /src
-# The dependencies have a layer of their own, so a change to the code does not fetch them again.
+# The dependencies have a layer of their own, so a change to the code does not fetch them again. Nothing of the empty package
+# that fetches them may stay: setuptools would take its files, being newer, for the real ones.
 COPY pyproject.toml ./
 RUN mkdir -p src/correl8 src/noctornal_ontology && touch src/correl8/__init__.py src/noctornal_ontology/__init__.py \
- && python -m venv /opt/correl8 && /opt/correl8/bin/pip install --no-cache-dir --timeout 30 --retries 5 .
+ && python -m venv /opt/correl8 && /opt/correl8/bin/pip install --no-cache-dir --timeout 30 --retries 5 . \
+ && rm -rf build src
 COPY src ./src
 COPY --from=portal /web/dist ./src/correl8/static
 RUN /opt/correl8/bin/pip install --no-cache-dir --no-deps --force-reinstall .
