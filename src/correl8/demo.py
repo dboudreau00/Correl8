@@ -6,14 +6,19 @@ only on a database with no profiles in it: use a throwaway deployment.
 """
 from __future__ import annotations
 
+import base64
+import dataclasses
 import datetime as dt
 import io
 import itertools
 import json
 import os
 import time
+import uuid
 from collections.abc import Callable
 from contextlib import contextmanager
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from correl8 import (
     accounts,
@@ -28,18 +33,23 @@ from correl8 import (
     items,
     jobs,
     ledger,
+    partners,
     payments,
     profiles,
     reports,
     search,
+    security,
+    sharing,
+    signing,
     store,
     style,
     upkeep,
     versions,
     workspace,
 )
-from correl8.db import all_rows, transaction, value
+from correl8.db import all_rows, one, transaction, value
 from correl8.errors import conflict
+from correl8.jsonutil import canonical
 
 _ACTOR, _MAKER, _GROUP = "vexmarrow", "quillfen", "Copper Lantern"
 _JABBER, _MAIL = "vexmarrow@jabber.example.test", "vexmarrow@mail.example.test"
@@ -152,7 +162,7 @@ def _person(email: str, name: str, role: str) -> tuple[accounts.User, dict]:
     return user, {"email": email, "role": role, "password": made["password"], "otpauth": made["otpauth"]}
 
 
-def _people() -> tuple[accounts.User, accounts.User, list[dict]]:
+def _people() -> tuple[accounts.User, accounts.User, accounts.User, list[dict]]:
     admin, first = _person("demo.admin@example.test", "Alex Marsh", "ADMIN")
     analyst, second = _person("demo.analyst@example.test", "Robin Vale", "ANALYST")
     reviewer, third = _person("demo.reviewer@example.test", "Sam Okoro", "REVIEWER")
@@ -160,7 +170,7 @@ def _people() -> tuple[accounts.User, accounts.User, list[dict]]:
                        ("RESPONSIBLE_PERSON", "Alex Marsh, who exists only in this demonstration."),
                        ("LAWFUL_BASIS", "Invented data about invented people.")):
         _do(upkeep.declare, admin, key, words)
-    return analyst, reviewer, [first, second, third]
+    return admin, analyst, reviewer, [first, second, third]
 
 
 def _profiles(analyst) -> dict:
@@ -400,6 +410,64 @@ def _reports(analyst, reviewer, who) -> list[str]:
     return made
 
 
+def _partner(boss, name: str, most: str) -> tuple[dict, Ed25519PrivateKey]:
+    """An invented firm that is connected. It is a row and no server: it has no address, so nobody is ever called."""
+    key, token = Ed25519PrivateKey.generate(), security.new_token()
+    sealed, kek_id = partners._wrap(token, partners.new_secret()[0])
+    with transaction() as conn:
+        row = one(conn, """INSERT INTO partner (name, their_name, state, we_invited, most, public_key, token_hash, sealed, kek_id, created_by, confirmed_by, confirmed_at, last_ok_at)
+                           VALUES (%s, %s, 'ACTIVE', true, %s, %s, %s, %s, %s, %s, %s, now(), now()) RETURNING *""",
+                  (name, name, most, key.public_key().public_bytes_raw(), security.token_hash(token), sealed, kek_id, boss.id, boss.id))
+        ledger.record(conn, boss, "PARTNER_CONFIRMED", "partner", row["id"], name=name, fingerprint=partners.fingerprint(row))
+    return row, key
+
+
+def _hears(firm: dict, key: Ed25519PrivateKey, thread: str, entries: list[dict], *, got: dict | None = None, **said) -> None:
+    """What that firm would send, signed with its key and taken in the way every partner's words are."""
+    with transaction() as conn:
+        ours, theirs = signing.current(conn).fingerprint, signing.fingerprint(bytes(firm["public_key"]))
+        body = canonical({"v": 1, "thread": thread, "number": 1, "at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), "from": theirs, "to": ours, "label": "AMBER",
+                          "entries": [{"label": "AMBER", "origin": [theirs]} | e for e in entries]} | said)
+        state = {"body": base64.b64encode(body).decode(), "signature": key.sign(sharing._SIGNED + body).hex(), "key": bytes(firm["public_key"]).hex()}
+        with partners.guarded(conn):
+            told = sharing.absorb(conn, firm, {"states": [state], "got": got or {}})
+    if told["problems"]:
+        raise conflict("The demonstration of sharing did not work.", told["problems"])
+
+
+def _firms(boss, analyst, p: dict) -> None:
+    """Two invented firms that share with this one: one that sees the actor another way, and one with a crew that looks like ours."""
+    boss = dataclasses.replace(boss, master=True)
+    _do(partners.set_name, boss, "Larch Analysis")
+    _do(partners.allow, boss, True)
+    (birch, birch_key), (cedar, cedar_key) = _partner(boss, "Birch Research", "AMBER"), _partner(boss, "Cedar Team", "GREEN")
+    with transaction() as conn:
+        page = sharing.for_profile(conn, analyst, p["actor"])
+        keys = [r["key"] for r in page["rows"] if r["ours"] and r["ours"]["label"] == "AMBER" and r["type"] in ("alias", "id", "role", "claim")]
+        thread = str(sharing.start(conn, analyst, p["actor"], birch["id"], keys))
+    _do(sharing.say, analyst, thread, {"verdict": "ADEQUATE", "verdict_reason": "Three sources of our own."})
+    _do(sharing.release, analyst, thread, _do(sharing.preview, analyst, thread)["mark"])
+    role = next(r for r in page["rows"] if r["type"] == "claim" and r["key"] in keys)
+    alias = {"type": "alias", "value": _ACTOR}
+    _hears(birch, birch_key, thread, [
+        alias, {"type": "alias", "value": "marrow__trade"}, {"type": "id", "kind": "JABBER", "value": _JABBER}, {"type": "id", "kind": "EMAIL", "value": "marrow__trade@mail.example.test"},
+        {"type": "claim", "section": role["ours"]["section"], "about": role["ours"]["about"], "value": "Sells for somebody else, and never under this name alone", "confidence": "MODERATE", "sources": 2},
+        {"type": "claim", "section": "ACTIVITY", "about": "Last seen", "value": "Left the forum in May after a dispute", "confidence": "LOW", "sources": 1}],
+        title="", kind="INDIVIDUAL", got={thread: 1}, answers=[{"key": role["key"], "decision": "DENIED", "reason": "We saw another person answer under this name."}],
+        verdict={"value": "NOT_ADEQUATE", "reason": "Two people use this name. Your profile reads as one."})
+    _do(sharing.say, analyst, thread, {"note": "Which posts do you mean? We will look at them again."})       # not sent yet
+    other = str(uuid.uuid4())
+    _hears(cedar, cedar_key, other, [
+        alias, {"type": "id", "kind": "JABBER", "value": _JABBER},
+        {"type": "claim", "section": role["ours"]["section"], "about": role["ours"]["about"], "value": role["ours"]["value"], "confidence": "LOW", "sources": 1},
+        {"type": "language", "value": "pl"}], title=_ACTOR, kind="INDIVIDUAL")
+    _do(sharing.place, analyst, other, p["actor"])
+    _hears(cedar, cedar_key, str(uuid.uuid4()), [
+        {"type": "alias", "value": "lantern"}, {"type": "alias", "value": "Lantern__Desk"}, {"type": "role", "value": "ransomware"},
+        {"type": "claim", "section": "OVERVIEW", "about": "How they work", "value": "Buys access, and locks within a week", "confidence": "LOW", "sources": 1}],
+        title="Lantern__Desk", kind="GROUP", note="We would like to know what you call them.")
+
+
 def _read_back(analyst, p: dict) -> None:
     """The ways a person would look at it."""
     who = p["actor"]
@@ -419,7 +487,7 @@ def run(say: Callable[[str], None] = print) -> dict:
     if _do(value, "SELECT 1 FROM profile LIMIT 1"):
         raise conflict("The demo runs only on a database with no profiles in it, so that invented material is never mixed with real.")
     say("Making an invented case. Sealed items and reports stay locked for the periods in the rules file.")
-    analyst, reviewer, sign_ins = _people()
+    admin, analyst, reviewer, sign_ins = _people()
     p = _profiles(analyst)
     _describe(analyst, p)
     e = _evidence(analyst, p)
@@ -432,6 +500,7 @@ def run(say: Callable[[str], None] = print) -> dict:
     _around_it(analyst, reviewer, p, e)
     say("Claims, analysis, group map and events recorded.")
     files = _reports(analyst, reviewer, p["actor"])
+    _firms(admin, analyst, p)
     _read_back(analyst, p)
     _do(ledger.anchor)
     with transaction() as conn:

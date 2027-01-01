@@ -1112,7 +1112,7 @@ def set_access(conn: Conn, user: User, profile_id, people: list[dict]) -> dict:
 # -- merging and splitting ------------------------------------------------------------------------------------
 
 #: Tables whose rows go from one profile to another as they are.
-_WHOLE = ("item", "payment", "claim", "note", "task", "indicator", "motivation", "hypothesis", "import_batch", "external_ref")
+_WHOLE = ("item", "payment", "claim", "note", "task", "indicator", "motivation", "hypothesis", "import_batch", "external_ref", "share_thread")
 
 
 def _returned(conn: Conn, sql: str, params: dict, column: str = "id") -> list:

@@ -182,3 +182,40 @@ code, `POST /auth/confirm`, then repeat the request.
 | GET | `/settings` | | `Settings`. `health` is for administrators, and has a line each for `backup` and `backup_check`: when they were and how they went. Backups are made, listed and restored on the command line only |
 | POST | `/settings/policy` ⟲ | `{text}` | `Settings`. 400 with each problem |
 | POST | `/settings/declarations` ⟲ | `{key, value, replaces?}` | `Settings`. 409 when there is one already, unless `replaces` is its `at` |
+
+## Sharing with other firms
+
+Off until a master administrator allows it: then `Me.sharing` is true. What a partner sends never changes a profile. Every change to a thread returns its `SharePage`.
+`number` is `theirs.number` of the page somebody decided on: 409 when the partner has sent something since, so nobody accepts words they have not read.
+
+| Method | Path | Body or query | Returns |
+|---|---|---|---|
+| GET | `/partners` | | `Partners`. Admin, as all of `/partners` |
+| PATCH | `/partners/self` ⟲ | `{name}` | `PartnerSelf` |
+| POST | `/partners/self/sharing` ⟲ | `{on}` | `PartnerSelf`. Master administrator |
+| POST | `/partners` ⟲ | `{name, most}` | `NewConnection`. 409 while nobody can call us |
+| POST | `/partners/join` ⟲ | `{invitation, secret, name?, most}` | `Partner`. Calls the other firm before it answers |
+| PATCH | `/partners/{id}` ⟲ | `{name?, most?}`, `most: null` for nothing | `Partner` |
+| POST | `/partners/{id}/confirm` ⟲ | `{fingerprint}`, the one that was compared | `Partner`. 409 when it changed meanwhile |
+| POST | `/partners/{id}/pause`, `/resume` ⟲ | | `Partner` |
+| POST | `/partners/{id}/renew` ⟲ | | `NewConnection`. The old token and secret stop at once |
+| POST | `/partners/{id}/end` ⟲ | `{reason}` | `Partner`. Token and secret are destroyed |
+| POST | `/partners/{id}/call` | | `Partner`. Has them called now |
+| GET | `/sharing` | `which` (`todo, all`), `partner_id` | `ShareList` |
+| GET | `/sharing/{id}` | | `SharePage`: this thread first, then the others on the same profile |
+| GET | `/sharing/{id}/pictures/{sha256}` | | the picture, as the file reader made it |
+| GET, POST | `/profiles/{id}/sharing` | `{partner_id, keys}` prepares a share and sends nothing | `SharePage`, `{id}` |
+| PATCH | `/sharing/{id}` | `{verdict?, verdict_reason?, note?}` | |
+| POST | `/sharing/{id}/offer` | `{add, drop}`, keys of our entries | |
+| POST | `/sharing/{id}/place` | `{profile_id}` | |
+| POST | `/sharing/{id}/profile` | `{subject_basis, display_name?, classification?, visibility?, keys, number, force?}` | `{profile_id} & ShareTaken`. 409 `duplicate` as for a new profile |
+| POST | `/sharing/{id}/take` | `{keys, number}` | `SharePage & ShareTaken`. 409 when nothing could be added |
+| POST | `/sharing/{id}/deny` | `{keys, reason, number}` | |
+| POST | `/sharing/{id}/undecide` | `{keys}` | |
+| POST | `/sharing/{id}/keep` | `{key, reason, number}`, `key` is one of our entries or `verdict` | |
+| GET | `/sharing/{id}/preview` | | `SharePreview` |
+| POST | `/sharing/{id}/release` ⟲ | `{mark}` | `ShareThread`. 409 when something moved since the preview |
+| POST | `/sharing/{id}/withdraw`, `/close` | `{reason}` | `/close` returns `{closed}`. A draft that was never sent is removed |
+| POST | `/sharing/{id}/reopen` | | |
+
+`/api/partner/v1/join` and `/sync` are for a partner's Correl8 and not for the portal. They answer 404 while sharing is off. [../../docs/design/partners.md](../../docs/design/partners.md) has them.

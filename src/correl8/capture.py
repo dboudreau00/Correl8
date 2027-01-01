@@ -1,4 +1,4 @@
-"""Link capture: the only place Correl8 makes an outbound request.
+"""Link capture, and calls to partners: the only place Correl8 makes an outbound request.
 
 A link is always kept as a reference. It is fetched only when CORREL8_CAPTURE_PROXY is set and playwright is
 installed, and then only through that proxy, over http or https, to a public address, checked again at every
@@ -9,6 +9,9 @@ only draws: it is handed each answer, and its own way out leads nowhere, so a pa
 
 The name is looked up here to check where it points, so the resolver this process uses learns of it. The proxy looks
 it up again for itself and should refuse internal addresses too: this check cannot see what the proxy is told.
+
+A partner is another firm's Correl8, called only by `post`: never through the capture proxy, which is for looking at other people's pages
+unseen, and never to an address that came with a page.
 """
 from __future__ import annotations
 
@@ -147,7 +150,7 @@ def ask(url: str, limit: int, seconds: float = TIMEOUT) -> Answer:
     proxy, parts = urlsplit(way if "://" in way else f"http://{way}"), urlsplit(url)
     if proxy.scheme != "http" or not proxy.hostname:
         raise Blocked("Links are captured through an http proxy. Ask an administrator to change CORREL8_CAPTURE_PROXY.")
-    secure, late = parts.scheme == "https", threading.Event()
+    secure = parts.scheme == "https"
     login = {"Proxy-Authorization": "Basic " + base64.b64encode(unquote(f"{proxy.username}:{proxy.password or ''}").encode()).decode()} \
         if proxy.username else {}
     headers = {"User-Agent": _AGENT, "Accept": "*/*", "Accept-Language": "en", "Connection": "close"}
@@ -158,7 +161,12 @@ def ask(url: str, limit: int, seconds: float = TIMEOUT) -> Answer:
     else:
         conn = http.client.HTTPConnection(proxy.hostname, proxy.port or 3128, timeout=seconds)
         target, headers = f"http://{parts.netloc}{target}", headers | login
-    held: list = []
+    return _exchange(conn, target, headers, limit, seconds)
+
+
+def _exchange(conn: http.client.HTTPConnection, target: str, headers: dict, limit: int, seconds: float, body: bytes | None = None) -> Answer:
+    """Send one request on `conn` and read the answer, no more of it than `limit` and for no longer than `seconds` in all."""
+    late, held = threading.Event(), []
 
     def cut() -> None:
         late.set()
@@ -173,20 +181,20 @@ def ask(url: str, limit: int, seconds: float = TIMEOUT) -> Answer:
     try:
         conn.connect()
         held.append(conn.sock)
-        conn.request("GET", target, headers=headers)
-        response, body = conn.getresponse(), bytearray()
+        conn.request("GET" if body is None else "POST", target, body=body, headers=headers)
+        response, got = conn.getresponse(), bytearray()
         if int(response.length or 0) > limit:
             raise Blocked("That page is larger than Correl8 captures.")
         while part := response.read1(64 * 1024):
-            body += part
-            if len(body) > limit:
+            got += part
+            if len(got) > limit:
                 raise Blocked("That page is larger than Correl8 captures.")
         if response.length:
             raise ConnectionError("the answer was cut short")
         # Asked for as it is. Unpacking what a stranger packed is not done in this process.
         if response.getheader("content-encoding", "identity").strip().lower() not in ("", "identity"):
             raise Blocked("That page only came compressed, although it was asked for plain, so it was not kept.")
-        answer = Answer(response.status, {k.lower(): v for k, v in response.getheaders()}, bytes(body))
+        answer = Answer(response.status, {k.lower(): v for k, v in response.getheaders()}, bytes(got))
     finally:
         clock.cancel()
         for s in held:
@@ -195,6 +203,68 @@ def ask(url: str, limit: int, seconds: float = TIMEOUT) -> Answer:
     if late.is_set():
         raise TimeoutError("the answer took too long")
     return answer
+
+
+# -- partners -------------------------------------------------------------------------------------------------
+
+class _Pinned(http.client.HTTPSConnection):
+    """Connects to the address that was checked, whatever the name points at a moment later, and asks for the certificate of the name."""
+
+    def __init__(self, host: str, port: int, address: str, context: ssl.SSLContext, seconds: float):
+        super().__init__(host, port, timeout=seconds, context=context)
+        self._address, self._tls = address, context
+
+    def connect(self) -> None:
+        plain = socket.create_connection((self._address, self.port), self.timeout)
+        try:
+            self.sock = self._tls.wrap_socket(plain, server_hostname=self.host)
+        except BaseException:
+            plain.close()
+            raise
+
+
+def partner_address(url: str) -> tuple[str, int, str]:
+    """(host, port, the address to connect to) for a partner's `https://host[:port]`, or Blocked. Public addresses only, and those
+    in CORREL8_PARTNER_NETWORKS, which nobody can change from the portal."""
+    if len(url) > 300 or "\\" in url or any(c <= " " or c == "\x7f" for c in url):
+        raise Blocked("That is not an address Correl8 can call.")
+    try:
+        parts = urlsplit(url)
+        port, host = parts.port or 443, (parts.hostname or "").rstrip(".")
+    except ValueError:
+        raise Blocked("That is not an address Correl8 can call.") from None
+    if parts.scheme != "https" or not host or "@" in parts.netloc or parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise Blocked("A partner is reached at an address like https://correl8.example.test, with nothing after the name.")
+    allowed = settings().partner_networks
+    try:
+        found = [str(ipaddress.ip_address(host))]
+    except ValueError:
+        try:
+            host = idna.encode(host, uts46=True).decode() if not host.isascii() else host
+            found = list(dict.fromkeys(a[4][0] for a in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)))
+        except (OSError, UnicodeError, idna.IDNAError):
+            raise Blocked(f"The name {host[:100]} could not be looked up.") from None
+
+    def fits(address: str) -> bool:
+        ip = ipaddress.ip_address(address.split("%")[0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        return _public(address) or any(ip.version == n.version and ip in n for n in allowed)
+
+    if not found or not all(map(fits, found)):
+        raise Blocked(f"{host[:100]} is at a private or local address. If that is right, an operator allows its network with CORREL8_PARTNER_NETWORKS in .env.")
+    return host, port, found[0]
+
+
+def post(url: str, path: str, body: bytes, headers: dict, limit: int, seconds: float = TIMEOUT) -> Answer:
+    """One POST to a partner. Nothing is followed: an answer that points elsewhere is no answer."""
+    host, port, address = partner_address(url)
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    more = settings().partner_ca
+    if more and os.path.isfile(more) and os.path.getsize(more):
+        context.load_verify_locations(more)
+    conn = _Pinned(host, port, address, context, seconds)
+    return _exchange(conn, path, {"User-Agent": "Correl8", "Connection": "close", **headers}, limit, seconds, body)
 
 
 class Ration:

@@ -27,6 +27,9 @@ x-env: &env
   CORREL8_MAX_UPLOAD_MB: ${CORREL8_MAX_UPLOAD_MB:-512}
   CORREL8_TRUSTED_PROXIES: ${CORREL8_TRUSTED_PROXIES:-0}
   CORREL8_CAPTURE_PROXY: ${CORREL8_CAPTURE_PROXY:-}
+  # Only for sharing with other firms, which is off until the master administrator allows it in the portal.
+  CORREL8_PARTNER_NETWORKS: ${CORREL8_PARTNER_NETWORKS:-}
+  CORREL8_PARTNER_CA_FILE: /etc/correl8/partner-ca.pem
   CORREL8_SOURCE_URL: ${CORREL8_SOURCE_URL:-}
   CORREL8_SANDBOX: spool
   CORREL8_SPOOL_DIR: /var/spool/correl8
@@ -81,7 +84,7 @@ services:
     environment: *env
     # This machine only. install.sh sets CORREL8_BIND to another address only for an HTTPS reverse proxy on another machine.
     ports: ["${CORREL8_BIND:-127.0.0.1}:${CORREL8_PORT:-8080}:8080"]
-    volumes: ["spool:/var/spool/correl8"]
+    volumes: ["spool:/var/spool/correl8", "${CORREL8_PARTNER_CA:-/dev/null}:/etc/correl8/partner-ca.pem:ro"]
     depends_on:
       migrate: {condition: service_completed_successfully}
       parser: {condition: service_started}
@@ -96,7 +99,7 @@ services:
     # It finishes the job in hand before it stops. A large dump takes minutes.
     stop_grace_period: 2m
     environment: *env
-    volumes: ["spool:/var/spool/correl8"]
+    volumes: ["spool:/var/spool/correl8", "${CORREL8_PARTNER_CA:-/dev/null}:/etc/correl8/partner-ca.pem:ro"]
     depends_on:
       migrate: {condition: service_completed_successfully}
       parser: {condition: service_started}

@@ -32,6 +32,7 @@ import { digits, hint, marked, money, paidEdges, paidEntries, paymentsOf, settle
 import { firstSteps, putAway } from './first-steps.ts'
 import { audit, notices, signingKeys } from './audit.ts'
 import { actions } from './actions.ts'
+import { sharing, sharingOn, sharingWaits } from './sharing.ts'
 
 // What was uploaded, kept so that a file can be recognised, and read again as another kind.
 const files = new Map<string, { bytes: Buffer; type: string }>()
@@ -507,7 +508,7 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
     if (
       !get &&
       !user.fresh &&
-      /^(users|settings|auth\/recovery|items\/purge|merges|evidence\/check)|\/(review|merge|repair)$/.test(path)
+      /^(users|settings|auth\/recovery|items\/purge|merges|evidence\/check|partners(?!.*\/call$))|\/(review|merge|repair|release)$/.test(path)
     )
       return fail('Enter a fresh code.', 403, 'confirm')
     pages.forEach(update)
@@ -517,6 +518,8 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
     const tasks = pages.flatMap((a) => a.tasks).filter((t) => !t.done_at && t.assignee?.id === user.id)
     const custom = customReports({ path: path.split('/'), method, b, q, user, downloads })
     if (custom) return send(custom.body, custom.status)
+    const shared = sharing({ path: path.split('/'), method, b, q, user })
+    if (shared) return send(shared.body, shared.status)
     const moved = money({ path: path.split('/'), method, b, user })
     if (moved) return send(moved.body, moved.status)
     if (sub === 'export.csv') {
@@ -534,7 +537,9 @@ const handler: Connect.NextHandleFunction = async (req, res, next) => {
           possibles: possible.length,
           reviews: reviews.length,
           tasks: tasks.length,
+          sharing: sharingWaits(),
         },
+        sharing: sharingOn(),
       } satisfies T.Me)
     if (user.must_change_password) return fail('Choose a new password', 403, 'password_change')
     const accepted =

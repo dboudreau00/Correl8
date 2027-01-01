@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ipaddress
 import os
 from dataclasses import dataclass
 from functools import lru_cache
@@ -87,9 +88,21 @@ class Settings:
     backup_dir: str = ""
     backup_every_hours: int = 0     # 0 is off
     backup_keep: int = 14
+    partner_networks: tuple = ()    # private networks a partner may be reached in
+    partner_ca: str = ""            # a file of certificates to trust for partners, besides the system's
 
     def __repr__(self) -> str:      # never print keys
         return f"Settings(base_url={self.base_url!r})"
+
+
+def _networks(name: str) -> tuple:
+    out = []
+    for said in filter(None, (p.strip() for p in os.environ.get(name, "").split(","))):
+        try:
+            out.append(ipaddress.ip_network(said))
+        except ValueError as exc:
+            raise ConfigError(f"{name} holds {said!r}. Give networks as 10.20.0.0/16, with commas between them") from exc
+    return tuple(out)
 
 
 def _whole(name: str, default: int, least: int) -> int:
@@ -124,6 +137,8 @@ def settings() -> Settings:
         backup_dir=os.environ.get("CORREL8_BACKUP_DIR", "").strip(),
         backup_every_hours=_whole("CORREL8_BACKUP_EVERY_HOURS", 0, 0),
         backup_keep=_whole("CORREL8_BACKUP_KEEP", 14, 1),
+        partner_networks=_networks("CORREL8_PARTNER_NETWORKS"),
+        partner_ca=os.environ.get("CORREL8_PARTNER_CA_FILE", "").strip(),
     )
 
 

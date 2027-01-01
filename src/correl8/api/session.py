@@ -36,12 +36,12 @@ def me(conn, user) -> dict:
     from correl8 import access
     seen = f"JOIN profile p ON p.id = x.profile_id AND p.merged_into_id IS NULL AND {access.VISIBLE}"
     count = lambda sql: value(conn, sql, p)  # noqa: E731
-    from correl8 import audit
-    return {"user": user.public(), "notices": audit.notices(conn, user), "counts": {
+    from correl8 import audit, partners, sharing
+    return {"user": user.public(), "notices": audit.notices(conn, user), "sharing": partners.allowed(conn), "counts": {
         "alerts": count("SELECT count(*) FROM alert WHERE user_id = %(uid)s AND read_at IS NULL"),
         "possibles": count(f"SELECT count(*) FROM item x {seen} WHERE x.state = 'POSSIBLE' AND x.purged_at IS NULL "
                            "AND x.classification <= %(clearance)s::tlp"),
-        "reviews": _reviews(conn, user),
+        "reviews": _reviews(conn, user), "sharing": sharing.waiting(conn, user),
         "tasks": count(f"SELECT count(*) FROM task x {seen} WHERE x.assignee_id = %(uid)s AND x.done_at IS NULL")}}
 
 

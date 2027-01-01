@@ -26,6 +26,7 @@ from correl8 import (
     jobs,
     ledger,
     migrate,
+    partners,
     policy,
     sandbox,
     store,
@@ -346,7 +347,7 @@ CHECKS = (("database", "Database", _database), ("storage", "Storage and object l
           ("anchor", "Last ledger anchor", _anchored), ("ledger", "Last ledger check", _verified),
           ("backup", "Last backup", backup.health_last), ("backup_check", "Last backup check", backup.health_check),
           ("addresses", "Where people sign in from", audit.health_addresses), ("signing", "Signing key", audit.health_signing),
-          ("keys", "Encryption keys", _keys), ("https", "Encrypted connection", _https))
+          ("keys", "Encryption keys", _keys), ("partners", "Other firms", partners.health), ("https", "Encrypted connection", _https))
 
 
 def health(conn: Conn, only=None) -> list[dict]:

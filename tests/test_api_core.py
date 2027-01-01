@@ -59,7 +59,8 @@ def test_signing_in_and_out(tx):
     other = error(b.post("/auth/sign-in", json={"email": "nobody@example.test", "password": "wrong", "code": "000000"}), 401)
     assert e == other, "the answer never says which part was wrong"
     r = b.post("/auth/sign-in", json={"email": who["email"], "password": who["password"], "code": code(secret)})
-    assert r.status_code == 200 and r.json()["user"]["name"].startswith("Dana ") and set(r.json()["counts"]) == {"alerts", "possibles", "reviews", "tasks"}
+    assert r.status_code == 200 and r.json()["user"]["name"].startswith("Dana ") and set(r.json()["counts"]) == {"alerts", "possibles", "reviews", "tasks", "sharing"}
+    assert r.json()["sharing"] is False             # with other firms: off until the master administrator allows it
     known, session, csrf = r.headers.get_list("set-cookie")
     assert known.startswith("__Host-c8-known=") and "HttpOnly" in known and "Secure" in known, "the browser is remembered, by a cookie that opens nothing"
     assert session.startswith("__Host-c8=") and "HttpOnly" in session and "Secure" in session and "SameSite=strict" in session

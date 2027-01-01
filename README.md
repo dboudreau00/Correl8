@@ -69,13 +69,17 @@ One self-hosted program for the whole job: from the first pasted post to a repor
 | | Alerts for what matters: sign-in attacks, account changes, mass exports, failed integrity checks | ● | ● | ● |
 | **Access** | Four roles, clearance by TLP, per-profile access lists, restricted sections for behaviour, ideology and identity | ● | ● | ● |
 | | Password and authenticator code always; what you may not open does not exist for you | ● | ● | ● |
+| **Other firms** | Compare profiles with other firms that run Correl8, side by side, and take or deny each entry. Off until your firm allows it | ● | ● | ● |
+| | Your copy is yours: nothing a partner sends changes a profile, and "not adequate" from them is an opinion you can answer with "Keep ours" | ● | ● | ● |
+| | Direct connections with an access token, a separate shared secret and a key fingerprint that people compare. No server in the middle | ● | ● | ● |
+| | TLP:AMBER+STRICT, TLP:RED and the restricted sections never leave. What one firm told two others counts as one source | ● | ● | ● |
 | **Running it** | One installer with a security step; update, status and uninstall by the same script | ● | ● | ● |
 | | A release package with a prebuilt image: no build tools needed | ● | ● | ● |
 | | Health page, first steps on Home, a Help page and keyboard shortcuts | ● | ● | ● |
 | | Light and dark, works on a phone | ● | ● | ● |
 
-**What it is not.** Correl8 does not look anything up by itself: it never queries a blockchain, a forum or a chat service, and nothing leaves your machine. It runs on one x86-64
-machine with Docker, for one team. It is the place to keep, weigh and report what your people collect. [Know before you rely on it](#know-before-you-rely-on-it) lists its limits.
+**What it is not.** Correl8 does not look anything up by itself: it never queries a blockchain, a forum or a chat service. Nothing leaves your machine unless your firm allows
+[sharing with other firms](#share-with-other-firms), which is off until then, and a person sends it. It runs on one x86-64 machine with Docker, for one team. It is the place to keep, weigh and report what your people collect. [Know before you rely on it](#know-before-you-rely-on-it) lists its limits.
 
 ## Get evidence in
 
@@ -174,6 +178,32 @@ is off until you ask for it.
 
 Every report carries its label, its review, the hash of the version it came from and the register of its evidence. A custom one also prints that it is a selection, and what was left out.
 
+## Share with other firms
+
+Several teams often know pieces of the same actor. Each keeps its own Correl8, and connects directly to those it trusts: no server in the middle, no shared database.
+
+**It is off until your firm allows it.** Only the master administrator turns it on, with a fresh code, and then a new connection still starts with nothing allowed to leave. After that,
+each profile is sent by a person, who sees the list of entries before it goes.
+
+![Three firms side by side on one actor: what we have, what each of the others has, and what to decide](docs/images/sharing.webp)
+
+What another firm shares never touches your profiles. It is put beside them, one column for each firm, and what looks like a profile of yours is flagged. Add an entry, deny it with a reason,
+offer your own, and see what they made of it. **If they say that your profile is not adequate, you read why and keep yours.** They are told, and nothing of yours changes. The database
+refuses it, not only the code.
+
+| What keeps it safe | |
+|---|---|
+| Access | An invitation with a token, and apart from it a shared secret that is never sent. Every call is sealed with a key made from that secret, on top of HTTPS |
+| Who it is | Two people compare a key fingerprint before anything flows. Each statement is signed, numbered and kept with its hash |
+| What never leaves | TLP:AMBER+STRICT and TLP:RED, behaviour, ideology, attribution and identity, the evidence itself, notes, and the names of your people |
+| What you take in | It comes without a grade and rests on a text that says who told you. What began with one firm is one source, whoever passed it on |
+
+| The API access console | What leaves, before it does |
+|---|---|
+| ![Connections to other firms, with state, limit and key](docs/images/partners.webp) | ![The preview of a share, entry by entry](docs/images/sharing-send.webp) |
+
+A firm that nobody can reach from outside can still take part: it joins, and calls the others. [docs/design/partners.md](docs/design/partners.md) has the whole design and what was decided against.
+
 ## On a phone, and the rest
 
 | Overview | Branding | Chat | Queue |
@@ -212,7 +242,7 @@ computer, with no Correl8 needed. Administrators are alerted to what matters: a 
 - **What you may not open does not exist.** No name, count or error gives a closed profile away.
 - **Encrypted at rest,** each file under its own key, and the server refuses to start with the wrong one. Sign-in always takes a second factor.
 
-Version 0.2 has not been audited by anybody outside the project. [SECURITY.md](SECURITY.md) says what is known and how to report a problem.
+Version 0.3 has not been audited by anybody outside the project. [SECURITY.md](SECURITY.md) says what is known and how to report a problem.
 
 ## Run it
 
@@ -232,7 +262,7 @@ sudo usermod -aG docker $USER      # then close the terminal and open a new one
 Take the newest version from the [Releases page](https://github.com/dboudreau00/Correl8/releases) and put its number in the first line:
 
 ```sh
-V=0.2.0
+V=0.3.0
 curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/correl8-$V.tar.gz
 curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/SHA256SUMS
 sha256sum -c SHA256SUMS && tar xzf correl8-$V.tar.gz && cd correl8 && ./install.sh

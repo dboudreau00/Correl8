@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
-from correl8 import access, accounts, audit, ledger, outside, store
+from correl8 import access, accounts, audit, ledger, outside, partners, store
 from correl8.accounts import User
 from correl8.db import Conn, transaction
 from correl8.errors import Refused, invalid
@@ -271,7 +271,8 @@ class Guard:
             return await self.app(scope, receive, send)
         path, started, seen, over, came = scope["path"], False, 0, False, None
         uploading = path.endswith("/items/upload")
-        limit = self.max_upload + 1024 * 1024 if uploading else min(SMALL, 64 * 1024) if path == _SIGN_IN else SMALL
+        from_partner = path.startswith(partners.PREFIX + "/")
+        limit = self.max_upload + 1024 * 1024 if uploading else min(SMALL, 64 * 1024) if path == _SIGN_IN else partners.LIMIT if from_partner else SMALL
         #: What was read of the body, to read it again on a second run. An upload is not kept, and not run twice.
         kept, again = [], []
 
@@ -311,7 +312,10 @@ class Guard:
             else:
                 if path.startswith("/api/"):
                     came = _begin(scope)
-                if path.startswith("/api/") and scope["method"] not in SAFE and path != _SIGN_IN:
+                if from_partner:                # the token decides before the body is read, as the session does for a person
+                    from correl8.api import partner_gate
+                    await run_in_threadpool(partner_gate.first, Request(scope))
+                elif path.startswith("/api/") and scope["method"] not in SAFE and path != _SIGN_IN:
                     scope["correl8.user"] = await run_in_threadpool(_who, Request(scope))
                 with outside.watching() as done_outside:
                     try:

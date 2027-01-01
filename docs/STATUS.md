@@ -12,6 +12,8 @@ Read `docs/PROJECT-MAP.md` for the product, then `web/contract/types.ts` and `we
 investigator, and tried to lose evidence and to find holes in the audit log. Issues 1 to 11 hold what they found, and `docs/design/` holds one note for each
 package built in answer: `backup`, `evidence`, `audit`, `money`, `ease`. Three verifiers then repeated every finding on the merged build.
 
+**Version 0.3.0** added sharing between firms, off until a firm allows it (`docs/design/partners.md`). It was tried with three installations over HTTPS.
+
 **Checked:** the test suite, on a real Postgres 16 and a real MinIO with object lock; the "done when" of each phase; the compose stack, driven over HTTP by CI at every change; the portal, in
 Chromium, on its mock and on the real server. Two rounds of review tried to break it, and what they found is closed, each with a test.
 
@@ -55,6 +57,10 @@ Optional: `CORREL8_KEK_ID`, `CORREL8_KEK_RETIRED`, `CORREL8_S3_SECURE`, `CORREL8
 6. Counsel on profiling a named person, and on who may receive a report that names one (`docs/PROJECT-MAP.md`, section 16).
 
 ## Decisions already made
+
+- **Sharing with other firms** (migration `0027`, `docs/design/partners.md`). Off until the master administrator allows it, and then nothing may leave for a
+  partner until an administrator says what. What a partner sends never changes a profile: every transaction that serves one runs with `correl8.partner` set, and
+  triggers refuse. Firms connect in pairs, with no server in the middle. `/api/partner/v1/` is the one address without a session, and `capture.post` the one way out.
 
 - **The master administrator** (migration `0023`, `docs/design/audit.md`). A flag on an administrator's account, set by `correl8 create-user --master`
   or `correl8 master --email ... [--remove]` with the owner's database password (with Docker: `docker compose run --rm migrate correl8 master ...`).

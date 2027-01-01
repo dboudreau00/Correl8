@@ -113,8 +113,9 @@ def rotate_keys(owner_url: str | None = None) -> dict:
                     secrets.append(u["email"])
                     continue
                 conn.execute("UPDATE app_user SET totp_secret = %s WHERE id = %s", (accounts._seal_totp(opened), u["id"]))
-            from correl8 import signing
+            from correl8 import partners, signing
             signing.rewrap(conn)            # the key that signs packs and exports, if one was made
+            partners.rewrap(conn)           # and what is shared with each firm this one is connected to
             keys.note_active(conn)
             ledger.record(conn, ledger.SYSTEM, "KEYS_ROTATED", to_key=active, files_moved=moved, files_left=len(files), secrets_left=len(secrets))
         # The password of a dump that still waits to be read is under the key of the day it was given.

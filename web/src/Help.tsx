@@ -76,6 +76,10 @@ const words: [string, Slot, string?][] = [
   ['Working copy', 'Made from unfinished work. Every page carries a watermark.'],
   ['Superseded', 'A report whose evidence has changed since. It can still be read, and says so.'],
   ['Custody log', 'Who added, opened, judged, sealed or exported an item, and when. It cannot be edited.'],
+  [
+    'Firm',
+    'Another team with its own Correl8. What it sends waits under Sharing and changes nothing until you add it. Your copy stays yours.',
+  ],
   ['Clearance', 'The highest label a person may open. What lies above it is not shown to them at all.'],
   [
     'Restricted section',

@@ -56,6 +56,7 @@ import { AlertLink, LedgerNotice } from './Audit'
 import { Password, Theme } from './Account'
 import { FirstSteps, useFirstSteps, useLanding } from './FirstSteps'
 import { Help } from './Help'
+import { SharedPage, Sharing } from './Sharing'
 // A file that misses its place must never take the page away. What can take it says so after this.
 for (const name of ['dragover', 'drop'] as const)
   window.addEventListener(
@@ -866,6 +867,7 @@ function Frame() {
       {navlink('Events')}
       {navlink('Evidence', me.counts.possibles)}
       {navlink('Reports', me.counts.reviews)}
+      {(me.sharing || admin) && navlink('Sharing', me.counts.sharing)}
       <hr />
       {admin && navlink('Users')}
       {reviewer && navlink('Activity')}
@@ -1011,6 +1013,8 @@ function Frame() {
           <Route path="/events/:id" element={<EventPage />} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/versions/:id" element={<Review />} />
+          <Route path="/sharing" element={<Sharing />} />
+          <Route path="/sharing/:id" element={<SharedPage />} />
           <Route path="/imports/:id" element={<ImportPage />} />
           <Route path="/compare" element={<ComparePage />} />
           {admin && <Route path="/users" element={<Users />} />}
