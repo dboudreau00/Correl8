@@ -1,0 +1,1449 @@
+import { evaluate, levels } from './grading.ts'
+import type { Plugin, Connect } from 'vite'
+import type * as T from '../contract/types'
+import {
+  kindOf,
+  users,
+  meta,
+  alerts,
+  pages,
+  events,
+  person,
+  ref,
+  time,
+  id,
+  account,
+  profile,
+  item,
+  details,
+  day,
+  ledger,
+  claim,
+  version,
+  tie,
+} from './fixtures.ts'
+import { comparison, style, calibration } from './style.ts'
+
+const downloads = new Map<string, string>()
+const seedProfile = pages.find((a) => a.profile.display_name === 'bit_forge')!
+const oldReport: T.ReportRow = {
+  id: id(),
+  profile: ref(seedProfile.profile),
+  version: 1,
+  type: 'ACTOR',
+  sections: ['OVERVIEW'],
+  classification: 'AMBER',
+  sha256: 'demo-sha256-report',
+  size: 32,
+  filename: 'forge-v1.txt',
+  locked_until: day(340),
+  superseded_at: time(-1),
+  superseded_reason: 'Role lowered after a source was ruled out.',
+  created_by: person(users[0]),
+  created_at: time(-25),
+}
+seedProfile.reports.push(oldReport)
+downloads.set(oldReport.id, 'Demo snapshot · superseded')
+function publicVersion(v: T.Version): T.Version {
+  const {
+    id,
+    profile,
+    number,
+    purpose,
+    state,
+    names_person,
+    author,
+    created_at,
+    policy_version,
+    content_sha256,
+    classification,
+    overrides,
+    reviews,
+    review,
+  } = v
+  return {
+    id,
+    profile,
+    number,
+    purpose,
+    state,
+    names_person,
+    author,
+    created_at,
+    policy_version,
+    content_sha256,
+    classification,
+    overrides,
+    reviews,
+    review,
+  }
+}
+function gates(a: T.ProfilePage, purpose: string) {
+  return purpose === 'ATTRIBUTION'
+    ? [
+        ...a.gates.filter((g) => !['behaviour', 'ideology'].includes(g.key)),
+        {
+          key: 'hypotheses',
+          label: meta.labels.gate.hypotheses,
+          tab: 'attribution',
+          requirement: 'required',
+          can_override: false,
+          ok: a.attribution.hypotheses.length >= 2,
+          detail: 'Test at least two, and keep the rejected ones.',
+        } satisfies T.Gate,
+      ]
+    : a.gates
+}
+const batches = new Map<string, T.ImportBatch>()
+const access = new Map<string, (T.PersonRef & { can_write: boolean })[]>()
+const recovery = ['DEMO-RECOVERY', 'DEMO-SECOND']
+function credentials(id: string): T.NewCredentials {
+  return {
+    id,
+    password: 'DEMO ONLY',
+    otpauth: 'DEMO ONLY',
+    qr_svg:
+      '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" fill="white"/><text x="10" y="60">Demo QR</text></svg>',
+    recovery_codes: recovery,
+  }
+}
+const settings: T.Settings = {
+  policy: {
+    version: '1.2',
+    activated_at: time(-10),
+    text: 'possible_days: 90\nsealed_days: 365\nminimum_words: 1000',
+  },
+  declarations: (
+    [
+      { key: 'PROHIBITED_CONTENT_POLICY', label: 'Prohibited content policy' },
+      { key: 'RESPONSIBLE_PERSON', label: 'Responsible person' },
+      { key: 'LAWFUL_BASIS', label: 'Lawful basis' },
+    ] as const
+  ).map((d) => ({
+    ...d,
+    help: 'Record the approved ' + d.label.toLowerCase() + '.',
+    value: 'Demo declaration',
+    by: person(users[0]),
+    at: time(-20),
+  })),
+  health: [
+    { key: 'jobs', label: 'Processing queue', ok: true, detail: 'No delayed jobs' },
+    { key: 'storage', label: 'Evidence storage', ok: true, detail: 'Available' },
+  ],
+  calibrations: [calibration],
+  sessions: [
+    { id: id(), created_at: time(), last_seen_at: time(), current: true },
+    { id: id(), created_at: time(-3), last_seen_at: time(-2), current: false },
+  ],
+}
+const sessions = new Map<string, T.User>()
+const d0 = (i: T.ItemCard) => details.get(i.id)!
+const views: T.SavedView[] = []
+const active = (i: T.ItemCard) => i.state === 'POSSIBLE' && !i.purged_at
+const expiring = (i: T.ItemCard) => active(i) && !!i.retention_until && i.retention_until <= time(14)
+const has = (s: string, q: string) => s.toLowerCase().includes(q.toLowerCase())
+const bare = (v: string) => v.toLowerCase().replace(/^@/, '')
+// As the server does: what has a known shape, and bare words only when a profile already holds them.
+function identifiers(text: string): T.IdentifierHit[] {
+  const held = pages.flatMap((p) => p.accounts)
+  return [...new Set(text.split(/[\s,;]+/))].filter(Boolean).flatMap((v) => {
+    const known = text.includes('\n') ? held.find((a) => bare(a.value) === bare(v)) : undefined,
+      type = kindOf(v) ?? known?.type
+    if (!type) return []
+    const a = account(known?.value ?? v, type)
+    return {
+      type,
+      type_label: a.type_label,
+      value: v,
+      norm: a.norm,
+      strong: a.strong,
+      profiles: pages.filter((p) => p.accounts.some((x) => x.norm === a.norm)).map((p) => ref(p.profile)),
+      items: 0,
+    }
+  })
+}
+function update(a: T.ProfilePage) {
+  const p = a.profile
+  p.possibles = a.items.filter(active).length
+  if (p.kind === 'GROUP')
+    p.member_count = a.relationships.filter((t) => t.type === 'MEMBER_OF' && !t.suggested).length
+  const missing = a.claims.filter((c) => !c.confidence).length
+  function gate(
+    key: string,
+    tab: T.ProfileTab,
+    ok: boolean,
+    detail: string,
+    can_override = true,
+    section?: T.Assessment['section'],
+  ): T.Gate {
+    return {
+      key,
+      label: meta.labels.gate[key],
+      tab,
+      ok: ok || a.assessments.some((s) => s.section === section && !!s.reason),
+      detail,
+      requirement: section ? 'or_reason' : 'required',
+      can_override,
+    }
+  }
+  a.gates = [
+    gate(
+      'exhibits_verified',
+      'evidence',
+      !a.items.some((i) => i.integrity_failed),
+      '1 stored file no longer matching the hash taken on arrival.',
+      false,
+    ),
+    gate(
+      'primary_identifier',
+      'accounts',
+      !!a.accounts.length,
+      'Add at least one account or identifier.',
+      false,
+    ),
+    gate(
+      'accounts_reviewed',
+      'accounts',
+      !!p.accounts_reviewed_at,
+      'Look through the accounts and aliases, then mark them reviewed.',
+      false,
+    ),
+    gate(
+      'claims_graded',
+      'overview',
+      !missing,
+      missing + (missing === 1 ? ' claim' : ' claims') + ' still to grade.',
+      false,
+    ),
+    gate(
+      'sealed_exhibit',
+      'evidence',
+      a.items.some((i) => i.state === 'SEALED'),
+      'No claim rests on sealed evidence. Seal at least one supporting item.',
+    ),
+    gate(
+      'groups',
+      'groups',
+      a.relationships.some((r) => !r.suggested),
+      'No group or associate is recorded. Add it, or say why it was not assessed.',
+      true,
+      'GROUPS',
+    ),
+    gate(
+      'typing_signature',
+      'writing',
+      style(a).sources.words >= 1000,
+      'The typing signature has not been run. Add it, or say why it was not assessed.',
+      true,
+      'STYLE',
+    ),
+    gate(
+      'behaviour',
+      'behaviour',
+      !!a.behaviour?.length,
+      'No behaviour is recorded. Add it, or say why it was not assessed.',
+      true,
+      'BEHAVIOUR',
+    ),
+    gate(
+      'ideology',
+      'ideology',
+      !!a.ideology?.motivations.length,
+      'No motivation is recorded. Add it, or say why it was not assessed.',
+      true,
+      'IDEOLOGY',
+    ),
+    gate(
+      'reviewed',
+      'reports',
+      p.work_state === 'COMPLETE',
+      'After you submit it, somebody else has to approve the version.',
+      false,
+    ),
+  ]
+  p.completeness = Math.round((100 * a.gates.filter((g) => g.ok).length) / a.gates.length)
+}
+for (const a of pages) {
+  if (!a.versions.length) continue
+  update(a)
+  for (const snapshot of a.versions as T.VersionDetail[]) {
+    snapshot.gates = structuredClone(a.gates)
+    snapshot.overrides = snapshot.gates
+      .filter((g) => !g.ok && g.can_override)
+      .map((g) => ({
+        gate: g.key,
+        label: g.label,
+        reason: 'No additional material available for this version.',
+        by: snapshot.author,
+      }))
+  }
+}
+function visible(a: T.ProfilePage, u: T.User): T.ProfilePage {
+  const write = u.role !== 'VIEWER'
+  return {
+    ...a,
+    versions: a.versions.map(publicVersion),
+    profile: {
+      ...a.profile,
+      can_write: write,
+      can_manage: u.role === 'ADMIN' || (write && a.profile.owner.id === u.id),
+    },
+    behaviour: u.sections.includes('BEHAVIOUR') ? a.behaviour : null,
+    ideology: u.sections.includes('IDEOLOGY') ? a.ideology : null,
+    attribution: { ...a.attribution, identity_locked: !u.sections.includes('IDENTITY') },
+    claims: a.claims.filter(
+      (c) =>
+        !['BEHAVIOUR', 'IDENTITY', 'IDEOLOGY'].includes(c.section) ||
+        u.sections.some((s) => s === c.section),
+    ),
+  }
+}
+const handler: Connect.NextHandleFunction = async (req, res, next) => {
+  if (!req.url?.startsWith('/api/v1/')) return next()
+  const url = new URL(req.url, 'http://localhost'),
+    path = url.pathname.slice(8),
+    [area, key, sub] = path.split('/'),
+    q = Object.fromEntries(url.searchParams),
+    method = req.method,
+    post = method === 'POST',
+    get = method === 'GET'
+  const send = (data?: unknown, status = data === undefined ? 204 : 200) => {
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+    res.end(JSON.stringify(data))
+  }
+  const fail = (
+    message: string,
+    status = 400,
+    code: T.ApiError['error']['code'] = 'invalid',
+    reasons: string[] = [],
+    similar?: T.ProfileCard[],
+  ) => send({ error: { message, reasons, code, similar } } satisfies T.ApiError, status)
+  const absent = (what = 'That record') =>
+    fail(what + ' does not exist, or you cannot open it.', 404, 'not_found')
+  try {
+    const token = req.headers.cookie?.match(/(?:^|; )__Host-c8=([^;]+)/)?.[1] ?? ''
+    let u = sessions.get(token)
+    const chunks: Buffer[] = []
+    for await (const chunk of req) chunks.push(chunk)
+    const raw = Buffer.concat(chunks),
+      ct = req.headers['content-type'] ?? ''
+    const b = ct.startsWith('multipart')
+      ? Object.fromEntries(await new Response(raw, { headers: { 'Content-Type': ct } }).formData())
+      : raw.length
+        ? JSON.parse(raw.toString())
+        : {}
+    // The server refuses an empty string where a date, an id or a code belongs, and so does this.
+    for (const [k, v] of Object.entries(ct.startsWith('multipart') ? {} : b))
+      if (
+        v === '' &&
+        /(_id|_on|_from|_to|_seen|_at|^due|^until|^type|^kind|^role|^stance|^classification)$/.test(k) &&
+        !(k === 'role' && area === 'relationships')
+      )
+        return fail('Some of that was missing or not in the right form.', 400, 'invalid', [
+          k + ': is empty',
+        ])
+    if (path === 'auth/sign-in' && post) {
+      const row = users.find((x) => x.email === b.email && x.is_active)
+      if (!row || !b.password || !(/^\d{6}$/.test(b.code) || b.code === 'DEMO-RECOVERY'))
+        return fail('Sign-in failed. Check your details.', 401, 'unauthenticated')
+      u = {
+        ...row,
+        must_change_password: b.email === 'change@example.test',
+        fresh: !b.email.startsWith('intake'),
+      }
+      const t = id()
+      sessions.set(t, u)
+      res.setHeader('Set-Cookie', [
+        '__Host-c8=' + t + '; Path=/; Secure; SameSite=Strict; HttpOnly',
+        '__Host-c8-csrf=' + t.slice(0, 8) + '; Path=/; Secure; SameSite=Strict',
+      ])
+    }
+    if (!u) return fail('Sign in to continue.', 401, 'unauthenticated')
+    const user = u
+    const admin = user.role === 'ADMIN',
+      write = user.role !== 'VIEWER',
+      reviewer = admin || user.role === 'REVIEWER'
+    if (!get && token && path !== 'auth/sign-in' && req.headers['x-csrf-token'] !== token.slice(0, 8))
+      return fail('Refresh and try again.', 403, 'refused')
+    if (path === 'auth/sign-out') {
+      sessions.delete(token)
+      return send()
+    }
+    if (path === 'auth/password') {
+      user.must_change_password = false
+      return send()
+    }
+    if (path === 'auth/confirm') {
+      if (!/^\d{6}$/.test(b.code) || b.code === '000000') return fail('Check the code.', 403, 'bad_code')
+      user.fresh = true
+      return send()
+    }
+    if (!write && !get && !['auth', 'alerts', 'search', 'views'].includes(area)) return absent()
+    if ((area === 'users' && !admin) || (area === 'ledger' && !reviewer)) return absent()
+    if (
+      !get &&
+      !user.fresh &&
+      /^(users|settings|auth\/recovery|items\/purge|merges)|\/(review|merge)$/.test(path)
+    )
+      return fail('Enter a fresh code.', 403, 'confirm')
+    pages.forEach(update)
+    const items = pages.flatMap((a) => a.items.map((i) => ({ ...i, profile: ref(a.profile) })))
+    const possible = items.filter(active).sort((a, b) => a.created_at.localeCompare(b.created_at)),
+      due = possible.filter(expiring)
+    const tasks = pages.flatMap((a) => a.tasks).filter((t) => !t.done_at && t.assignee?.id === user.id)
+    const versions = pages.flatMap((a) => a.versions) as T.VersionDetail[]
+    const reviews = versions.filter((v) => reviewer && v.state === 'IN_REVIEW' && v.author.id !== user.id)
+    if (['auth/sign-in', 'auth/me'].includes(path))
+      return send({
+        user,
+        counts: {
+          alerts: alerts.filter((a) => !a.read).length,
+          possibles: possible.length,
+          reviews: reviews.length,
+          tasks: tasks.length,
+        },
+      } satisfies T.Me)
+    if (user.must_change_password) return fail('Choose a new password', 403, 'password_change')
+    const accepted =
+      meta.files_accepted &&
+      (user.email !== 'intake@example.test' || settings.declarations.some((d) => d.by?.id === user.id))
+    if (path === 'meta') return send({ ...meta, files_accepted: accepted })
+    const cards = pages.map((a) => a.profile)
+    if (path === 'people') return send(users.map(person))
+    if (path === 'home')
+      return send({
+        tasks,
+        reviews: reviews.map(publicVersion),
+        reopened: cards.filter((c) => c.work_state === 'REOPENED'),
+        recent: cards.slice(0, 5),
+        possibles: { total: possible.length, oldest: possible.slice(0, 4) },
+        expiring: { total: due.length, rows: due },
+        events: events.slice(0, 3),
+        totals: { actors: 0, groups: 0, sealed: 0, reports: 0 },
+      } satisfies T.Home)
+    const page = <X>(rows: X[]) => {
+      const start = Number(q.offset) || 0
+      return send({
+        rows: rows.slice(start, start + Math.min(200, Number(q.limit) || 50)),
+        total: rows.length,
+      })
+    }
+    const term = q.q || ''
+    const matches = cards.filter((p) =>
+      has(
+        [
+          p.display_name,
+          ...p.aliases,
+          ...pages.find((a) => a.profile === p)!.accounts.map((a) => a.value),
+        ].join(' '),
+        term,
+      ),
+    )
+    const foundEvents = events.filter((e) => has(e.title + ' ' + e.summary, term))
+    const foundItems = items.filter((i) => has(i.title + ' ' + i.excerpt, term))
+    if (path === 'search/identifiers') return send(identifiers(b.text))
+    if (path === 'search')
+      return send({
+        profiles: matches
+          .slice(0, 5)
+          .map((p) => ({ ...p, match: has(p.display_name, term) ? 'Name' : 'Alias or identifier' })),
+        events: foundEvents.slice(0, 5),
+        items: foundItems.slice(0, 5),
+        identifiers: identifiers(term),
+        totals: {
+          actors: matches.filter((p) => p.kind === 'INDIVIDUAL').length,
+          groups: matches.filter((p) => p.kind === 'GROUP').length,
+          events: foundEvents.length,
+          items: foundItems.length,
+        },
+      } satisfies T.SearchHits)
+    if (path === 'alerts') return page(alerts)
+    if (path === 'alerts/read') {
+      alerts.filter((a) => b.all || b.ids.includes(a.id)).forEach((a) => (a.read = true))
+      return send()
+    }
+    if (area === 'views') {
+      if (get) return send(views)
+      if (post) {
+        const v = { ...b, id: id(), mine: true }
+        views.push(v)
+        return send(v)
+      }
+      views.splice(
+        views.findIndex((v) => v.id === key),
+        1,
+      )
+      return send()
+    }
+    const a = pages.find((p) => p.profile.id === key)
+    if (a && area === 'profiles' && !sub && get) return send(visible(a, user))
+    if (path === 'profiles/similar')
+      return send(
+        cards
+          .filter((p) => p.kind === q.kind && !p.merged_into && has(p.display_name, q.name))
+          .slice(0, 20),
+      )
+    if ((area === 'profiles' || area === 'profiles.csv') && !key && get) {
+      const asc = q.sort?.startsWith('-') ? -1 : 1,
+        field = q.sort?.replace('-', '') || 'updated',
+        grade = Object.keys(meta.labels.confidence)
+      function sortVal(p: T.ProfileCard) {
+        return field === 'name'
+          ? p.display_name
+          : field === 'last_seen'
+            ? p.last_seen || ''
+            : field === 'completeness'
+              ? String(p.completeness).padStart(3, '0')
+              : p.updated_at
+      }
+      const rows = matches
+        .filter((p) => {
+          const page = pages.find((x) => x.profile === p)!
+          return (
+            (!q.kind || p.kind === q.kind) &&
+            (!q.status || p.status === q.status) &&
+            (!q.work_state || p.work_state === q.work_state) &&
+            (!q.owner || p.owner.id === q.owner) &&
+            (!q.role || has(p.roles.join(), q.role)) &&
+            (!q.tag || has(p.tags.join(), q.tag)) &&
+            (!q.language || has(p.languages.join(), q.language)) &&
+            (!q.group || p.groups.some((g) => g.id === q.group)) &&
+            (!q.confidence || grade.indexOf(p.attribution || '') >= grade.indexOf(q.confidence)) &&
+            (!q.min_completeness || p.completeness >= Number(q.min_completeness)) &&
+            (!q.active_since || (p.last_seen || '') >= q.active_since) &&
+            (!q.platform || page.accounts.some((a) => has(a.platform, q.platform))) &&
+            (!q.motivation || page.ideology?.motivations.some((m) => m.value === q.motivation))
+          )
+        })
+        .sort((x, y) => asc * sortVal(x).localeCompare(sortVal(y)))
+      if (area === 'profiles.csv') {
+        res.writeHead(200, {
+          'Content-Type': 'text/csv',
+          'Content-Disposition': 'attachment; filename=profiles.csv',
+        })
+        res.end(
+          [
+            'Name,Status,Owner',
+            ...rows.map((p) =>
+              [p.display_name, p.status, p.owner.name]
+                .map((v) => '"' + (/^[=+@-]/.test(v) ? "'" : '') + v.replaceAll('"', '""') + '"')
+                .join(','),
+            ),
+          ].join('\r\n'),
+        )
+        return
+      }
+      return page(rows)
+    }
+    if (path === 'profiles' && post) {
+      const similar = cards.filter(
+        (p) => p.kind === b.kind && p.display_name.toLowerCase() === b.display_name.toLowerCase(),
+      )
+      if (similar.length && !b.force)
+        return fail('This profile may already exist.', 409, 'duplicate', [], similar)
+      if (b.subject_basis.trim().length < 10) return fail('Give a reason of at least 10 characters.')
+      const next = profile(b.display_name, b.kind, b.aliases)
+      Object.assign(next.profile, {
+        classification: b.classification,
+        subject_basis: b.subject_basis,
+        owner: person(user),
+        created_by: person(user),
+      })
+      if (b.identifiers.some((x: T.Account) => !meta.identifier_types.some((t) => t.key === x.type)))
+        return fail('That is not a type of identifier Correl8 knows.')
+      next.accounts = b.identifiers.map((x: T.Account) => account(x.value, x.type))
+      pages.unshift(next)
+      return send({ id: next.profile.id })
+    }
+    if (a && area === 'profiles') {
+      const p = a.profile
+      if (!sub && method === 'PATCH') {
+        Object.assign(p, b)
+        if (b.owner_id) p.owner = person(users.find((u) => u.id === b.owner_id)!)
+        return send()
+      }
+      if (sub === 'history') return page(ledger.filter((l) => l.profile?.id === key))
+      if (sub === 'timeline') {
+        const rows: T.TimelineEntry[] = [
+          ...a.items.map((i): T.TimelineEntry => ({
+            at: i.created_at,
+            precision: 'time',
+            kind: 'EVIDENCE',
+            title: i.title,
+            detail: i.excerpt,
+            confidence: i.relevance,
+            suggested: false,
+            ref: { type: 'item', id: i.id },
+          })),
+          ...events
+            .filter((e) => e.participants.some((x) => x.profile?.id === key))
+            .map((e): T.TimelineEntry => ({
+              at: e.starts_on,
+              precision: 'day',
+              kind: 'EVENT',
+              title: e.title,
+              detail: e.summary,
+              confidence: e.confidence,
+              suggested: false,
+              ref: { type: 'event', id: e.id },
+            })),
+        ]
+        return send(rows.sort((a, b) => b.at.localeCompare(a.at)))
+      }
+      const part = path.split('/')[3]
+      if (sub === 'assessments') {
+        if (!['GROUPS', 'STYLE', 'BEHAVIOUR', 'IDEOLOGY'].includes(part))
+          return fail('Only groups, typing signature, behaviour and ideology are answered this way.')
+        const entry = { section: part, ...b, by: person(user), at: time() }
+        a.assessments = [...a.assessments.filter((s) => s.section !== part), entry]
+        return send(entry)
+      }
+      if (sub === 'accounts') {
+        if (part === 'reviewed') {
+          p.accounts_reviewed_at = time()
+          return send()
+        }
+        if (!meta.identifier_types.some((t) => t.key === b.type))
+          return fail('That is not a type of identifier Correl8 knows.')
+        const entry = { ...account(b.value, b.type), ...b }
+        a.accounts.push(entry)
+        p.accounts_reviewed_at = null
+        return send(entry)
+      }
+      if (sub === 'aliases') {
+        const entry = { id: id(), value: b.value, note: b.note || '' }
+        a.aliases.push(entry)
+        p.aliases = a.aliases.slice(0, 5).map((x) => x.value)
+        p.alias_count = a.aliases.length
+        p.accounts_reviewed_at = null
+        return send(entry)
+      }
+      if (sub === 'access') {
+        const people = access.get(p.id) ?? []
+        if (get) return send({ people })
+        access.set(
+          p.id,
+          b.people.map((x: { user_id: string; can_write: boolean }) => ({
+            ...person(users.find((u) => u.id === x.user_id)!),
+            can_write: x.can_write,
+          })),
+        )
+        return send({ people: access.get(p.id) })
+      }
+      if (sub === 'notes') {
+        const note = { ...b, id: id(), by: person(user), at: time() }
+        a.notes.unshift(note)
+        return send(note)
+      }
+      if (sub === 'tasks') {
+        const t = {
+          ...b,
+          id: id(),
+          profile: ref(p),
+          due: b.due ?? null,
+          assignee: b.assignee_id ? person(users.find((u) => u.id === b.assignee_id)!) : null,
+          done_at: null,
+        }
+        a.tasks.push(t)
+        return send(t)
+      }
+      if (sub === 'items' && post) {
+        if (!accepted && b.file)
+          return fail('An administrator must complete the declarations.', 451, 'declaration_needed')
+        const name = b.title || b.file?.name || 'Link'
+        if (b.file && a.items.some((i) => i.title === name))
+          return fail('Already on this profile.', 409, 'conflict')
+        const i = item(
+          a,
+          name,
+          b.kind || (b.url ? 'LINK' : 'TEXT'),
+          b.body || b.note || b.description || '',
+        )
+        d0(i).written_by_subject = !!b.written_by_subject
+        i.source_url = b.url || null
+        i.created_by = person(user)
+        const d = details.get(i.id)!
+        d.provenance_class = b.provenance_class || null
+        d.authority = b.authority || null
+        if (b.file) {
+          d.size = b.file.size
+          i.processing = 'PENDING'
+          setTimeout(() => {
+            i.processing = 'DONE'
+            i.processing_note = 'Reading complete.'
+          }, 1400)
+        }
+        return send(i)
+      }
+    }
+    if (area === 'tasks') {
+      const t = pages.flatMap((a) => a.tasks).find((t) => t.id === key)
+      if (!t) return absent()
+      t.done_at = b.done ? time() : null
+      return send(t)
+    }
+    if (area === 'items' && key && details.has(key)) {
+      const d = details.get(key)!,
+        owner = pages.find((a) => a.profile.id === d.profile_id)!,
+        i = owner.items.find((i) => i.id === key)!
+      if (get && !sub) {
+        d.used_by = visible(owner, user).claims.flatMap((c) =>
+          c.items
+            .filter((it) => it.id === key)
+            .map((it) => ({ claim_id: c.id, label: c.label, section: c.section, role: it.role })),
+        )
+        d.found = identifiers(i.excerpt).map((h) => ({
+          ...h,
+          on_profile: h.profiles.some((p) => p.id === i.profile_id),
+          also_on: h.profiles,
+        }))
+        return send({ ...d, ...i, can_write: write })
+      }
+      if (i.purged_at) return fail('It was deleted before.', 409, 'conflict')
+      if (sub === 'verify') return send({ matches: !i.integrity_failed })
+      if (sub === 'retention') {
+        i.retention_until = b.until
+        return send(i)
+      }
+      if (sub === 'download') {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+        res.end(d.text || 'Demo original')
+        return
+      }
+      if (sub === 'image') {
+        res.writeHead(200, { 'Content-Type': 'image/svg+xml' })
+        res.end(
+          '<svg viewBox="0 0 320 180" xmlns="http://www.w3.org/2000/svg"><rect width="320" height="180" fill="#999"/><rect x="50" y="24" width="220" height="132" fill="#333"/><text x="76" y="96" fill="white">Demo image · 02</text></svg>',
+        )
+        return
+      }
+      if (sub === 'messages')
+        return page(
+          ['Meet at noon.', 'Confirmed.', 'Wait for the roster.']
+            .map((body, n) => ({
+              body,
+              seq: n,
+              speaker_key: String(n % 2),
+              speaker: d.chat!.speakers[n % 2].name,
+              at: time(n - 4),
+              reply_to: null,
+              incidental: false,
+            }))
+            .filter((m) => !q.speaker || q.speaker === m.speaker_key),
+        )
+      if (sub === 'speakers') {
+        const speaker = d.chat!.speakers.find((s) => s.key === b.key)!
+        speaker.incidental = b.incidental
+        speaker.profile = b.profile_id ? ref(cards.find((c) => c.id === b.profile_id)!) : null
+        return send(speaker)
+      }
+      if (sub === 'search-again') {
+        i.processing = 'PENDING'
+        setTimeout(() => (i.processing = 'DONE'), 1300)
+        return send()
+      }
+      if (!sub && method === 'PATCH') {
+        const { description, written_by_subject, ...rest } = b
+        if (i.state === 'SEALED' && Object.keys(b).some((k) => k !== 'pinned'))
+          return fail('Sealed evidence cannot be changed. It can still be pinned.', 409, 'conflict')
+        Object.assign(i, rest)
+        Object.assign(d, {
+          ...(description !== undefined && { description }),
+          ...(written_by_subject !== undefined && { written_by_subject }),
+        })
+        return send(i)
+      }
+      if (sub === 'state' || sub === 'seal') {
+        if (i.state === 'SEALED' && b.state !== 'RULED_OUT')
+          return fail(
+            'Sealed evidence cannot go back to possible. Rule it out if it does not concern this actor.',
+            409,
+            'conflict',
+          )
+        if (!b.reason?.trim()) return fail('Give a reason.')
+        i.state = sub === 'seal' ? 'SEALED' : b.state
+        i.relevance = b.relevance || null
+        i.relevance_reason = b.reason
+        i.retention_until = i.state === 'LINKED' || i.state === 'SEALED' ? null : time(90)
+        if (sub === 'seal') {
+          i.sealed_at = time()
+          d.locked_until = day(365)
+          d.sealed_by = person(user)
+        }
+        d.custody.unshift({
+          ...ledger[0],
+          seq: ledger.length + 1,
+          at: time(),
+          label: meta.labels.state[i.state],
+          actor: user.name,
+        })
+        const lowered: string[] = []
+        for (const c of owner.claims) {
+          const source = c.items.find((s) => s.id === key)
+          if (source) {
+            source.state = i.state
+            if (evaluate(owner, c)) lowered.push(c.label)
+          }
+        }
+        return send(sub === 'seal' ? i : { item: i, lowered })
+      }
+    }
+    if (path === 'items')
+      return page(
+        foundItems
+          .filter(
+            (i) =>
+              (!q.state || i.state === q.state) &&
+              (!q.kind || i.kind === q.kind) &&
+              (!q.profile_id || i.profile_id === q.profile_id) &&
+              (!q.expiring || expiring(i)) &&
+              (q.state !== 'POSSIBLE' || !i.purged_at),
+          )
+          .sort((x, y) => x.created_at.localeCompare(y.created_at)),
+      )
+    if (a && sub === 'claims' && post) {
+      const c = claim(b.label, b.value, b.section)
+      c.classification = a.profile.classification
+      c.stance = b.stance || null
+      c.key_judgement = !!b.key_judgement
+      a.claims.push(c)
+      return send(c)
+    }
+    if (area === 'claims') {
+      const owner = pages.find((x) => x.claims.some((c) => c.id === key)),
+        c = owner?.claims.find((c) => c.id === key)
+      if (!owner || !c) return absent()
+      if (sub === 'items') {
+        const i = owner.items.find((i) => i.id === path.split('/')[3])
+        if (!i || (method === 'PUT' && !['SEALED', 'LINKED'].includes(i.state)))
+          return fail('Choose linked or sealed evidence.')
+        c.items = c.items.filter((x) => x.id !== i.id)
+        if (method === 'PUT')
+          c.items.push({
+            id: i.id,
+            kind: i.kind,
+            state: i.state,
+            title: i.title,
+            role: b.role,
+            note: b.note || '',
+          })
+        evaluate(owner, c)
+      }
+      if (sub === 'grade') {
+        evaluate(owner, c)
+        if (!c.cap || levels.indexOf(b.confidence) > levels.indexOf(c.cap))
+          return fail('Confidence exceeds the evidence cap.', 409, 'conflict', c.cap_reasons)
+        if (!b.rationale.trim()) return fail('Give a reason.')
+        Object.assign(c, b, {
+          graded_by: person(user),
+          graded_at: time(),
+          lowered_from: null,
+          lowered_reason: null,
+        })
+        evaluate(owner, c)
+      }
+      if (sub === 'current') c.stale = false
+      if (sub === 'review') {
+        if (c.graded_by?.id === user.id)
+          return fail('You graded this claim, so somebody else has to review it.', 409, 'conflict')
+        c.second_review = person(user)
+      }
+      if (sub === 'withdraw') {
+        owner.claims = owner.claims.filter((x) => x !== c)
+        return send()
+      }
+      if (method === 'PATCH') {
+        if ((b.label && b.label !== c.label) || (b.value && b.value !== c.value))
+          Object.assign(c, {
+            confidence: null,
+            reliability: null,
+            credibility: null,
+            basis: null,
+            graded_by: null,
+          })
+        Object.assign(c, b)
+        evaluate(owner, c)
+      }
+      return send(c)
+    }
+    if (path === 'items/purge') {
+      const selected = items.filter((i) => b.ids.includes(i.id) && expiring(i))
+      selected.forEach((i) => {
+        const original = pages.flatMap((a) => a.items).find((x) => x.id === i.id)!
+        original.purged_at = time()
+        original.excerpt = ''
+        details.get(i.id)!.text = ''
+      })
+      return send({ purged: selected.length, refused: [] })
+    }
+    if (area === 'events') {
+      if (key) {
+        const e = events.find((e) => e.id === key)
+        if (!e) return absent()
+        if (method === 'DELETE') {
+          events.splice(events.indexOf(e), 1)
+          return send()
+        }
+        if (method === 'PATCH') {
+          const { participants, item_ids, ...rest } = b
+          Object.assign(e, rest, {
+            participants: participants.map((x: { profile_id?: string; name?: string; part: string }) => {
+              const p = cards.find((p) => p.id === x.profile_id)
+              return { part: x.part, name: p?.display_name || x.name, profile: p ? ref(p) : null }
+            }),
+            evidence: items.filter((i) => item_ids.includes(i.id)),
+          })
+        }
+        if (post && sub === 'grade') Object.assign(e, b)
+        return send({ ...e, can_write: write })
+      }
+      if (get)
+        return page(
+          [...foundEvents]
+            .sort((x, y) => y.starts_on.localeCompare(x.starts_on))
+            .filter(
+              (e) =>
+                (!q.kind || q.kind === e.kind) &&
+                (!q.from || e.starts_on >= q.from) &&
+                (!q.to || e.starts_on <= q.to) &&
+                (!q.profile_id || e.participants.some((p) => p.profile?.id === q.profile_id)),
+            ),
+        )
+      const evidence = items.filter((i) => b.item_ids.includes(i.id))
+      const entry: T.EventDetail = {
+        ...b,
+        id: id(),
+        participants: b.participants.map((x: { profile_id?: string; name: string; part: string }) => {
+          const p = cards.find((p) => p.id === x.profile_id)
+          return { ...x, name: p?.display_name || x.name, profile: p ? ref(p) : null }
+        }),
+        items: evidence.length,
+        evidence,
+        confidence: null,
+        rationale: '',
+        reliability: null,
+        credibility: null,
+        can_write: true,
+        cap: evidence.length ? 'MODERATE' : null,
+        cap_reasons: [evidence.length ? 'It has one independent source.' : 'Nothing accepted as evidence supports it yet.'],
+        to_raise: [],
+        updated_at: time(),
+        created_by: person(user),
+      }
+      events.unshift(entry)
+      return send(entry)
+    }
+    if (a && sub === 'gates') return send(gates(a, q.purpose))
+    if (a && sub === 'versions') {
+      const list = gates(a, b.purpose)
+      const failed = list.filter(
+        (g) =>
+          !g.ok &&
+          g.key !== 'reviewed' &&
+          !(
+            g.can_override &&
+            b.overrides.some((x: { gate: string; reason: string }) => x.gate === g.key && x.reason.trim())
+          ),
+      )
+      if (failed.length)
+        return fail(
+          'Requirements not met.',
+          409,
+          'conflict',
+          failed.map((g) => g.detail),
+        )
+      const v = version(a, person(user))
+      v.number = Math.max(v.number, ...a.reports.map((r) => r.version + 1))
+      v.purpose = b.purpose
+      v.names_person = b.include_identity
+      v.gates = structuredClone(list)
+      v.claims = v.claims.filter((c) => v.names_person || c.section !== 'IDENTITY')
+      v.overrides = b.overrides.map((x: { gate: string }) => ({
+        ...x,
+        label: list.find((g) => g.key === x.gate)?.label,
+        by: person(user),
+      }))
+      a.versions.unshift(v)
+      a.profile.work_state = 'IN_REVIEW'
+      return send(v)
+    }
+    const v = versions.find((v) => v.id === key)
+    if (v && area === 'versions' && sub !== 'reports') {
+      const can = reviewer && v.author.id !== user.id && v.state === 'IN_REVIEW'
+      if (sub === 'review' && post) {
+        if (!can) return fail('An independent reviewer is required.', 403, 'refused')
+        v.reviews.push({
+          by: person(user),
+          note: b.note,
+          decision: b.decision,
+          kind: 'INDEPENDENT',
+          at: time(),
+        })
+        const approved = b.decision === 'APPROVED'
+        v.state = approved ? 'COMPLETE' : 'RETURNED'
+        v.can_report = approved
+          ? [v.purpose === 'ATTRIBUTION' ? 'ATTRIBUTION' : 'ACTOR', 'ONE_PAGE', 'STIX', 'EVIDENCE_PACK']
+          : []
+        cards.find((c) => c.id === v.profile.id)!.work_state = approved ? 'COMPLETE' : 'WORKING'
+      }
+      return send({
+        ...v,
+        claims: v.claims.filter(
+          (c) =>
+            !['BEHAVIOUR', 'IDEOLOGY', 'IDENTITY'].includes(c.section) ||
+            user.sections.some((s) => s === c.section),
+        ),
+        review: {
+          allowed: can ? 'INDEPENDENT' : null,
+          why: can
+            ? ''
+            : v.state === 'IN_REVIEW'
+              ? 'An independent reviewer is required.'
+              : 'Review closed.',
+        },
+      })
+    }
+    if (post && ((v && sub === 'reports') || (a && sub === 'reports'))) {
+      const owner = a || pages.find((p) => p.profile.id === v!.profile.id)!
+      if (owner.items.some((i) => i.integrity_failed)) return fail('Hash check failed.', 409, 'conflict')
+      if (v && !v.can_report.includes(b.type)) return fail('Review required.', 409, 'refused')
+      const source = v || version(owner, person(user)),
+        include: string[] = b.include || []
+      if (include.length && !b.include_reason?.trim())
+        return fail('Give a reason for including restricted sections.')
+      if (include.some((section) => !user.sections.some((s) => s === section))) return absent()
+      const text = [
+        v ? b.type : 'Working copy',
+        source.profile.display_name,
+        source.classification,
+        ...source.claims
+          .filter((c) => !['BEHAVIOUR', 'IDEOLOGY'].includes(c.section) || include.includes(c.section))
+          .map((c) => c.label + ' · ' + c.value),
+        ...source.overrides.map((o) => o.label + ' · ' + o.reason),
+        b.include_reason,
+      ].join('\n')
+      const row: T.ReportRow = {
+        id: id(),
+        profile: source.profile,
+        version: source.number,
+        type: b.type || 'WORKING',
+        sections: include,
+        classification: source.classification,
+        sha256: 'demo-report',
+        size: text.length,
+        filename: 'demo-v' + source.number + '.txt',
+        locked_until: day(365),
+        superseded_at: null,
+        superseded_reason: null,
+        created_by: person(user),
+        created_at: time(),
+      }
+      downloads.set(row.id, text)
+      owner.reports.unshift(row)
+      return send(row)
+    }
+    if (area === 'reports') {
+      const rows = pages.flatMap((p) => p.reports).sort((x, y) => y.created_at.localeCompare(x.created_at))
+      if (!key)
+        return page(
+          rows.filter(
+            (r) => has(r.profile.display_name, term) && (!q.profile_id || q.profile_id === r.profile.id),
+          ),
+        )
+      const r = rows.find((r) => r.id === key)
+      if (!r || pages.find((a) => a.profile.id === r.profile.id)?.items.some((i) => i.integrity_failed))
+        return absent()
+      res.writeHead(200, {
+        'Content-Type': 'text/plain',
+        'Content-Disposition': 'attachment; filename=' + r.filename,
+      })
+      res.end(downloads.get(key))
+      return
+    }
+    if (a && sub === 'network') {
+      const p = a.profile,
+        nodes: T.Network['nodes'] = [
+          { id: p.id, name: p.display_name, profiled: true, kind: p.kind, centre: true },
+        ]
+      const edges = a.relationships.map((r) => {
+        const target = r.other.id || r.id
+        if (!nodes.some((n) => n.id === target))
+          nodes.push({
+            id: target,
+            name: r.other.name,
+            profiled: !!r.other.id,
+            kind: r.other.kind,
+            centre: false,
+          })
+        return {
+          source: p.id,
+          target,
+          id: r.id,
+          sign: r.sign,
+          label: r.label,
+          suggested: r.suggested,
+          confidence: r.claim?.confidence || null,
+          from: r.valid_from,
+          to: r.valid_to,
+        }
+      })
+      return send({
+        nodes,
+        edges,
+        clusters:
+          nodes.length === 4
+            ? [{ ids: nodes.slice(1, 3).map((n) => n.id), explanation: 'Two shared references.' }]
+            : [],
+      } satisfies T.Network)
+    }
+    if (a && sub === 'relationships') {
+      const other = cards.find((c) => c.id === b.other_id),
+        kind = meta.relationship_types.find((t) => t.key === b.type)!,
+        r = tie(other?.display_name || b.other_name, other, b.type, b.role || '')
+      const [from, to] =
+        b.direction === 'IN' ? [other?.kind, a.profile.kind] : [a.profile.kind, other?.kind]
+      if ((from && !kind.from.includes(from)) || (to && !kind.to.includes(to)))
+        return fail('“' + kind.label + '” cannot be used here.')
+      r.direction = b.direction
+      r.label = b.direction === 'IN' ? kind.inverse : kind.label
+      r.valid_from = b.valid_from || null
+      r.valid_to = b.valid_to || null
+      a.relationships.push(r)
+      return send(r)
+    }
+    if (area === 'relationships') {
+      const owner = pages.find((p) => p.relationships.some((r) => r.id === key))!
+      const r = owner.relationships.find((r) => r.id === key)!
+      if (method === 'DELETE') {
+        owner.relationships = owner.relationships.filter((t) => t !== r)
+        return send()
+      }
+      Object.assign(r, b)
+      return send(r)
+    }
+    if (area === 'aliases' || area === 'accounts' || area === 'notes') {
+      const owner = pages.find((p) => p[area].some((x) => x.id === key)),
+        row = owner?.[area].find((x) => x.id === key)
+      if (!owner || !row) return absent()
+      if (method === 'PATCH') {
+        Object.assign(row, b)
+        return send(row)
+      }
+      Object.assign(owner, { [area]: owner[area].filter((x) => x.id !== key) })
+      return send()
+    }
+    if (a && sub === 'imports') {
+      const source: string =
+        b.text ||
+        details
+          .get(b.item_id)
+          ?.chat?.speakers.map((s) => s.name)
+          .join('\n') ||
+        ''
+      const lines = source
+        .trim()
+        .split(/\r?\n/)
+        .filter((l) => l && !/^name,/i.test(l))
+      if (!lines.length) return fail('Add a party to the roster.')
+      const parties = lines.map((line): T.ImportBatch['parties'][number] => {
+        const name = line.split(',')[0].trim(),
+          found = identifiers(line),
+          strong = found.find((f) => f.strong && f.profiles.length),
+          match = strong?.profiles[0] || cards.find((p) => p.display_name === name)
+        return {
+          id: id(),
+          name,
+          kind: 'INDIVIDUAL',
+          identifiers: found.map((f) => ({ ...f, also_on: f.profiles, on_profile: false })),
+          evidence: line,
+          match: match ? ref(match) : null,
+          match_reason: strong ? 'Strong identifier' : match ? 'Same handle' : null,
+          decision: null,
+          decided: null,
+        }
+      })
+      const batch: T.ImportBatch = {
+        id: id(),
+        profile: ref(a.profile),
+        source: b.source,
+        state: 'REVIEW',
+        item_id: b.item_id || id(),
+        created_by: person(user),
+        created_at: time(),
+        notes: [],
+        parties,
+        ties: parties.map((p) => ({
+          id: id(),
+          source_name: p.name,
+          target_name: a.profile.display_name,
+          type: 'MEMBER_OF',
+          label: 'is a member of',
+          role: p.evidence.split(',')[1] || '',
+          valid_from: null,
+          valid_to: null,
+          evidence: p.evidence,
+          decision: null,
+        })),
+      }
+      batches.set(batch.id, batch)
+      a.imports.push(batch)
+      return send(batch)
+    }
+    if (area === 'imports') {
+      const batch = batches.get(key)
+      if (!batch) return absent()
+      if (get) return send(batch)
+      if (batch.state !== 'REVIEW') return fail('Review closed.', 409, 'conflict')
+      if (sub === 'decisions') {
+        for (const x of b.parties || []) {
+          const p = batch.parties.find((p) => p.id === x.id)!
+          p.decision = x.decision
+          p.decided = x.profile_id ? ref(cards.find((c) => c.id === x.profile_id)!) : null
+        }
+        for (const x of b.ties || []) batch.ties.find((t) => t.id === x.id)!.decision = x.decision
+        return send(batch)
+      }
+      if (sub === 'discard') {
+        batch.state = 'DISCARDED'
+        return send({ created: 0, matched: 0, ties: 0 })
+      }
+      if ([...batch.ties, ...batch.parties].some((p) => !p.decision))
+        return fail('Decide every row.', 409, 'conflict')
+      const owner = pages.find((a) => a.profile.id === batch.profile.id)!
+      let created = 0,
+        matched = 0,
+        ties = 0
+      batch.parties.forEach((p) => {
+        if (p.decision === 'NEW') {
+          const next = profile(p.name)
+          pages.push(next)
+          p.decided = ref(next.profile)
+          created++
+        }
+        if (p.decision === 'MATCH') matched++
+        const entry = batch.ties.find((t) => t.source_name === p.name)
+        if (entry?.decision === 'ACCEPT' && p.decision !== 'IGNORE') {
+          owner.relationships.push({
+            ...tie(p.name, p.decided || undefined, entry.type, entry.role),
+            direction: 'IN',
+            label: 'has member',
+          })
+          ties++
+        }
+      })
+      batch.state = 'APPLIED'
+      return send({ created, matched, ties })
+    }
+    if (path === 'compare') {
+      const first = pages.find((a) => a.profile.id === q.a),
+        second = pages.find((a) => a.profile.id === q.b)
+      if (!first || !second) return absent()
+      const x = first.profile,
+        y = second.profile
+      return send({
+        a: x,
+        b: y,
+        shared_accounts: first.accounts.filter((i) => second.accounts.some((j) => i.norm === j.norm)),
+        shared_aliases: x.aliases.filter((v) => y.aliases.includes(v)),
+        similar_aliases: [],
+        shared_sources: [],
+        shared_groups: x.groups.filter((g) => y.groups.some((h) => h.id === g.id)),
+        style: style(first).comparisons.find((c) => c.other.id === y.id) || null,
+        previous_merge: x.merges.find((m) => m.loser.id === y.id) || null,
+      } satisfies T.Compare)
+    }
+    if (a && sub === 'merge') {
+      const other = cards.find((p) => p.id === b.loser_id)!
+      other.merged_into = ref(a.profile)
+      a.profile.merges.push({
+        id: id(),
+        loser: ref(other),
+        reason: b.reason,
+        by: person(user),
+        at: time(),
+        reversed: false,
+      })
+      return send()
+    }
+    if (area === 'merges') {
+      const merge = cards.flatMap((p) => p.merges).find((m) => m.id === key)!
+      merge.reversed = true
+      cards.find((c) => c.id === merge.loser.id)!.merged_into = null
+      return send()
+    }
+    if (a && sub === 'style') {
+      const report = style(a)
+      if (post && b.other_id) {
+        const other = cards.find((p) => p.id === b.other_id)
+        if (!other) return absent()
+        const c = comparison(other, report.sources.words >= meta.policy.minimum_words)
+        report.comparisons.unshift(c)
+        return send(c)
+      }
+      return send(report)
+    }
+    if (a && sub === 'indicators') {
+      if (b.excerpts.length < 3 || !b.counter_evidence)
+        return fail('Three excerpts and evidence against are required.')
+      if (
+        b.excerpts.some(
+          (e: { item_id: string; quote: string }) => !details.get(e.item_id)?.text.includes(e.quote),
+        )
+      )
+        return fail('A quote is missing from the selected item.')
+      const c = claim('Observation', b.statement, 'BEHAVIOUR')
+      c.stance = b.mode
+      a.claims.push(c)
+      const x = {
+        ...b,
+        id: id(),
+        claim: c,
+        excerpts: b.excerpts.map((e: { item_id: string }) => ({
+          ...e,
+          item_title: details.get(e.item_id)!.title,
+        })),
+      }
+      a.behaviour!.push(x)
+      return send(x)
+    }
+    if (a && sub === 'motivations') {
+      const label = meta.motivations.find((m) => m.key === b.value)!.label,
+        c = claim(label, b.quote || label, 'IDEOLOGY')
+      c.stance = b.stance
+      a.claims.push(c)
+      const x = { ...b, label, id: id(), claim: c }
+      a.ideology!.motivations.push(x)
+      return send(x)
+    }
+    if (a && sub === 'hypotheses') {
+      const x = {
+        id: id(),
+        statement: b.statement,
+        names_person: !!b.names_person,
+        status: 'OPEN' as const,
+        reason: '',
+        stances: {},
+        inconsistent: 0,
+        unanswered: 0,
+      }
+      a.attribution.hypotheses.push(x)
+      return send(x)
+    }
+    if (path.startsWith('style/comparisons/')) {
+      for (const p of pages) {
+        const c = style(p).comparisons.find((c) => path.split('/')[2] === c.id)
+        if (!c) continue
+        const i = item(
+          p,
+          'Typing signature compared with ' + c.other.display_name,
+          'ANALYSIS',
+          'Comparison of two texts.',
+          0,
+          'LINKED',
+        )
+        c.saved_item_id = i.id
+        return send(i)
+      }
+    }
+    if (['indicators', 'motivations'].includes(area)) {
+      for (const p of pages) {
+        const list = (area === 'indicators' ? p.behaviour : p.ideology?.motivations) ?? [],
+          n = list.findIndex((x) => x.id === key)
+        if (n < 0) continue
+        p.claims = p.claims.filter((c) => c !== list[n].claim)
+        list.splice(n, 1)
+        return send()
+      }
+      return absent()
+    }
+    if (area === 'hypotheses') {
+      const h = pages.flatMap((a) => a.attribution.hypotheses).find((x) => x.id === key)!
+      if (method === 'DELETE') {
+        for (const p of pages)
+          p.attribution.hypotheses = p.attribution.hypotheses.filter((x) => x.id !== key)
+        return send()
+      }
+      if (sub === 'items') {
+        const k = path.split('/')[3]
+        if (b.stance) h.stances[k] = b.stance
+        else delete h.stances[k]
+        h.inconsistent = Object.values(h.stances).filter((x) => x === 'INCONSISTENT').length
+      } else Object.assign(h, b)
+      return send(h)
+    }
+    if (area === 'users') {
+      if (get) return send(users)
+      if (!key) {
+        const row: T.UserRow = { ...b, id: id(), is_active: true, created_at: time(), last_sign_in: null }
+        users.push(row)
+        return send(credentials(row.id))
+      }
+      const row = users.find((x) => x.id === key)
+      if (!row) return absent()
+      if (sub === 'reset') return send(credentials(row.id))
+      Object.assign(row, b)
+      return send(row)
+    }
+    if (path === 'ledger')
+      return page(
+        ledger.filter(
+          (l) =>
+            (!q.actor || has(l.actor, q.actor)) &&
+            (!q.action || l.action === q.action) &&
+            (!q.profile_id || l.profile?.id === q.profile_id) &&
+            (!q.from || l.at >= q.from) &&
+            (!q.to || l.at.slice(0, 10) <= q.to),
+        ),
+      )
+    if (path === 'ledger/verify')
+      return send({
+        rows: ledger.length,
+        anchors: 1,
+        intact: true,
+        problems: [],
+        checked_at: time(),
+      } satisfies T.LedgerVerdict)
+    if (path === 'auth/recovery-codes') return send({ codes: recovery })
+    if (key === 'sessions' && area === 'auth') {
+      settings.sessions = settings.sessions.filter((s) => s.id !== sub)
+      return send()
+    }
+    if (area === 'settings') {
+      if (!admin && !get) return absent()
+      if (key === 'policy') {
+        const problems = String(b.text)
+          .split('\n')
+          .filter((s) => !/^\w+: \d+$/.test(s))
+          .map((s) => 'Check this line: ' + s)
+        if (problems.length) return fail('Policy is invalid.', 400, 'invalid', problems)
+        settings.policy.text = b.text
+        settings.policy.activated_at = time()
+      }
+      if (key === 'declarations') {
+        const declaration = settings.declarations.find((d) => d.key === b.key)!
+        Object.assign(declaration, { value: b.value, by: person(user), at: time() })
+        if (user.email === 'intake@example.test') user.fresh = true
+      }
+      return send(settings)
+    }
+    if (path === 'style/calibrations' && admin) {
+      const r = { ...calibration, id: id(), language: b.language, synthetic: true, created_at: time() }
+      settings.calibrations.unshift(r)
+      return send(r)
+    }
+    // Routes
+    return absent()
+  } catch (e) {
+    console.error(e)
+    if (!res.headersSent) fail('Unable to process this request.', 500, 'server')
+  }
+}
+export const api: Plugin = {
+  name: 'local-api',
+  configureServer(server) {
+    server.middlewares.use(handler)
+  },
+  configurePreviewServer(server) {
+    server.middlewares.use(handler)
+  },
+}

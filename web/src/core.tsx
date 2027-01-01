@@ -1,0 +1,890 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useRef,
+  type ReactNode,
+  type FormEvent,
+} from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
+import { keepPreviousData, QueryClient, useQuery } from '@tanstack/react-query'
+import type * as T from '../contract/types'
+export type Slot = ReactNode
+export type Problem = T.ApiError['error']
+export type Values = Record<string, string>
+export const cache = new QueryClient({
+  defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: 5000 } },
+})
+export const base = '/api/v1'
+// Control and direction-changing characters are shown as a mark. A joiner inside an emoji is part of the picture.
+const hidden =
+  /(?<!\p{Extended_Pictographic}\uFE0F?)\u200D|\u200D(?!\p{Extended_Pictographic})|(?!\u200D)[\p{Cc}\p{Cf}]/gu
+export const clean = (text: string) =>
+  text
+    .replace(/\r\n?/g, '\n')
+    .replace(hidden, (c) =>
+      c === '\n' || c === '\t'
+        ? c
+        : '⟦U+' + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0') + '⟧',
+    )
+// The marks turned back into what they stand for, so that editing or copying a text does not change it.
+export const restore = (text: string) =>
+  text.replace(/⟦U\+(10[0-9A-F]{4}|[0-9A-F]{4,5})⟧/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+export const defang = (text: string) =>
+  text.replace(/\bhttps?:\/\/[^\s<>"]+/gi, (url) => url.replace(/^http/i, 'hxxp').replaceAll('.', '[.]'))
+// What a form leaves empty is left out of the request.
+export const filled = (v: Values) => Object.fromEntries(Object.entries(v).filter(([, x]) => x)) as Values
+function safe(_: string, v: unknown) {
+  return typeof v === 'string' ? clean(v) : v
+}
+export function failure(message: string): Problem {
+  return { code: 'invalid', message, reasons: [] }
+}
+const waiting = new Map<string, Promise<void>>()
+// Ask the person something the request needs, once however many requests are waiting for it.
+function ask(name: 'confirm-code' | 'sign-in-again') {
+  const asked = waiting.get(name)
+  if (asked) return asked
+  let heard = false
+  const answer = new Promise<void>((resolve, reject) => {
+    heard = !window.dispatchEvent(new CustomEvent(name, { cancelable: true, detail: { resolve, reject } }))
+  })
+  if (!heard) return
+  waiting.set(name, answer)
+  const end = () => void waiting.delete(name)
+  answer.then(end, end)
+  return answer
+}
+export async function request<X = unknown>(
+  path: string,
+  body?: unknown,
+  method = body === undefined ? 'GET' : 'POST',
+  file = false,
+): Promise<X> {
+  const form = body instanceof FormData
+  const sent = form
+    ? body
+    : JSON.stringify(body, (_, v: unknown) => (typeof v === 'string' ? restore(v) : v))
+  const headers: Record<string, string> = {}
+  if (method !== 'GET') {
+    headers['X-CSRF-Token'] = document.cookie.match(/(?:^|; )__Host-c8-csrf=([^;]*)/)?.[1] || ''
+    if (!form) headers['Content-Type'] = 'application/json'
+  }
+  let r: Response
+  try {
+    r = await fetch(base + path, { method, headers, body: sent })
+  } catch {
+    throw failure('Connection failed. Try again.')
+  }
+  if (r.ok && file) return (await r.blob()) as X
+  const raw = await r.text()
+  let data
+  try {
+    data = raw ? JSON.parse(raw, safe) : undefined
+  } catch {
+    throw failure('Unexpected response.')
+  }
+  if (r.ok) return data
+  const error: Problem = data?.error ?? failure('Request failed.')
+  const leave = () => {
+    sessionStorage.returnTo = location.pathname + location.search
+    location.assign('/sign-in')
+  }
+  const signingIn = path.startsWith('/auth/sign-') || location.pathname === '/sign-in'
+  if (error.code === 'password_change' && !signingIn) {
+    sessionStorage.change = 'true'
+    leave()
+  } else if ((r.status === 401 && !signingIn) || (r.status === 403 && error.code === 'confirm')) {
+    const answer = ask(r.status === 401 ? 'sign-in-again' : 'confirm-code')
+    if (answer) {
+      await answer.catch(() => {
+        throw error
+      })
+      return request(path, body, method, file)
+    }
+    if (r.status === 401) leave()
+  }
+  throw error
+}
+export const refresh = () => cache.invalidateQueries()
+export const announce = (s: string) => window.dispatchEvent(new CustomEvent('notice', { detail: s }))
+export function useAction() {
+  const [error, set] = useState<Problem>(),
+    [busy, setBusy] = useState(false)
+  async function run(fn: () => Promise<unknown>, invalidate = true) {
+    if (busy) return
+    setBusy(true)
+    set(undefined)
+    try {
+      await fn()
+      if (invalidate) await refresh()
+    } catch (e) {
+      set(
+        e && typeof e === 'object' && 'message' in e
+          ? { ...failure('Try again.'), ...e, message: String(e.message) }
+          : failure('Try again.'),
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { run, error, busy, note: <ProblemNote error={error} /> }
+}
+export function ProblemNote({ error, retry }: { error?: Problem | null; retry?: () => void }) {
+  return error ? (
+    <div className="problem" role="alert">
+      <strong>{error.message}</strong>
+      {!!error.reasons.length && (
+        <ul>
+          {error.reasons.map((r, i) => (
+            <li key={i}>{r}</li>
+          ))}
+        </ul>
+      )}
+      {retry && <button onClick={retry}>Try again</button>}
+    </div>
+  ) : null
+}
+export function Form({
+  children,
+  save,
+  label,
+  done,
+  disabled,
+  secondary,
+  after,
+  quiet,
+}: {
+  children?: Slot
+  save: (v: Values, f: FormData) => Promise<unknown>
+  label: string
+  done?: () => void
+  disabled?: boolean
+  secondary?: boolean
+  after?: (e: Problem) => Slot
+  quiet?: boolean
+}) {
+  const act = useAction()
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    e.stopPropagation()
+    const el = e.currentTarget,
+      f = new FormData(el)
+    act.run(async () => {
+      await save(Object.fromEntries(f) as Values, f)
+      el.reset()
+      done?.()
+    }, !quiet)
+  }
+  return (
+    <form onSubmit={submit} className="stack">
+      <fieldset disabled={act.busy} className="stack">
+        {children}
+        {act.note}
+        {act.error && after?.(act.error)}
+        <button className={secondary ? '' : 'primary'} disabled={disabled} aria-busy={act.busy}>
+          {label}
+        </button>
+      </fieldset>
+    </form>
+  )
+}
+export function Action({
+  children,
+  doIt,
+  disabled,
+  primary = false,
+}: {
+  children: Slot
+  doIt: () => Promise<unknown>
+  disabled?: boolean
+  primary?: boolean
+}) {
+  const a = useAction()
+  return (
+    <>
+      <button
+        className={primary ? 'primary' : ''}
+        disabled={disabled || a.busy}
+        onClick={() => a.run(doIt)}
+      >
+        {children}
+      </button>
+      {a.note}
+    </>
+  )
+}
+export function useData<X>(
+  path: string,
+  enabled = true,
+  { poll, keep }: { poll?: (d?: X) => boolean; keep?: boolean } = {},
+) {
+  return useQuery<X, Problem>({
+    queryKey: [path],
+    queryFn: () => request<X>(path),
+    enabled,
+    // A failed answer ends the polling. Try again starts it once more.
+    refetchInterval: (q) => (poll && q.state.status !== 'error' && poll(q.state.data) ? 2000 : false),
+    placeholderData: keep ? keepPreviousData : undefined,
+  })
+}
+export function Loading() {
+  const [show, set] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => set(true), 200)
+    return () => clearTimeout(t)
+  }, [])
+  return show ? (
+    <div aria-label="Loading" role="status" className="skeleton">
+      <i />
+      <i />
+      <i />
+    </div>
+  ) : null
+}
+export function Data<X>({ path, children }: { path: string; children: (d: X) => Slot }) {
+  const r = useData<X>(path)
+  return (
+    <>
+      {r.isPending && <Loading />}
+      <ProblemNote error={r.error} retry={() => void r.refetch()} />
+      {r.error?.code !== 'not_found' && r.data !== undefined && children(r.data)}
+    </>
+  )
+}
+export function Paged<X>({
+  path,
+  children,
+}: {
+  path: string
+  children: (rows: X[], total: number) => Slot
+}) {
+  const [at, set] = useState({ path, n: 0 }),
+    n = at.path === path ? at.n : 0,
+    go = (n: number) => set({ path, n }),
+    r = useData<T.Page<X>>(path + (path.includes('?') ? '&' : '?') + 'limit=200&offset=' + n, true, {
+      keep: true,
+    }),
+    p = r.data
+  return (
+    <>
+      {r.isPending && <Loading />}
+      <ProblemNote error={r.error} retry={() => void r.refetch()} />
+      {p && !r.error && (
+        <div aria-busy={r.isPlaceholderData} className={r.isPlaceholderData ? 'refreshing' : ''}>
+          {children(p.rows, p.total)}
+          {p.total > 200 && (
+            <div className="row pager">
+              <button disabled={!n} onClick={() => go(n - 200)}>
+                Previous
+              </button>
+              {n + 1} to {n + p.rows.length} of {p.total}
+              <button disabled={n + 200 >= p.total} onClick={() => go(n + 200)}>
+                Next
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+// A search field that asks once the typing stops.
+export function SearchBox({ label, value, on }: { label: string; value: string; on: (v: string) => void }) {
+  const [text, set] = useState(value),
+    [seen, see] = useState(value),
+    [sent, send] = useState<string>()
+  // A value that comes from elsewhere, such as Clear filters, replaces what was typed. The echo of our own does not.
+  if (value !== seen) {
+    see(value)
+    if (value !== sent) {
+      set(value)
+      send(undefined)
+    }
+  }
+  useEffect(() => {
+    if (text === value || text === sent) return
+    const t = setTimeout(() => {
+      send(text)
+      on(text)
+    }, 250)
+    return () => clearTimeout(t)
+  }, [text, value, sent, on])
+  return (
+    <input
+      type="search"
+      className="grow"
+      aria-label={label}
+      placeholder={label}
+      value={text}
+      onChange={(e) => set(e.target.value)}
+    />
+  )
+}
+export const Context = createContext({} as { me: T.Me; meta: T.Meta })
+export function useSession() {
+  const { me, meta } = useContext(Context)
+  const user = me.user
+  return {
+    me,
+    meta,
+    user,
+    admin: user.role === 'ADMIN',
+    write: user.role !== 'VIEWER',
+    reviewer: ['ADMIN', 'REVIEWER'].includes(user.role),
+    label: (k: string, v: string) => meta.labels[k]?.[v] ?? v,
+  }
+}
+export function useParamsState() {
+  const [p, set] = useSearchParams()
+  return {
+    params: Object.fromEntries(p),
+    change: (v: Values, replace = false) => {
+      const q = new URLSearchParams(p)
+      for (const [k, x] of Object.entries(v))
+        if (x) q.set(k, x)
+        else q.delete(k)
+      set(q, { replace, preventScrollReset: true })
+    },
+  }
+}
+export const urlFor = (p: T.ProfileRef) => (p.kind === 'GROUP' ? '/groups/' : '/actors/') + p.id
+export function useDebounce(s: string) {
+  const [v, set] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => set(s), 200)
+    return () => clearTimeout(t)
+  }, [s])
+  return v
+}
+const show = (s: string, options: Intl.DateTimeFormatOptions) =>
+  new Date(s).toLocaleDateString('en-GB', { timeZone: 'UTC', ...options })
+export function date(s?: string | null, none = 'Unknown') {
+  return s ? show(s, { day: 'numeric', month: 'short', year: 'numeric' }) : none
+}
+export const month = (s: string) => show(s, { month: 'long', year: 'numeric' })
+export const stamp = (s: string) => date(s) + ', ' + s.slice(11, 16) + ' UTC'
+export function age(s: string) {
+  const d = Math.floor((Date.now() - Date.parse(s)) / 86400000)
+  return d > 0 ? d + 'd ago' : 'Today'
+}
+export function Dialog({
+  title,
+  close,
+  children,
+  drawer = false,
+}: {
+  title: string
+  close: () => void
+  children: Slot
+  drawer?: boolean
+}) {
+  const ref = useRef<HTMLDialogElement>(null),
+    open = useRef(false)
+  useEffect(() => {
+    const el = ref.current!
+    el.showModal()
+    open.current = true
+    // A dialog that opens on a form starts in its first field.
+    const first = el.querySelector<HTMLElement>(
+      '.pad > form :is(input:not([type=checkbox], [readonly]), select, textarea)',
+    )
+    if (first && first.offsetTop < 300) first.focus({ preventScroll: true })
+    return () => {
+      open.current = false
+      el.close()
+    }
+  }, [])
+  return (
+    <dialog
+      aria-label={title}
+      className={drawer ? 'drawer' : ''}
+      ref={ref}
+      onClose={(e) => {
+        if (open.current && e.target === ref.current) close()
+      }}
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
+    >
+      <div className="between dialoghead">
+        <h2>{title}</h2>
+        <button className="icon" aria-label="Close" onClick={close}>
+          <Icon name="close" />
+        </button>
+      </div>
+      <div className="stack pad">{children}</div>
+    </dialog>
+  )
+}
+export function Popup({
+  label,
+  title,
+  children,
+  primary = false,
+  drawer = false,
+}: {
+  label: Slot
+  title: string
+  children: (close: () => void) => Slot
+  primary?: boolean
+  drawer?: boolean
+}) {
+  const [open, set] = useState(false)
+  return (
+    <>
+      <button className={primary ? 'primary' : ''} onClick={() => set(true)}>
+        {label}
+      </button>
+      {open && (
+        <Dialog drawer={drawer} title={title} close={() => set(false)}>
+          {children(() => set(false))}
+        </Dialog>
+      )}
+    </>
+  )
+}
+export function Empty({ children, clear }: { children: Slot; clear?: () => void }) {
+  return (
+    <div className="empty">
+      {children}
+      {clear && <button onClick={clear}>Clear filters</button>}
+    </div>
+  )
+}
+export function Panel({ title, action, children }: { title: Slot; action?: Slot; children?: Slot }) {
+  return (
+    <section className="panel">
+      <div className="between panelhead">
+        <h2>{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  )
+}
+export function Heading({ children, actions }: { children: Slot; actions?: Slot }) {
+  return (
+    <div className="between heading">
+      <h1>{children}</h1>
+      <div className="row">{actions}</div>
+    </div>
+  )
+}
+export function Options({ group, values }: { group: string; values?: readonly string[] }) {
+  const { meta, label } = useSession()
+  return (values ?? Object.keys(meta.labels[group] || {})).map((v) => (
+    <option key={v} value={v}>
+      {label(group, v)}
+    </option>
+  ))
+}
+export function TlpChip({ value }: { value: T.Tlp }) {
+  const { label } = useSession()
+  return <span className={'tlp ' + value}>{label('classification', value)}</span>
+}
+export function StateChip({ value, group = 'state' }: { value: string; group?: string }) {
+  const { label } = useSession()
+  return <span className="chip">{label(group, value)}</span>
+}
+export function Confidence({ value, none = 'Ungraded' }: { value: T.Confidence | null; none?: string }) {
+  const { label } = useSession(),
+    n = value ? ['LOW', 'MODERATE', 'HIGH'].indexOf(value) + 1 : 0
+  return (
+    <span className="confidence">
+      <span aria-hidden="true">{'●'.repeat(n) + '○'.repeat(3 - n)}</span>{' '}
+      {value ? label('confidence', value) : none}
+    </span>
+  )
+}
+export function Avatar({ p }: { p: T.ProfileRef }) {
+  return (
+    <span className="avatar" aria-hidden="true">
+      {'avatar' in p && p.avatar ? (
+        <img alt="" src={base + '/profiles/' + p.id + '/avatar'} />
+      ) : (
+        Array.from(p.display_name).slice(0, 2).join('').toUpperCase()
+      )}
+    </span>
+  )
+}
+// The card comes from the list, because opening a profile is recorded and hovering is not opening.
+function HoverCard({ p }: { p: T.ProfileRef }) {
+  const known = 'status' in p ? (p as T.ProfileCard) : undefined
+  const r = useData<T.Page<T.ProfileCard>>(
+    '/profiles?' + new URLSearchParams({ kind: p.kind, q: restore(p.display_name), limit: '50' }),
+    !known,
+  )
+  const c = known ?? r.data?.rows.find((x) => x.id === p.id)
+  return c ? (
+    <span className="float stack">
+      <StateChip value={c.status} group="status" />
+      {!!c.aliases.length && <code>{c.aliases.join(' · ')}</code>}
+      {c.groups.map((g) => g.name).join(', ')}
+    </span>
+  ) : null
+}
+export function ProfileLink({ p }: { p: T.ProfileRef }) {
+  const [hover, set] = useState(false),
+    timer = useRef(0)
+  function wait(on: boolean) {
+    clearTimeout(timer.current)
+    if (on) timer.current = window.setTimeout(() => set(true), 300)
+    else set(false)
+  }
+  useEffect(() => () => clearTimeout(timer.current), [])
+  return (
+    <span
+      className="profilelink"
+      onMouseEnter={() => wait(true)}
+      onMouseLeave={() => wait(false)}
+      onFocus={() => wait(true)}
+      onBlur={() => wait(false)}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') wait(false)
+      }}
+    >
+      <Link to={urlFor(p)}>
+        <Avatar p={p} />
+        <bdi title={p.display_name}>{p.display_name}</bdi>
+      </Link>
+      {hover && <HoverCard p={p} />}
+    </span>
+  )
+}
+export function Download({ path, filename, children }: { path: string; filename: string; children: Slot }) {
+  const a = useAction()
+  return (
+    <>
+      <a
+        className="button"
+        aria-disabled={a.busy}
+        href={base + path}
+        download={filename}
+        onClick={(e) => {
+          e.preventDefault()
+          a.run(async () => {
+            const blob = await request<Blob>(path, undefined, 'GET', true)
+            if (!(blob instanceof Blob)) throw failure('Download failed.')
+            const link = document.createElement('a')
+            link.href = URL.createObjectURL(blob)
+            link.download = filename
+            link.click()
+            setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+          }, false)
+        }}
+      >
+        {children}
+      </a>
+      {a.note}
+    </>
+  )
+}
+export function Copy({ text }: { text: string }) {
+  const act = useAction()
+  return (
+    <>
+      <button
+        className="icon"
+        type="button"
+        title="Copy"
+        aria-label="Copy"
+        onClick={() =>
+          act.run(async () => {
+            await navigator.clipboard.writeText(restore(text))
+            announce('Copied')
+          }, false)
+        }
+      >
+        <Icon name="copy" />
+      </button>
+      {act.note}
+    </>
+  )
+}
+export function Identifier({ a }: { a: Pick<T.Account, 'value' | 'strong'> & { type_label?: string } }) {
+  const v = defang(a.value)
+  return (
+    <span className="row identifier">
+      <span
+        title={a.strong ? 'Strong identifier, suitable for matching' : 'Weak identifier, may be shared'}
+      >
+        {a.strong ? '✓ Strong' : '○ Weak'}
+        {a.type_label && ' · ' + a.type_label}
+      </span>
+      <code title={v}>{v.length > 28 ? v.slice(0, 14) + '…' + v.slice(-12) : v}</code>
+      <Copy text={a.value} />
+    </span>
+  )
+}
+export function ItemLink({ i }: { i: Pick<T.ItemCard, 'id' | 'title'> }) {
+  const { search } = useLocation(),
+    nav = useNavigate(),
+    q = new URLSearchParams(search)
+  q.set('item', i.id)
+  return (
+    <button className="text mono" onClick={() => nav('?' + q)}>
+      {i.title}
+    </button>
+  )
+}
+const paths: Record<string, string> = {
+  Home: 'M3 10 12 3l9 7v11h-6v-7H9v7H3Z',
+  Actors: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2',
+  Groups:
+    'M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M1 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a4 4 0 0 1 0 8m1 2q6 0 6 7',
+  Events: 'M3 5h18v16H3zM3 10h18M7 3v4m10-4v4M7 14h2m3 0h2m-7 3h2',
+  Evidence: 'M2 5h8l2 3h10v12H2zM2 11h20',
+  Reports: 'M5 3h10l4 4v14H5zM9 11h6m-6 4h6M14 3v5h5',
+  Users: 'M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6',
+  Activity: 'M2 12h5l3-8 4 16 3-8h5',
+  Settings: 'M3 6h5m4 0h9M3 18h9m4 0h5M8 4h4v4H8zM12 16h4v4h-4z',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+  bell: 'M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 2 4 0M12 3V2',
+  down: 'M6 9l6 6 6-6',
+  plus: 'M12 5v14M5 12h14',
+  menu: 'M3 6h18M3 12h18M3 18h18',
+  collapse: 'm11 6-6 6 6 6m7-12-6 6 6 6',
+  close: 'M5 5l14 14M5 19 19 5',
+  copy: 'M8 8h12v13H8zM4 16V3h12',
+  table: 'M3 4h18v16H3zM3 9h18M3 14h18M9 9v11',
+  cards: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  filter: 'M3 5h18M6 12h12M9 19h6',
+  IMAGE: 'M3 4h18v16H3zM3 18l7-7 5 5 2-2 4 4M16 8h1',
+  CHAT: 'M3 4h18v13H9l-6 4zM7 9h10m-10 4h6',
+  LINK: 'M9 15l6-6m-5-2 3-3a5 5 0 0 1 7 7l-3 3M7 10l-3 3a5 5 0 0 0 7 7l3-3',
+  DUMP: 'M3 4h18v5H3zM5 9v11h14V9m-9 4h4',
+}
+export function Icon({ name }: { name: string }) {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={paths[name] || paths.Reports} />
+    </svg>
+  )
+}
+export function KindIcon({ kind }: { kind: T.ItemKind }) {
+  const { label } = useSession()
+  return (
+    <span className="kind">
+      <Icon name={kind} />
+      {label('kind', kind)}
+    </span>
+  )
+}
+
+export function Table({
+  cols,
+  rows,
+  cards = false,
+  look = '',
+}: {
+  cols: string[]
+  rows: Slot[][]
+  cards?: boolean
+  look?: string
+}) {
+  return (
+    <table className={cards ? 'cards' : look}>
+      <thead>
+        <tr>
+          {cols.map((c) => (
+            <th key={c} scope="col">
+              {c}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row, i) => (
+          <tr key={i}>
+            {row.map((cell, j) => (
+              <td key={j} data-label={cols[j] || undefined}>
+                {cell}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+export function Tabs({
+  items,
+  current,
+  on,
+}: {
+  items: Record<string, Slot>
+  current: string
+  on: (k: string) => void
+}) {
+  const row = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = row.current,
+      btn = el?.querySelector('button[aria-pressed=true]') as HTMLButtonElement | null
+    if (el && btn) {
+      const left = btn.getBoundingClientRect().left - el.getBoundingClientRect().left
+      if (left < 0 || left + btn.offsetWidth > el.clientWidth) el.scrollLeft += left - 12
+    }
+  }, [current])
+  return (
+    <div ref={row} className="tabs">
+      {Object.entries(items).map(([k, v]) => (
+        <button key={k} aria-pressed={k === current} onClick={() => on(k)}>
+          {v}
+        </button>
+      ))}
+    </div>
+  )
+}
+type Field = {
+  label: string
+  name?: string
+  initial?: { id: string; name: string } | null
+  empty?: string
+  required?: boolean
+  on?: (id: string) => void
+}
+// These hold their own value: the list arrives after the field does, and a browser would then show the first name in it.
+function Picker({
+  rows,
+  failed,
+  ...p
+}: Field & { rows: { id: string; name: string }[]; failed?: Problem | null }) {
+  const [id, set] = useState(p.initial?.id ?? '')
+  return (
+    <>
+      <select
+        aria-label={p.label}
+        name={p.name}
+        required={p.required}
+        value={id}
+        onChange={(e) => {
+          set(e.target.value)
+          p.on?.(e.target.value)
+        }}
+      >
+        {(p.empty !== undefined || !p.initial) && <option value="">{p.empty ?? 'Choose'}</option>}
+        {p.initial && !rows.some((r) => r.id === p.initial!.id) && (
+          <option value={p.initial.id}>{p.initial.name}</option>
+        )}
+        {rows.map((r) => (
+          <option key={r.id} value={r.id}>
+            {r.name}
+          </option>
+        ))}
+      </select>
+      <ProblemNote error={failed} />
+    </>
+  )
+}
+export function PersonSelect(p: Field) {
+  const r = useData<T.PersonRef[]>('/people')
+  return <Picker {...p} rows={r.data ?? []} failed={r.error} />
+}
+export function ProfileSelect({ kind, exclude, ...p }: Field & { kind?: T.ProfileKind; exclude?: string }) {
+  const [q, find] = useState(''),
+    wanted = useDebounce(q.trim()),
+    path = '/profiles?' + new URLSearchParams({ sort: 'name', limit: '200', ...(kind && { kind }) })
+  const r = useData<T.Page<T.ProfileCard>>(
+      path + (wanted ? '&q=' + encodeURIComponent(wanted) : ''),
+      true,
+      {
+        keep: true,
+      },
+    ),
+    rows = (r.data?.rows ?? [])
+      .filter((x) => x.id !== exclude)
+      .map((x) => ({ id: x.id, name: x.display_name }))
+  return (
+    <>
+      {(!!q || (r.data?.total ?? 0) > 200) && (
+        <input
+          type="search"
+          aria-label={'Find ' + p.label.toLowerCase()}
+          placeholder="Find a name"
+          value={q}
+          onChange={(e) => find(e.target.value)}
+        />
+      )}
+      <Picker {...p} rows={rows} failed={r.error} />
+    </>
+  )
+}
+export function Choice({
+  group,
+  name = group,
+  title,
+  values,
+  initial,
+  codes = false,
+}: {
+  group: string
+  name?: string
+  title: string
+  values?: readonly string[]
+  initial?: string | null
+  codes?: boolean
+}) {
+  const { meta, label } = useSession()
+  return (
+    <label>
+      {title}
+      <select name={name} defaultValue={initial ?? ''} required>
+        {!initial && <option value="">Choose</option>}
+        {(values ?? Object.keys(meta.labels[group] || {})).map((v) => (
+          <option key={v} value={v}>
+            {codes && v + ' · '}
+            {label(group, v)}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+// Something that cannot be taken back, or that others will notice: it says what it does before it does it.
+export function Confirm({
+  label,
+  title,
+  children,
+  doIt,
+  reason,
+}: {
+  label: string
+  title: string
+  children: Slot
+  doIt: (reason: string) => Promise<unknown>
+  reason?: string
+}) {
+  return (
+    <Popup label={label} title={title}>
+      {(close) => (
+        <Form label={label} done={close} save={(v) => doIt(v.reason)}>
+          <div className="warning">{children}</div>
+          {reason && (
+            <label>
+              {reason}
+              <input name="reason" required pattern=".*\S.*" />
+            </label>
+          )}
+        </Form>
+      )}
+    </Popup>
+  )
+}
+export const split = (v: string) =>
+  v
+    .split(/[,\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean)

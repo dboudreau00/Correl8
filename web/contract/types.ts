@@ -133,7 +133,7 @@ export interface ItemCard {
   identifiers: number;
   sources_shared_with: number;        // other items counted as the same source
   captured_at: string; occurred_at: string | null; sealed_at: string | null;
-  retention_until: string | null;     // possibles and ruled-out items only
+  retention_until: string | null;     // possibles, ruled-out items, and the original of a linked dump
   purged_at: string | null; integrity_failed: boolean;
   created_by: PersonRef; created_at: string;
 }
@@ -148,6 +148,7 @@ export interface ItemDetail extends ItemCard {
   sha256: string; blake3: string; size: number; media_type: string; filename: string | null;
   acquisition: string; provenance_class: ProvenanceClass | null; authority: string | null;
   written_by_subject: boolean;
+  can_write: boolean;                 // this reader may judge, edit and seal it
   sealed_by: PersonRef | null; locked_until: string | null;
   found: FoundIdentifier[];
   image: { width: number; height: number; format: string; exif: Record<string, string>; ocr_state: "done" | "unavailable" | "failed" } | null;
@@ -209,6 +210,7 @@ export interface Assessment { section: "GROUPS" | "STYLE" | "BEHAVIOUR" | "IDEOL
 export interface ProfilePage {
   profile: ProfileCard & {
     summary: string; subject_basis: string; visibility: "TEAM" | "RESTRICTED"; created_at: string; created_by: PersonRef;
+    reopened_reason: string | null;               // set while work_state is REOPENED
     accounts_reviewed_at: string | null; merged_into: ProfileRef | null; merges: Merge[];
     can_write: boolean; can_manage: boolean;      // manage: change owner, visibility and access, merge
   };
@@ -254,7 +256,9 @@ export interface EventCard {
   participants: { profile: ProfileRef | null; name: string; part: string }[];   // part: "attacker", "victim", "witness", ...
   created_by: PersonRef; updated_at: string;
 }
-export interface EventDetail extends EventCard { evidence: ItemCard[]; rationale: string; reliability: Reliability | null; credibility: Credibility | null; can_write: boolean }
+export interface EventDetail extends EventCard { evidence: ItemCard[]; rationale: string; reliability: Reliability | null; credibility: Credibility | null; can_write: boolean;
+  /** As on a claim: the highest grade the evidence allows now, why it stops there, and what would lift it. */
+  cap: Confidence | null; cap_reasons: string[]; to_raise: string[] }
 
 // ------------------------------------------------------------------ group-map import
 
@@ -331,7 +335,7 @@ export interface SearchHits {
   profiles: ProfileCard[];            // both kinds
   events: EventCard[]; items: (ItemCard & { profile: ProfileRef })[];
   identifiers: IdentifierHit[];       // filled when the text holds any
-  totals: { profiles: number; events: number; items: number };
+  totals: { actors: number; groups: number; events: number; items: number };
 }
 /** POST /search/identifiers for pasted text of any length. */
 export interface IdentifierHit { type: string; type_label: string; value: string; norm: string; strong: boolean; profiles: ProfileRef[]; items: number }

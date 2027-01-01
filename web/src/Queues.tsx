@@ -1,0 +1,535 @@
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+import type * as T from '../contract/types'
+import {
+  Choice,
+  Confidence,
+  Confirm,
+  Data,
+  date,
+  Dialog,
+  Empty,
+  failure,
+  filled,
+  Form,
+  Heading,
+  month,
+  Options,
+  Paged,
+  Panel,
+  Popup,
+  ProfileLink,
+  ProfileSelect,
+  refresh,
+  request,
+  SearchBox,
+  StateChip,
+  Tabs,
+  TlpChip,
+  useData,
+  useParamsState,
+  useSession,
+} from './core'
+import { allowed, Decide, ItemRow, type Decision } from './Items'
+import { GradeForm } from './Claims'
+type Row = T.ItemCard & { profile: T.ProfileRef }
+const keys: Record<string, Decision> = { l: 'Link', s: 'Seal', r: 'Rule out' }
+function Queue({ rows, judge, due }: { rows: Row[]; judge: boolean; due: boolean }) {
+  const { write } = useSession(),
+    [index, pick] = useState(0),
+    [action, set] = useState<{ i: Row; what: Decision }>(),
+    [ids, select] = useState<string[]>([]),
+    { params, change } = useParamsState()
+  const pos = Math.min(index, rows.length - 1),
+    i = rows[pos]
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (
+        !judge ||
+        !i ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.metaKey ||
+        document.querySelector('dialog[open]') ||
+        (e.target as Element).matches('input:not([type=checkbox]),textarea,select')
+      )
+        return
+      const k = e.key.toLowerCase()
+      if (['j', 'k'].includes(k)) {
+        const next = Math.max(0, Math.min(rows.length - 1, pos + (k === 'j' ? 1 : -1)))
+        pick(next)
+        document.getElementById('row' + next)?.scrollIntoView({ block: 'center' })
+      }
+      if (write && keys[k] && allowed(i, keys[k])) {
+        // Otherwise the letter would also land in the field the dialog opens on.
+        e.preventDefault()
+        set({ i, what: keys[k] })
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [judge, i, pos, rows, write])
+  const selected = rows.filter((i) => ids.includes(i.id))
+  return (
+    <div className="stack">
+      {due && write && !!rows.length && (
+        <div className="row">
+          <label>
+            <input
+              type="checkbox"
+              checked={selected.length === rows.length}
+              onChange={(e) => select(e.target.checked ? rows.map((r) => r.id) : [])}
+            />
+            Select all
+          </label>
+          {!!selected.length && (
+            <Popup label={'Delete ' + selected.length + '...'} title="Delete possibles">
+              {(close) => (
+                <>
+                  <ul className="terms">
+                    {selected.map((r) => (
+                      <li key={r.id}>
+                        <code>{r.title}</code> · {r.profile.display_name} · {date(r.retention_until)}
+                      </li>
+                    ))}
+                  </ul>
+                  <Form
+                    label={'Delete ' + selected.length}
+                    done={() => {
+                      select([])
+                      close()
+                    }}
+                    save={async (v) => {
+                      const { refused } = await request<{ refused: { id: string; why: string }[] }>(
+                        '/items/purge',
+                        { ids: selected.map((i) => i.id), reason: v.reason },
+                      )
+                      if (!refused.length) return
+                      const names = new Map(rows.map((r) => [r.id, r.title]))
+                      select(refused.map((x) => x.id))
+                      void refresh()
+                      throw {
+                        ...failure(refused.length + ' of ' + selected.length + ' were not deleted'),
+                        reasons: refused.map((x) => names.get(x.id) + ': ' + x.why),
+                      }
+                    }}
+                  >
+                    <div className="warning">
+                      The content is deleted for good. The title, the hash and the history stay.
+                    </div>
+                    <label>
+                      Why?
+                      <input required name="reason" pattern=".*\S.*" />
+                    </label>
+                  </Form>
+                </>
+              )}
+            </Popup>
+          )}
+        </div>
+      )}
+      {rows.map((r, n) => (
+        <div
+          key={r.id}
+          className={'panel queue ' + (judge && pos === n ? 'selected' : '')}
+          aria-current={judge && pos === n ? 'true' : undefined}
+          id={'row' + n}
+          onFocus={() => pick(n)}
+          onClick={() => pick(n)}
+        >
+          <div className="line">
+            {due && write && (
+              <input
+                aria-label={'Select ' + r.title}
+                checked={ids.includes(r.id)}
+                onChange={(e) => select(e.target.checked ? [...ids, r.id] : ids.filter((x) => x !== r.id))}
+                type="checkbox"
+              />
+            )}
+            <ProfileLink p={r.profile} />
+          </div>
+          <ItemRow write={write} i={r} />
+        </div>
+      ))}
+      {action && <Decide i={action.i} action={action.what} close={() => set(undefined)} />}
+      {!rows.length &&
+        (params.q || due || params.state || params.kind ? (
+          <Empty clear={() => change({ q: '', expiring: '', state: '', kind: '' })}>
+            {due && !params.q ? 'Nothing is due for deletion' : 'No results'}
+          </Empty>
+        ) : (
+          <Empty>{judge ? 'No possibles waiting' : 'No evidence yet. Add it on a profile.'}</Empty>
+        ))}
+    </div>
+  )
+}
+export function Evidence() {
+  const { params, change } = useParamsState(),
+    judge = params.tab !== 'all',
+    due = !!params.expiring
+  const path =
+    '/items?' +
+    new URLSearchParams(
+      filled({
+        state: judge || due ? 'POSSIBLE' : params.state,
+        kind: judge ? '' : params.kind,
+        expiring: due ? 'true' : '',
+        q: judge ? '' : params.q,
+      }),
+    )
+  return (
+    <>
+      <Heading>Evidence</Heading>
+      <Tabs
+        current={judge ? 'judge' : 'all'}
+        items={{ judge: 'To judge', all: 'All' }}
+        on={(tab) => change({ tab, q: '', state: '', kind: '' })}
+      />
+      <div className="stack">
+        <div className="row">
+          {!judge && (
+            <>
+              <SearchBox label="Search evidence" value={params.q || ''} on={(q) => change({ q }, true)} />
+              {(['state', 'kind'] as const).map(
+                (k) =>
+                  !(due && k === 'state') && (
+                    <select
+                      key={k}
+                      className="auto"
+                      aria-label={k === 'state' ? 'State' : 'Kind'}
+                      value={params[k] || ''}
+                      onChange={(e) => change({ [k]: e.target.value })}
+                    >
+                      <option value="">{k === 'state' ? 'All states' : 'All kinds'}</option>
+                      <Options group={k} />
+                    </select>
+                  ),
+              )}
+            </>
+          )}
+          <label>
+            <input type="checkbox" checked={due} onChange={() => change({ expiring: due ? '' : 'true' })} />
+            Due for deletion
+          </label>
+        </div>
+        <Paged<Row> path={path} key={judge + ' ' + due}>
+          {(r) => <Queue rows={r} judge={judge} due={due} />}
+        </Paged>
+      </div>
+    </>
+  )
+}
+const when = (e: T.EventCard) => {
+  const one = (s: string) =>
+    e.precision === 'DAY' ? date(s) : e.precision === 'MONTH' ? month(s) : s.slice(0, 4)
+  return one(e.starts_on) + (e.ends_on && e.ends_on !== e.starts_on ? ' to ' + one(e.ends_on) : '')
+}
+type Who = { profile_id: string; name: string; part: string; known?: string }
+function EventForm({ e, done }: { e?: T.EventDetail; done: (e: T.EventDetail) => void }) {
+  const [who, set] = useState<Who[]>(
+    e?.participants.map((p) => ({
+      profile_id: p.profile?.id ?? '',
+      name: p.name,
+      part: p.part,
+      known: p.profile?.display_name,
+    })) ?? [{ profile_id: '', name: '', part: '' }],
+  )
+  const [items, choose] = useState(e?.evidence.map((i) => i.id) ?? [])
+  const found = useData<T.Page<Row>>('/items?limit=200&state=LINKED'),
+    sealed = useData<T.Page<Row>>('/items?limit=200&state=SEALED')
+  // Two profiles can hold items of the same name, so each says whose it is. Those of the participants come first.
+  const usable = new Map<string, T.ItemCard & { profile?: T.ProfileRef }>(
+      [...(e?.evidence ?? []), ...(sealed.data?.rows ?? []), ...(found.data?.rows ?? [])].map((i) => [
+        i.id,
+        i,
+      ]),
+    ),
+    near = (i: T.ItemCard) => items.includes(i.id) || who.some((w) => w.profile_id === i.profile_id),
+    offered = [...usable.values()].sort((a, b) => Number(near(b)) - Number(near(a)))
+  const change = (n: number, v: Partial<Who>) => set(who.map((w, i) => (i === n ? { ...w, ...v } : w)))
+  return (
+    <Form
+      label={e ? 'Save event' : 'Create event'}
+      save={async (v) => {
+        const body = {
+          kind: v.kind,
+          title: v.title,
+          starts_on: v.starts_on,
+          ends_on: v.ends_on || null,
+          precision: v.precision,
+          summary: v.summary,
+          location: v.location,
+          classification: v.classification,
+          participants: who
+            .filter((w) => w.profile_id || w.name.trim())
+            .map((w) => ({ ...filled({ profile_id: w.profile_id, name: w.name }), part: w.part })),
+          item_ids: items,
+        }
+        done(
+          e
+            ? await request<T.EventDetail>('/events/' + e.id, body, 'PATCH')
+            : await request<T.EventDetail>('/events', body),
+        )
+      }}
+    >
+      {e?.confidence && <div className="warning">A change to what happened clears the grade.</div>}
+      <label>
+        Title
+        <input name="title" required maxLength={300} defaultValue={e?.title} />
+      </label>
+      <div className="grid">
+        <Choice group="event" name="kind" title="Kind" initial={e?.kind} />
+        <Choice group="classification" title="Classification" initial={e?.classification ?? 'AMBER'} />
+        <label>
+          Date
+          <input name="starts_on" type="date" required defaultValue={e?.starts_on} />
+        </label>
+        <label>
+          Ended
+          <input name="ends_on" type="date" defaultValue={e?.ends_on ?? ''} />
+        </label>
+        <Choice group="precision" title="The date is exact to the" initial={e?.precision ?? 'DAY'} />
+        <label>
+          Place
+          <input name="location" maxLength={300} defaultValue={e?.location} />
+        </label>
+      </div>
+      <label>
+        Summary
+        <textarea name="summary" defaultValue={e?.summary} />
+      </label>
+      {who.map((w, n) => (
+        <fieldset className="participant" key={n}>
+          <legend>Participant {n + 1}</legend>
+          <ProfileSelect
+            label={'Profile of participant ' + (n + 1)}
+            empty="Name only"
+            initial={w.known ? { id: w.profile_id, name: w.known } : null}
+            on={(profile_id) => change(n, { profile_id, name: '' })}
+          />
+          <div className="grid">
+            {!w.profile_id && (
+              <label>
+                Name
+                <input
+                  value={w.name}
+                  maxLength={200}
+                  onChange={(x) => change(n, { name: x.target.value })}
+                />
+              </label>
+            )}
+            <label>
+              Part
+              <input
+                value={w.part}
+                maxLength={100}
+                placeholder="attacker, victim, witness"
+                onChange={(x) => change(n, { part: x.target.value })}
+              />
+            </label>
+          </div>
+        </fieldset>
+      ))}
+      <button type="button" onClick={() => set([...who, { profile_id: '', name: '', part: '' }])}>
+        Add participant
+      </button>
+      <fieldset className="stack">
+        <legend>Evidence</legend>
+        <div className="picklist">
+          {offered.map(({ id, title, profile }) => (
+            <label key={id}>
+              <input
+                type="checkbox"
+                checked={items.includes(id)}
+                onChange={(x) => choose(x.target.checked ? [...items, id] : items.filter((k) => k !== id))}
+              />
+              <code>{title}</code>
+              {profile && <small>{profile.display_name}</small>}
+            </label>
+          ))}
+          {!usable.size && <small>Link or seal evidence first</small>}
+        </div>
+      </fieldset>
+    </Form>
+  )
+}
+export function NewEvent() {
+  const nav = useNavigate(),
+    { change } = useParamsState()
+  return (
+    <Dialog title="New event" close={() => change({ new: '' })}>
+      <EventForm done={(e) => nav('/events/' + e.id)} />
+    </Dialog>
+  )
+}
+export function Events() {
+  const { params, change } = useParamsState(),
+    { write } = useSession(),
+    timeline = params.tab === 'timeline'
+  const path =
+    '/events?' +
+    new URLSearchParams(
+      Object.fromEntries(
+        Object.entries(params).filter(([k]) => ['kind', 'from', 'to', 'profile_id', 'q'].includes(k)),
+      ),
+    )
+  const create = write && (
+    <button className="primary" onClick={() => change({ new: 'event' })}>
+      New event
+    </button>
+  )
+  return (
+    <>
+      <Heading actions={create}>Events</Heading>
+      <Tabs
+        current={timeline ? 'timeline' : 'list'}
+        on={(tab) => change({ tab })}
+        items={{ list: 'List', timeline: 'Timeline' }}
+      />
+      <div className="stack">
+        <div className="row filters">
+          <SearchBox label="Search events" value={params.q || ''} on={(q) => change({ q }, true)} />
+          <label>
+            Kind
+            <select value={params.kind || ''} onChange={(e) => change({ kind: e.target.value })}>
+              <option value="">All</option>
+              <Options group="event" />
+            </select>
+          </label>
+          {['from', 'to'].map((k) => (
+            <label key={k}>
+              {k === 'from' ? 'From' : 'To'}
+              <input
+                type="date"
+                value={params[k] || ''}
+                onChange={(e) => change({ [k]: e.target.value })}
+              />
+            </label>
+          ))}
+          <label>
+            Participant
+            <ProfileSelect
+              key={params.profile_id || ''}
+              label="Participant"
+              empty="Anyone"
+              initial={params.profile_id ? { id: params.profile_id, name: 'This participant' } : null}
+              on={(profile_id) => change({ profile_id })}
+            />
+          </label>
+        </div>
+        <Paged<T.EventCard> path={path}>
+          {(rows) =>
+            rows.length ? (
+              <section className={timeline ? 'timeline' : 'panel'}>
+                {rows.map((e, n) => (
+                  <div key={e.id}>
+                    {timeline && rows[n - 1]?.starts_on.slice(0, 7) !== e.starts_on.slice(0, 7) && (
+                      <h2>{month(e.starts_on)}</h2>
+                    )}
+                    <div className="line">
+                      <time>{when(e)}</time>
+                      <StateChip value={e.kind} group="event" />
+                      <Link to={'/events/' + e.id}>{e.title}</Link>
+                      <TlpChip value={e.classification} />
+                      <small>{e.participants.map((p) => p.name).join(', ')}</small>
+                      <span className="end">
+                        <Confidence value={e.confidence} />
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            ) : (
+              <Empty
+                clear={
+                  path === '/events?'
+                    ? undefined
+                    : () => change({ kind: '', from: '', to: '', profile_id: '', q: '' })
+                }
+              >
+                {path === '/events?' ? <>No events yet {create}</> : 'No results'}
+              </Empty>
+            )
+          }
+        </Paged>
+      </div>
+    </>
+  )
+}
+export function EventPage() {
+  const { id } = useParams(),
+    nav = useNavigate(),
+    { label } = useSession()
+  return (
+    <Data<T.EventDetail> path={'/events/' + id}>
+      {(e) => (
+        <>
+          <Heading
+            actions={
+              <>
+                <TlpChip value={e.classification} />
+                {e.can_write && (
+                  <>
+                    <Popup label="Edit event" title="Edit event">
+                      {(close) => <EventForm e={e} done={close} />}
+                    </Popup>
+                    <Confirm
+                      label="Delete event"
+                      title="Delete event"
+                      doIt={async () => {
+                        await request('/events/' + e.id, undefined, 'DELETE')
+                        nav('/events')
+                      }}
+                    >
+                      The event leaves every profile that took part. Its evidence and the history stay.
+                    </Confirm>
+                  </>
+                )}
+              </>
+            }
+          >
+            {e.title}
+          </Heading>
+          <div className="stack">
+            <div className="row">
+              <StateChip value={e.kind} group="event" />
+              {when(e)}
+              {e.location && <span>{e.location}</span>}
+              <Confidence value={e.confidence} />
+              {e.can_write && (
+                <Popup label="Grade" title="Grade event">
+                  {(close) => <GradeForm now={e} cap={e} path={'/events/' + id + '/grade'} done={close} />}
+                </Popup>
+              )}
+            </div>
+            {e.summary && <p className="pre">{e.summary}</p>}
+            {e.confidence && (
+              <p>
+                <strong>
+                  {e.reliability}
+                  {e.credibility}, {label('credibility', e.credibility!).toLowerCase()}
+                </strong>{' '}
+                {e.rationale}
+              </p>
+            )}
+            <Panel title="Participants">
+              {e.participants.map((p, i) => (
+                <div className="line" key={i}>
+                  {p.profile ? <ProfileLink p={p.profile} /> : <code>{p.name}</code>}
+                  <small>{p.part}</small>
+                </div>
+              ))}
+              {!e.participants.length && <Empty>No participants</Empty>}
+            </Panel>
+            <h2>Evidence</h2>
+            {e.evidence.length ? (
+              e.evidence.map((i) => <ItemRow key={i.id} i={i} write={false} />)
+            ) : (
+              <Empty>No evidence</Empty>
+            )}
+          </div>
+        </>
+      )}
+    </Data>
+  )
+}

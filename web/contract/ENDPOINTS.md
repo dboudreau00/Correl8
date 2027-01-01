@@ -6,7 +6,7 @@ Base path `/api/v1`. Shapes are in `types.ts`. The backend and the UI are both b
 second one's value as `X-CSRF-Token` on every POST, PUT, PATCH and DELETE. Browsers accept these cookies on
 `http://localhost`, so proxy `/api` through the dev server and do not call another origin.
 
-**Failures** are always `ApiError`. **Lists** take `limit` (default 50, at most 200) and `offset`, and return `Page<T>`.
+**Failures** are always `ApiError`. Any route may answer 503 `server` while the file storage is away: nothing was changed, so the request can be repeated. **Lists** take `limit` (default 50, at most 200) and `offset`, and return `Page<T>`.
 **A change returns** the object it changed unless noted. After changing anything on a profile, fetch `ProfilePage` again: one
 edit can lower a grade, reopen the profile and move a gate.
 
@@ -17,7 +17,7 @@ code, `POST /auth/confirm`, then repeat the request.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/auth/sign-in` | `{email, password, code}` (a 6-digit code or a recovery code) | `Me`. 401 never says which part was wrong |
+| POST | `/auth/sign-in` | `{email, password, code}` (a 6-digit code or a recovery code) | `Me`. 401 never says which part was wrong. 429 `too_many` when too many are signing in at once |
 | POST | `/auth/sign-out` | | 204 |
 | GET | `/auth/me` | | `Me` |
 | POST | `/auth/confirm` | `{code}` | 204 |
@@ -32,7 +32,7 @@ code, `POST /auth/confirm`, then repeat the request.
 
 | Method | Path | Body or query | Returns |
 |---|---|---|---|
-| GET | `/profiles` | `kind, q, status, work_state, role, language, tag, platform, motivation, group, owner, confidence` (at or above), `min_completeness, active_since, sort` (`updated`, `name`, `last_seen`, `completeness`; prefix `-` to reverse) | `Page<ProfileCard>` |
+| GET | `/profiles` | `kind, q, status, work_state, role, language, tag, platform, motivation, group, owner, confidence` (at or above), `min_completeness, active_since, sort` (`updated`, `name`, `last_seen`, `completeness`; prefix `-` to reverse). Sorting or filtering by completeness is refused above 10,000 matches | `Page<ProfileCard>` |
 | GET | `/profiles.csv` | the same filters | CSV |
 | GET | `/profiles/similar` | `name, kind` | `ProfileCard[]`, for the check while typing a new name |
 | POST | `/profiles` | `{kind, display_name, subject_basis, classification, visibility?, aliases?, roles?, languages?, identifiers?: {type, value}[], force?}` | `{id}`. 409 `duplicate` unless `force` |
@@ -78,7 +78,7 @@ code, `POST /auth/confirm`, then repeat the request.
 | GET | `/items/{id}/download` | | the original, always as an attachment. Recorded in the ledger |
 | GET | `/items/{id}/messages` | `speaker, q, limit, offset` | `Page<ChatMessage>` |
 | PUT | `/items/{id}/speakers` | `{key, profile_id: string \| null, incidental}` | `Speaker` |
-| POST | `/items/{id}/search-again` | `{password?}` | 202. Dumps only, after identifiers were added |
+| POST | `/items/{id}/search-again` | `{password?}` | 202. A dump after identifiers were added, or any file whose reading failed |
 | POST | `/items/{id}/same-source-as` | `{item_id: string \| null}` | null makes it its own source again |
 
 ## Claims and relationships
@@ -105,7 +105,8 @@ code, `POST /auth/confirm`, then repeat the request.
 |---|---|---|---|
 | GET | `/events` | `from, to, kind, profile_id, q, sort` | `Page<EventCard>` |
 | POST | `/events` | `{title, kind, starts_on, ends_on?, precision, summary?, location?, classification, participants: {profile_id?, name?, part}[], item_ids?}` | `EventDetail` |
-| GET, PATCH, DELETE | `/events/{id}` | as above | `EventDetail` |
+| GET, PATCH | `/events/{id}` | as above | `EventDetail` |
+| DELETE | `/events/{id}` | | 204 |
 | POST | `/events/{id}/grade` | `{confidence, reliability, credibility, rationale}` | `EventDetail` |
 
 ## Analysis
