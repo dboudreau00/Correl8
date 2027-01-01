@@ -183,7 +183,7 @@ Every report carries its label, its review, the hash of the version it came from
 Several teams often know pieces of the same actor. Each keeps its own Correl8, and connects directly to those it trusts: no server in the middle, no shared database.
 
 **It is off until your firm allows it.** Only the master administrator turns it on, with a fresh code, and then a new connection still starts with nothing allowed to leave. After that,
-each profile is sent by a person who sees word for word what goes.
+each profile is sent by a person, who sees the list of entries before it goes.
 
 ![Three firms side by side on one actor: what we have, what each of the others has, and what to decide](docs/images/sharing.webp)
 

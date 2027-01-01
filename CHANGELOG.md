@@ -11,7 +11,7 @@
   What they share that looks like a profile of yours is flagged, and they never learn whether it matched.
 - **Your copy is yours.** Nothing a partner sends changes a profile: the database refuses it. If they call your profile not adequate, you read why, keep yours, and
   they are told.
-- **Nothing leaves by itself.** A person chooses the entries, sees word for word what will be sent, and releases it. TLP:AMBER+STRICT, TLP:RED, behaviour, ideology,
+- **Nothing leaves by itself.** A person chooses the entries, sees the list, and releases it. TLP:AMBER+STRICT, TLP:RED, behaviour, ideology,
   attribution, identity, evidence, notes and the names of your people never leave.
 - **One origin counts once.** What began with one firm is one source here, whoever passed it on. What you take comes in without a grade and rests on a text that says who told you.
 - Each statement is signed, numbered and kept with its hash. Activity has a ready-made view for partners.

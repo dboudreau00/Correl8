@@ -831,3 +831,19 @@ def test_the_same_words_are_the_same_whatever_else_each_firm_noted(pair):
         assert row["ours"] and row["cells"][0]["same"] is True and row["cells"][0]["to_do"] is None
     # Another end is another thing to say, and stands beside ours.
     assert sorted(bool(r["ours"]) for r in rows if r["type"] == "event") == [False, True]
+
+
+@pytest.mark.parametrize("label", ["AMBER_STRICT", "RED"])
+def test_a_tie_is_as_secret_as_what_it_rests_on(pair, label):
+    """Evidence raises the label of a tie's claim and not of the tie, so reading only the tie let it out under TLP:AMBER."""
+    a, b = pair
+    pa = _actor(a)
+    item = a.good("POST", f"/profiles/{pa}/items/text", json={"title": "A list", "body": "Who belongs to whom, in this story."})
+    a.good("PATCH", f"/items/{item['id']}", json={"classification": label})
+    a.good("POST", f"/profiles/{pa}/relationships", json={"type": "MEMBER_OF", "direction": "OUT", "other_name": "strict_crew__", "item_ids": [item["id"]]})
+    [row] = [r for r in a.good("GET", f"/profiles/{pa}/sharing")["rows"] if r["type"] == "tie"]
+    assert row["ours"]["label"] == label
+    said = error(a.ask("POST", f"/profiles/{pa}/sharing", json={"partner_id": a.partner, "keys": [row["key"]]}), 409)
+    assert "never leaves this firm" in str(said["reasons"])
+    _share(a, pa, _keys(a, pa, "alias").values())
+    assert "strict_crew__" not in bytes(b.rows("SELECT body FROM share_state")[0]["body"]).decode()

@@ -292,8 +292,8 @@ def of_profile(conn: Conn, user: User, p: dict) -> list[dict]:
         add({"type": "event", "kind": e["kind"], "title": e["title"], "starts_on": _iso(e["starts_on"]), "ends_on": _iso(e["ends_on"]), "precision": e["precision"],
              "summary": e["summary"], "location": e["location"], "part": part or "", "confidence": e["confidence"], "sources": _sources(rests.get(e["id"]))},
             e["classification"], rests.get(e["id"]))
-    ends = {r["id"]: r for r in all_rows(conn, """SELECT r.id, r.classification, o.visibility, o.classification AS other_label
-              FROM relationship r LEFT JOIN profile o ON o.id = CASE WHEN r.source_id = %(p)s THEN r.target_id ELSE r.source_id END
+    ends = {r["id"]: r for r in all_rows(conn, """SELECT r.id, r.classification, o.visibility, o.classification AS other_label, c.classification AS claim_label
+              FROM relationship r LEFT JOIN claim c ON c.id = r.claim_id LEFT JOIN profile o ON o.id = CASE WHEN r.source_id = %(p)s THEN r.target_id ELSE r.source_id END
              WHERE r.id = ANY(%(ids)s)""", {"p": pid, "ids": [t["id"] for t in ties]})}
     for t in ties:
         if t["suggested"]:          # nobody here has said that it is so
@@ -301,7 +301,8 @@ def of_profile(conn: Conn, user: User, p: dict) -> list[dict]:
         end, claim_id = ends[t["id"]], t["claim"] and t["claim"]["id"]
         add({"type": "tie", "relation": t["type"], "direction": t["direction"], "name": t["other"]["name"], "role": t["role"], "valid_from": _iso(t["valid_from"]),
              "valid_to": _iso(t["valid_to"]), "confidence": t["claim"] and t["claim"]["confidence"], "sources": _sources(rests.get(claim_id))},
-            access.strictest(end["classification"], end["other_label"] or "CLEAR"), rests.get(claim_id),
+            # The label of what a tie rests on is kept on its claim, and the tie is no less secret than that.
+            access.strictest(end["classification"], end["other_label"] or "CLEAR", end["claim_label"] or "CLEAR"), rests.get(claim_id),
             "Only named people may open the profile at the other end." if end["visibility"] == "RESTRICTED" else None)
     for i in all_rows(conn, """SELECT i.id, i.title, i.branding, i.classification, encode(b.sha256, 'hex') AS sha256, b.size, encode(o.sha256, 'hex') AS original, o.size AS original_size,
                                       r.origin, r.label, t.partner_id
