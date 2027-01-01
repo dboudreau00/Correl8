@@ -124,7 +124,9 @@ def _answer(gate: str, need: str, p: dict, claims: list[dict], assessed: dict, r
         said = [f"{_count(len(open_), 'claim')} still to grade{_named(open_, user)}."] if open_ else []
         if high:
             said.append(f"{_count(len(high), 'claim')} graded above what the support allows{_named(high, user)}. Grade it again, or add support.")
-        return not said, " ".join(said), _SECTION_TAB.get((open_ or high)[0]["section"], tab) if said else tab
+        mine = next((c for c in open_ or high if user is None or TLP.index(c["classification"]) <= TLP.index(user.clearance)
+                     and (c["section"] not in ("BEHAVIOUR", "IDEOLOGY", "IDENTITY") or c["section"] in user.sections)), None)
+        return not said, " ".join(said), _SECTION_TAB.get(mine["section"], tab) if mine else tab
     if gate == "sealed_exhibit":
         return any(c["sealed"] for c in claims), "No claim rests on sealed evidence. Seal at least one supporting item.", tab
     if gate == "accounts_reviewed":

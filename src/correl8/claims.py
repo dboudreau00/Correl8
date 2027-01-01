@@ -201,7 +201,7 @@ def open_claim(conn: Conn, user: User, claim_id, *, write: bool = True) -> dict:
 
 
 def _readable(conn: Conn, user: User, claim_id) -> dict:
-    row = one(conn, f"SELECT c.* FROM claim c WHERE c.id = %(id)s AND {READABLE}", readable_params(user, id=claim_id))
+    row = one(conn, f"SELECT c.* FROM claim c JOIN profile p ON p.id = c.profile_id WHERE c.id = %(id)s AND {READABLE} AND {access.VISIBLE}", readable_params(user, id=claim_id))
     if row is None:
         raise not_found("That claim")
     return row

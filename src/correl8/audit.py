@@ -304,6 +304,11 @@ def dressed(conn: Conn, user: User, shaped: list[dict], rows: list[dict]) -> lis
         refusal = r["action"] == "ACCESS_REFUSED"
         hide = refusal and pair not in may
         detail = {k: v for k, v in row["detail"].items() if k not in ("q", *_IN_THE_ROW) and (auditor or k not in ("address", "account", "known_browser"))}
+        if "filters" in detail:             # what somebody filtered by can name what this reader may not know of
+            detail["filters"] = sorted(detail["filters"])
+        if "failed_files" in detail:
+            detail["failed_files"] = len(detail["failed_files"])
+        hide = hide or bool(pair[1]) and pair[0] != "user" and (str(pair[1]) in shut or pair[0] == "profile" and pair[1] not in seen)
         who = people.get(r["actor_id"])
         out.append(row | {"actor_id": r["actor_id"], "actor_email": who and who["email"],
                           "object_type": None if hide else pair[0], "object_id": None if hide else pair[1] if refusal else row["object_id"],
@@ -342,7 +347,8 @@ def where(conn: Conn, user: User, *, actions=(), view: str | None = None, actor:
                                 SELECT id FROM app_user WHERE strpos(lower(email), lower(%(actor)s)) > 0))""")
     if object_id:
         # What was done to it, what names it as its item, and who asked for it and was refused.
-        clause.append("(object_id = %(object)s OR detail->>'item' = %(object)s::text OR detail->>'asked_for' = %(object)s::text)")
+        # Whoever may not open it gets what they would get for one that never was: that there are rows says that there is something.
+        clause.append("(object_id = %(object)s OR detail->>'item' = %(object)s::text OR detail->>'asked_for' = %(object)s::text)" if _known(conn, user, object_id) else "false")
         p["object"] = object_id
     if address:
         clause.append("detail->>'address' = %(address)s")
@@ -363,6 +369,17 @@ def where(conn: Conn, user: User, *, actions=(), view: str | None = None, actor:
         clause.append("seq <= %(last)s")
         p["last"] = last
     return " AND ".join(clause), p
+
+
+def _known(conn: Conn, user: User, object_id) -> bool:
+    """Whether this reader of the log may be told what was done to this. A kind that has no rule of its own, such as a job, hides nothing."""
+    if user.master:
+        return True
+    from correl8 import profiles
+    kinds = {r["object_type"] for r in all_rows(conn, "SELECT DISTINCT object_type FROM ledger WHERE object_id = %s", (object_id,))}
+    if not kinds:
+        return False
+    return not profiles._closed(conn, user, [(k, object_id) for k in kinds]) and ("profile" not in kinds or bool(views.refs(conn, user, [object_id])))
 
 
 def state(conn: Conn) -> dict:

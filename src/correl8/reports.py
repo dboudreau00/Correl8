@@ -389,7 +389,8 @@ _ROW = """SELECT r.*, v.number, greatest(r.classification, (SELECT max(l.classif
 #: higher since it was made.
 _READABLE = f"""{access.VISIBLE} AND r.classification <= %(clearance)s::tlp AND NOT r.sections && %(shut)s::text[]
                 AND NOT EXISTS (SELECT 1 FROM report_holds h JOIN labelled l ON l.id = h.object_id
-                                 WHERE h.report_id = r.id AND l.classification > %(clearance)s::tlp)"""
+                                 WHERE h.report_id = r.id AND l.classification > %(clearance)s::tlp)
+                AND NOT EXISTS (SELECT 1 FROM report_holds h JOIN profile q ON q.id = h.object_id WHERE h.report_id = r.id AND NOT {access.under(access.VISIBLE, "p", "q")})"""
 
 
 def _params(user: User, **more) -> dict:

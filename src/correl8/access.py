@@ -10,8 +10,13 @@ from correl8.errors import Refused, conflict, not_found
 RESTRICTED = ("BEHAVIOUR", "IDEOLOGY", "IDENTITY")
 
 #: Rows of `profile p` this user may see. Somebody who may not is never told the profile exists.
-VISIBLE = """(p.classification <= %(clearance)s::tlp AND (p.visibility = 'TEAM' OR p.owner_id = %(uid)s
+_OPEN = """(p.classification <= %(clearance)s::tlp AND (p.visibility = 'TEAM' OR p.owner_id = %(uid)s
               OR EXISTS (SELECT 1 FROM profile_access pa WHERE pa.profile_id = p.id AND pa.user_id = %(uid)s)))"""
+#: One that was merged is as closed as the one it became, and as what that became: theirs are the only label and access list that can still be changed.
+_BECAME = re.sub(r"\bp\.", "became.", _OPEN)
+VISIBLE = f"""({_OPEN} AND (p.merged_into_id IS NULL OR NOT EXISTS (
+              WITH RECURSIVE up(id) AS (SELECT p.merged_into_id UNION SELECT q.merged_into_id FROM profile q JOIN up ON q.id = up.id WHERE q.merged_into_id IS NOT NULL)
+              SELECT 1 FROM up JOIN profile became ON became.id = up.id WHERE NOT {_BECAME})))"""
 
 
 def under(condition: str, old: str, new: str) -> str:

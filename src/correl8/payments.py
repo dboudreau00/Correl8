@@ -340,8 +340,9 @@ def _record(conn: Conn, user: User, action: str, row: dict, pages, **more) -> No
     """One ledger row for each page it concerns, as for an event. Who may not see the payment does not see the row."""
     said = {"txid": row["txid"], "amount": " ".join(x for x in (amount(row["amount"]), row["asset"]) if x) or None,
             "sender": row["from_value"], "receiver": row["to_value"]}
+    then = {"then": {"classification": row["classification"], "closed": False}} | more
     for page in dict.fromkeys(pages):
-        ledger.record(conn, user, action, "payment", row["id"], page, **{k: v for k, v in said.items() if v}, **more)
+        ledger.record(conn, user, action, "payment", row["id"], page, **{k: v for k, v in said.items() if v}, **then)
 
 
 def _own_up(conn: Conn, user: User, home: dict, given: dict, facts: dict, item_id) -> None:
@@ -430,6 +431,7 @@ def change(conn: Conn, user: User, payment_id, given: dict) -> dict:
     told = {k for k in changed if not k.endswith(("_norm", "_type"))}
     show = lambda r: {k: amount(r[k]) if k == "amount" else r[k] for k in sorted(told)} | ({"classification": r["classification"]} if label != row["classification"] else {})  # noqa: E731
     _record(conn, user, "PAYMENT_CHANGED", now, [home["id"], *(p["id"] for p in others)], was=show(row), now=show(now),
+            then={"classification": access.strictest(row["classification"], label), "closed": False},
             **({"items": [str(i) for i in item_ids]} if item_ids is not None else {}))
     _own_up(conn, user, home, given, facts, next(iter(item_ids or ()), None))
     access.touched(conn, home["id"])

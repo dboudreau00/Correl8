@@ -141,7 +141,7 @@ def add_indicator(conn: Conn, user: User, profile_id, *, dimension: str, stateme
 def _remove(conn: Conn, user: User, table: str, id_, section: str, what: str) -> None:
     """Take a row of `table` off its profile and withdraw its claim with it."""
     row = one(conn, f"SELECT * FROM {table} WHERE id = %s AND removed_at IS NULL", (id_,))
-    if row is None or section not in user.sections:
+    if row is None or section not in user.sections or not views.refs(conn, user, [row["profile_id"]]):
         raise not_found(what)
     access.open_profile(conn, user, row["profile_id"])
     claims.lock_reach(conn, claim_ids=[row["claim_id"]], profile_ids=[row["profile_id"]])

@@ -276,7 +276,7 @@ def export_listing(conn: Conn, user: User, f: dict):
                   "; ".join(c["roles"]), "; ".join(c["languages"]), "; ".join(c["tags"]), c["owner"]["name"], c["completeness"],
                   c["attribution"], c["first_seen"], c["last_seen"], c["updated_at"]] for c in cards(conn, user, chunk)]
     from correl8 import exports
-    ledger.record(conn, user, "PROFILES_EXPORTED", rows=len(rows), filters={k: str(v) for k, v in f.items() if v not in (None, "")})
+    ledger.record(conn, user, "PROFILES_EXPORTED", rows=len(rows), filters={k: str(v) for k, v in f.items() if k != "q" and v not in (None, "")})
     return exports.csv_response("profiles.csv", ["id", "kind", "name", "status", "work_state", "classification", "aliases", "roles",
                                                  "languages", "tags", "owner", "completeness", "attribution", "first_seen",
                                                  "last_seen", "updated_at"], rows, conn)
@@ -758,7 +758,7 @@ def page(conn: Conn, user: User, profile_id) -> dict:
 def avatar_item(conn: Conn, user: User, profile_id):
     """The evidence item that is the picture. `items.image` opens it, so clearance and the record are as for any item."""
     p = access.open_profile(conn, user, profile_id)
-    found = value(conn, "SELECT id FROM item WHERE id = %s AND profile_id = %s AND state <> 'RULED_OUT'", (p["avatar_item_id"], p["id"]))
+    found = value(conn, "SELECT id FROM item WHERE id = %s AND profile_id = %s AND state <> 'RULED_OUT' AND classification <= %s::tlp", (p["avatar_item_id"], p["id"], user.clearance))
     if found is None:
         raise not_found("That picture")
     return found
@@ -830,6 +830,7 @@ def _shown(table: str, alias: str, *conditions: str, join: str = "", of: str = "
 _CLEARED, _NOT_SHUT = "x.classification <= %(clearance)s::tlp", "NOT x.sections && %(shut)s::text[]"
 _WITH_CLAIM = f"EXISTS (SELECT 1 FROM claim c WHERE c.id = x.claim_id AND {claims.READABLE})"
 _ONLY_OPEN_ENDS = f"NOT EXISTS (SELECT 1 FROM profile p WHERE p.id IN ({{}}) AND NOT {access.VISIBLE})"
+_PARTS_CLEARED = "NOT EXISTS (SELECT 1 FROM {0}_holds h JOIN labelled l ON l.id = h.object_id WHERE h.{0}_id = x.id AND l.classification > %(clearance)s::tlp)"
 _CLAIM = _shown("claim", "x", _claim_seen("x"))
 #: What a ledger row can be about, and which of `ids` this reader may open. An alias or an identifier that is gone is not
 #: hidden by this; where it was read from, which its rows name, can still hide it.
@@ -841,8 +842,8 @@ _MAY_OPEN = {
                     NOT EXISTS (SELECT 1 FROM event_participant ep WHERE ep.event_id = x.id AND ep.profile_id IS NOT NULL)
                     OR EXISTS (SELECT 1 FROM event_participant ep JOIN profile p ON p.id = ep.profile_id
                                 WHERE ep.event_id = x.id AND {access.VISIBLE}))""",
-    "report": _shown("report", "x", _CLEARED, _NOT_SHUT),
-    "version": _shown("profile_version", "x", _CLEARED, _NOT_SHUT),
+    "report": _shown("report", "x", _CLEARED, _NOT_SHUT, _PARTS_CLEARED.format("report")),
+    "version": _shown("profile_version", "x", _CLEARED, _NOT_SHUT, _PARTS_CLEARED.format("version")),
     "style_comparison": f"""SELECT x.id FROM style_comparison x WHERE x.id = ANY(%(ids)s::uuid[]) AND {_ONLY_OPEN_ENDS.format("x.profile_id, x.other_id")}
                                AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(x.inputs) t JOIN item i ON i.id = t.value::uuid
                                                 WHERE i.classification > %(clearance)s::tlp)""",
@@ -868,10 +869,13 @@ _MAY_OPEN = {
                   WHERE x.id = ANY(%(ids)s::uuid[]) AND NOT {access.VISIBLE}""",
 }
 #: Keys of a row's detail that name another profile, and keys that hold ids of items.
-_NAMES_PROFILE = ("other", "other_id", "loser", "winner", "new_profile", "source_profile", "is_profile")
+_NAMES_PROFILE = ("other", "other_id", "loser", "winner", "new_profile", "source_profile", "is_profile", "was_profile")
 _NAMES_ITEMS = ("items", "exhibits", "same_as", "from_item")
 #: What a changed profile said, which a later reader may not have been meant to read.
-_SAID = ("display_name", "summary", "subject_basis", "roles", "languages", "tags", "avatar_item_id", "case_reference", "legal_basis", "officer_in_case")
+_SAID = ("display_name", "summary", "subject_basis", "roles", "languages", "tags", "avatar_item_id", "case_reference", "legal_basis", "officer_in_case",
+         "title", "location", "source_url", "authority", "exhibit_ref", "note", "amount", "txid", "from_value", "to_value")
+#: What a payment's row says of it beside that.
+_SAID_OF_A_PAYMENT = ("amount", "txid", "sender", "receiver")
 
 
 def _shut(user: User) -> list[str]:
@@ -956,13 +960,17 @@ def _redact(conn: Conn, user: User, rows: list[dict]) -> None:
         for key in _NAMES_ITEMS:
             if detail.get(key):
                 kept = [x for x in listed(detail[key]) if str(x) not in unseen]
+                if r["action"] == "STYLE_FINGERPRINTED" and len(kept) < len(detail[key]):
+                    detail.pop("words", None)
                 detail[key] = kept if isinstance(detail[key], list) else next(iter(kept), None)
         for d in both(detail):
             if str(d.get("avatar_item_id")) in unseen:
                 detail |= {k: {n: v for n, v in detail[k].items() if n != "avatar_item_id"} for k in ("was", "now")}
         if (then := detail.pop("then", None)) and not (TLP.index(then["classification"]) <= TLP.index(user.clearance)
                                                        and (not then["closed"] or mine and mine["listed"])):
-            detail |= {k: {n: v for n, v in detail[k].items() if n not in _SAID} for k in ("was", "now")}
+            detail |= {k: {n: v for n, v in detail[k].items() if n not in _SAID} for k in ("was", "now") if k in detail}
+            for k in _SAID_OF_A_PAYMENT:
+                detail.pop(k, None)
         if r["action"] == "ACCESS_CHANGED" and not (user.can_write and (user.is_admin or mine and mine["owns"])):
             for k in ("people", "added", "removed"):
                 detail.pop(k, None)
@@ -1052,9 +1060,34 @@ def _owner_may_open(conn: Conn, owner_id, classification: str) -> None:
                        "administrator to change their clearance.")
 
 
+#: Payments `x` with an end that this profile holds.
+_PAID = """EXISTS (SELECT 1 FROM account a WHERE a.profile_id = %(p)s AND a.held_by = 'ACTOR'
+                      AND (a.type, a.norm) IN ((x.from_type, x.from_norm), (x.to_type, x.to_norm)))"""
+
+
+def _it_is_in(conn: Conn, profile_id) -> tuple[list, list]:
+    """(events it takes part in, payments of its)."""
+    p = {"p": profile_id}
+    return [r["event_id"] for r in all_rows(conn, "SELECT DISTINCT event_id FROM event_participant WHERE profile_id = %(p)s", p)], \
+        [r["id"] for r in all_rows(conn, f"SELECT x.id FROM payment x WHERE x.removed_at IS NULL AND {_PAID}", p)]
+
+
+def _raise_what_it_is_in(conn: Conn, user: User, profile_id, label: str) -> None:
+    """An event or a payment is never under a looser label than a profile it is about, whichever came first."""
+    p = {"l": label, "p": profile_id}
+    events = _returned(conn, """UPDATE event SET classification = %(l)s::tlp, updated_at = now() WHERE classification < %(l)s::tlp AND removed_at IS NULL
+                                 AND id IN (SELECT event_id FROM event_participant WHERE profile_id = %(p)s) RETURNING id""", p)
+    paid = _returned(conn, f"""UPDATE payment x SET classification = %(l)s::tlp, updated_at = now() WHERE x.classification < %(l)s::tlp AND x.removed_at IS NULL AND {_PAID}
+                                RETURNING id""", p)
+    claims.supersede(conn, user, event_ids=events, other_ids=paid, why="a profile it is about was given a stricter label")
+
+
 def change(conn: Conn, user: User, profile_id, changes: dict) -> None:
     """PATCH. `changes` holds only what was sent."""
     access.open_profile(conn, user, profile_id)
+    if "classification" in changes:             # every page whose reports hold what may have to be raised with it
+        events, paid = _it_is_in(conn, profile_id)
+        claims.lock_reach(conn, event_ids=events, other_ids=paid, profile_ids=[profile_id])
     p = access.open_profile(conn, user, profile_id, hold=True)
     if set(changes) - _MANAGED or not _manages(user, p):
         access.open_profile(conn, user, profile_id, write=True)
@@ -1102,6 +1135,8 @@ def change(conn: Conn, user: User, profile_id, changes: dict) -> None:
     _seen_dates(new.get("first_seen", p["first_seen"]), new.get("last_seen", p["last_seen"]))
     conn.execute(f"UPDATE profile SET {', '.join(f'{k} = %({k})s' for k in new)} WHERE id = %(id)s", new | {"id": p["id"]})
     after = p | new
+    if "classification" in new and not lowers:
+        _raise_what_it_is_in(conn, user, p["id"], new["classification"])
     # The label and the audience it was written for stay with the words: the profile can be opened to more people later.
     ledger.record(conn, user, "PROFILE_CHANGED", "profile", p["id"], p["id"], fields=sorted(new),
                   was={k: _kept(p[k]) for k in new}, now={k: _kept(new[k]) for k in new},
@@ -1196,8 +1231,9 @@ def _hold(conn: Conn, *ids) -> None:
                              UNION ALL SELECT s.item_id, 'item' FROM style_saved s JOIN style_comparison c ON c.id = s.comparison_id
                                         WHERE c.profile_id = ANY(%(p)s::uuid[]) OR c.other_id = ANY(%(p)s::uuid[])""",
                     {"p": [str(i) for i in ids]})
+    within = [_it_is_in(conn, i) for i in ids]
     claims.lock_reach(conn, claim_ids=[r["id"] for r in rows if r["what"] == "claim"], item_ids=[r["id"] for r in rows if r["what"] == "item"],
-                      profile_ids=ids)
+                      event_ids=[e for events, _ in within for e in events], other_ids=[x for _, paid in within for x in paid], profile_ids=ids)
 
 
 def opens_wider(conn: Conn, winner: dict, loser: dict) -> bool:
@@ -1302,6 +1338,7 @@ def merge(conn: Conn, user: User, winner_id, loser_id, reason: str) -> None:
     ledger.record(conn, user, "PROFILE_MERGED", "profile", winner["id"], winner["id"], loser=loser["id"], merge=merge_id,
                   reason=reason.strip())
     ledger.record(conn, user, "PROFILE_MERGED", "profile", loser["id"], loser["id"], winner=winner["id"], merge=merge_id)
+    _raise_what_it_is_in(conn, user, winner["id"], label)
     claims.review_again(conn, moved["claim"])
     claims.recheck_profile(conn, user, winner["id"], "two profiles were merged")
     # Undoing it asks what was written after this row, which is the last one the merge itself wrote.

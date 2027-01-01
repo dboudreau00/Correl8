@@ -1174,7 +1174,8 @@ def edit(conn: Conn, user: User, item_id, fields: dict) -> dict:
             jobs.enqueue(conn, "remove_files", {}, user=user)
     told = changed | {k: v for k, v in columns.items() if k == "retention_until" and v != item[k]}
     ledger.record(conn, user, "ITEM_CHANGED", "item", item["id"], item["profile_id"], fields=sorted(changed),
-                  was=_told(item, told), now=_told(told, told), **({"avatar_cleared": True} if cleared.get("avatar") else {}))
+                  was=_told(item, told), now=_told(told, told),
+                  then={"classification": access.strictest(item["classification"], changed.get("classification") or "CLEAR"), "closed": False}, **({"avatar_cleared": True} if cleared.get("avatar") else {}))
     for m in cleared["matches"]:
         ledger.record(conn, user, "ITEM_PURGED", "item", m["id"], m["profile_id"], reason="The dump it was taken from is read as something else now.")
     if "kind" in changed:
@@ -1247,7 +1248,8 @@ def _need_rereadable(conn: Conn, user: User, item: dict) -> None:
           FROM t JOIN forum_link s ON s.item_id = t.id JOIN forum_account a ON a.id = s.account_id WHERE s.removed_at IS NULL
         UNION SELECT 'speaker', s.speaker, s.profile_id IS NULL OR EXISTS (SELECT 1 FROM profile p WHERE p.id = s.profile_id AND {access.VISIBLE})
           FROM chat_speaker s WHERE s.item_id = %(item)s AND (s.profile_id IS NOT NULL OR s.incidental)
-        UNION SELECT 'account', a.value, t.classification <= %(clearance)s::tlp FROM t JOIN account a ON a.item_id = t.id WHERE t.id <> %(item)s
+        UNION SELECT 'account', a.value, t.classification <= %(clearance)s::tlp AND {access.VISIBLE}
+          FROM t JOIN account a ON a.item_id = t.id JOIN profile p ON p.id = a.profile_id WHERE t.id <> %(item)s
         UNION SELECT 'match', t.title, t.classification <= %(clearance)s::tlp
           FROM t WHERE t.id <> %(item)s AND (t.state <> 'POSSIBLE' OR t.classification > %(clearance)s::tlp) AND t.purged_at IS NULL
         UNION SELECT 'cited', i.title, i.classification <= %(clearance)s::tlp
@@ -1336,7 +1338,7 @@ def move(conn: Conn, user: User, item_id, profile_id, reason: str) -> dict:
 
     ids, live = [m["id"] for m in moving], [m for m in moving if not m["purged_at"]]
     conn.execute("""UPDATE item SET profile_id = %(to)s, classification = greatest(classification, %(label)s::tlp), written_by_subject = false
-                     WHERE id = ANY(%(ids)s)""", {"to": to["id"], "label": to["classification"], "ids": ids})
+                     WHERE id = ANY(%(ids)s)""", {"to": to["id"], "label": access.strictest(to["classification"], home["classification"]), "ids": ids})
     conn.execute("""UPDATE item SET state = 'POSSIBLE', relevance = NULL, relevance_reason = '', retention_warned_at = NULL, retention_until = coalesce(retention_until, %s)
                      WHERE id = ANY(%s)""", (_on_the_clock(conn), [m["id"] for m in live]))
     conn.execute("UPDATE import_batch SET profile_id = %s WHERE item_id = ANY(%s)", (to["id"], ids))
@@ -1424,7 +1426,9 @@ def _label_what_rests_on(conn: Conn, item_id, label: str) -> None:
                 """UPDATE payment SET classification = %(l)s::tlp WHERE classification < %(l)s::tlp AND id IN (
                           SELECT pi.payment_id FROM payment_item pi JOIN item i ON i.id = pi.item_id WHERE %(id)s IN (i.id, i.parent_id))""",
                 """UPDATE forum_sighting SET classification = %(l)s::tlp WHERE classification < %(l)s::tlp AND item_id IN (
-                          SELECT i.id FROM item i WHERE %(id)s IN (i.id, i.parent_id))"""):
+                          SELECT i.id FROM item i WHERE %(id)s IN (i.id, i.parent_id))""",
+                """UPDATE relationship SET classification = %(l)s::tlp WHERE classification < %(l)s::tlp AND import_id IN (
+                          SELECT b.id FROM import_batch b JOIN item i ON i.id = b.item_id WHERE %(id)s IN (i.id, i.parent_id))"""):
         conn.execute(sql, {"l": label, "id": item_id})
 
 
@@ -1506,7 +1510,7 @@ def held(conn: Conn, user: User, item: dict) -> list[dict]:
         UNION SELECT 'hypothesis', h.statement, NOT h.names_person OR 'IDENTITY' = ANY(%(sections)s)
           FROM t JOIN hypothesis_item x ON x.item_id = t.id JOIN hypothesis h ON h.id = x.hypothesis_id WHERE h.removed_at IS NULL
         UNION SELECT 'shared', '', true FROM t WHERE {_ADDED_FROM} t.id)
-        UNION SELECT 'account', a.value, true FROM t JOIN account a ON a.item_id = t.id
+        UNION SELECT 'account', a.value, {access.VISIBLE} FROM t JOIN account a ON a.item_id = t.id JOIN profile p ON p.id = a.profile_id
         UNION SELECT 'payment', coalesce(x.amount::text || ' ' || x.asset, 'an amount not known'), x.classification <= %(clearance)s::tlp
           FROM t JOIN payment_item pi ON pi.item_id = t.id JOIN payment x ON x.id = pi.payment_id WHERE x.removed_at IS NULL
         UNION SELECT 'forum', a.forum, s.classification <= %(clearance)s::tlp
@@ -2000,7 +2004,7 @@ def set_speaker(conn: Conn, user: User, item_id, *, key: str, profile_id, incide
         raise not_found("That speaker")
     conn.execute("UPDATE chat_speaker SET profile_id = %s, incidental = %s WHERE item_id = %s AND speaker_key = %s",
                  (profile_id, incidental, item["id"], key))
-    ledger.record(conn, user, "CHAT_SPEAKER_SET", "item", item["id"], item["profile_id"], speaker=key,
+    ledger.record(conn, user, "CHAT_SPEAKER_SET", "item", item["id"], item["profile_id"], speaker=key, was_profile=str(was["profile_id"]) if was["profile_id"] else None,
                   is_profile=str(profile_id) if profile_id else None, incidental=incidental)
     if was["profile_id"] and not was["incidental"] and (incidental or str(was["profile_id"]) != str(profile_id or "")):
         _end_comparisons(conn, user, item["id"], "a speaker it read is no longer taken for this actor", who=was["profile_id"],

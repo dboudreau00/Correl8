@@ -187,7 +187,7 @@ def test_a_restricted_profile_is_no_blind_spot_for_the_master_and_stays_one_for_
     error(admin.get("/ledger", params={"profile_id": str(p["id"])}), 404, "not_found")
     blind = admin.get("/ledger", params={"actor": str(ida.user.id)}).json()["rows"]
     closed = [r for r in blind if r["action"] in ("ACCESS_CHANGED", "ITEM_OPENED")]
-    assert len(closed) == 2 and all(r["profile"] is None and r["detail"] == {} and r["object"]["label"] is None for r in closed)
+    assert len(closed) == 2 and all(r["profile"] is None and r["detail"] == {} and r["object"] is None and r["object_id"] is None for r in closed)
     assert p["display_name"] not in str(blind) and "Screenshot" not in str(blind) and str(friend.user.id) not in str(blind)
 
     rows = chief.get("/ledger", params={"profile_id": str(p["id"])}).json()["rows"]

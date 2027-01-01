@@ -287,7 +287,9 @@ def _read(conn: Conn, user: User, batch_id) -> dict:
                                  "on_profile": (f["type"], f["norm"]) in mine, "also_on": held[(f["type"], f["norm"])]}
                                 for f in r["identifiers"] if "type" in f],
                 "match": known.get(r["match_id"]), "match_reason": r["match_reason"] if r["match_id"] in known else None,
-                "decision": r["decision"], "decided": known.get(r["decided_id"])} for r in parties],
+                # One matched to a page this reader may not open is as undecided to them as one that matched nothing.
+                "decision": None if r["decision"] == "MATCH" and (r["decided_id"] or r["match_id"]) not in known else r["decision"],
+                "decided": known.get(r["decided_id"])} for r in parties],
             "ties": [{"id": r["id"], "source_name": names.get(r["tie_source"], ""), "target_name": names.get(r["tie_target"], ""),
                       "type": r["tie_type"], "label": RELATIONSHIPS[r["tie_type"]]["label"], "role": r["tie_role"],
                       "valid_from": r["valid_from"], "valid_to": r["valid_to"], "evidence": "" if gone else r["evidence"],
@@ -476,7 +478,7 @@ def _add_known(conn: Conn, user: User, to: dict, page: dict, batch: dict, row: d
         access.open_profile(conn, user, to["id"], write=True)
     except Refused:
         return          # a tie to it may be drawn from the other end, but its own page is not this analyst's to change
-    if new_names and (access.strictest(to["classification"], batch["item_classification"]) != to["classification"]
+    if new_names and (access.strictest(to["classification"], batch["item_classification"], page["classification"]) != to["classification"]
                       or to["id"] != page["id"] and profiles.opens_wider(conn, to, page)):
         raise conflict(f"The import would show {', '.join(f'“{n}”' for n in new_names[:5])} on {to['display_name']}, and more people read that "
                        "page than may open the item the names come from. Nothing was created.",
