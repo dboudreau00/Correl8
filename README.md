@@ -7,6 +7,7 @@
 
 <p align="center"><b>Threat actor profiles that show their evidence.</b></p>
 
+
 <p align="center">
   <a href="https://github.com/dboudreau00/Correl8/actions/workflows/ci.yml"><img src="https://github.com/dboudreau00/Correl8/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/dboudreau00/Correl8/releases"><img src="https://img.shields.io/github/v/release/dboudreau00/Correl8?color=1D4ED0" alt="Release"></a>
@@ -25,6 +26,7 @@ crew has a page. Anything that might concern them can be dropped on it. What you
 is not known, and can be checked years later.
 
 > The screenshots show the case that `correl8 demo` makes. Every person, crew, message and picture in it is invented.
+> Yes, I clankermaxxed this with Claude to accelerate a full UX, QA and engineering cycle. It is thoroughly tested and adversarial reviewed twice.
 
 [What you get](#what-you-get) · [Evidence](#get-evidence-in) · [Branding](#branding) · [Grades](#grades-that-have-to-be-earned) · [Analysis](#see-the-whole-picture) · [Money](#follow-the-money) · [Keeping evidence](#keep-it-and-prove-it) · [Reports](#reports) · [Audit log](#the-whole-audit-log) · [Run it](#run-it)
 
