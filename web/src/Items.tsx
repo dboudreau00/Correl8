@@ -79,7 +79,9 @@ export function Decide({ i, action, close }: { i: T.ItemCard; action: Decision; 
     until = date(new Date(Date.now() + meta.policy.sealed_days * 86400000).toISOString())
   return (
     <Dialog title={action} close={close}>
-      <strong><ItemTitle title={i.title} /></strong>
+      <strong>
+        <ItemTitle title={i.title} />
+      </strong>
       <Form
         label={action}
         done={close}
@@ -621,7 +623,7 @@ function Chat({ d }: { d: T.ItemDetail }) {
           </Action>
         )}
       </div>
-      <ul className="speakers">
+      <ul className="speakers" aria-label="Speakers" tabIndex={0}>
         {chat.speakers.map((s) => (
           <SpeakerRow key={s.key} s={s} d={d} />
         ))}
@@ -647,7 +649,7 @@ function Messages({ d }: { d: T.ItemDetail }) {
       }),
     r = useData<T.Page<T.ChatMessage>>(path(at), true, { keep: true }),
     total = r.data?.total ?? 0,
-    subjects = new Set(d.chat!.speakers.filter(s => s.profile?.id === d.profile_id).map(s => s.key))
+    subjects = new Set(d.chat!.speakers.filter((s) => s.profile?.id === d.profile_id).map((s) => s.key))
   // Messages come in order, so the day is found by halving instead of by reading everything before it.
   async function jump(day: string) {
     let low = 0,
@@ -830,7 +832,7 @@ function Dump({ d }: { d: T.ItemDetail }) {
       {x && (
         <Panel title="Searched for">
           <div className="pad stack">
-            <ul className="terms mono">
+            <ul className="terms mono" aria-label="Searched for" tabIndex={0}>
               {x.needles.map((n) => (
                 <li key={n}>{n}</li>
               ))}
@@ -1113,7 +1115,7 @@ function Content({ d }: { d: T.ItemDetail }) {
         </>
       )}
       <h2>Custody log</h2>
-      <div className="log">
+      <div className="log" role="region" aria-label="Custody log" tabIndex={0}>
         {d.custody.map((l) => (
           <div key={l.seq}>
             <time>{stamp(l.at)}</time> {l.label} · {l.actor}

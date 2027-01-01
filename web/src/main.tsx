@@ -45,7 +45,8 @@ import { ComparePage } from './Analysis'
 import { Users, Activity, Settings } from './Admin'
 import { Password, Theme } from './Account'
 // Words that start with a letter, two at most: "Ana Moss (demo)" is AM.
-const initials = (name: string) => (name.match(/(?<=^|\s)\p{L}/gu) ?? ['?']).slice(0, 2).join('').toUpperCase()
+const initials = (name: string) =>
+  (name.match(/(?<=^|\s)\p{L}/gu) ?? ['?']).slice(0, 2).join('').toUpperCase()
 function Logo() {
   return (
     <span className="brand" role="img" aria-label="Correl8">
@@ -237,6 +238,11 @@ function Results({
     identifiers = ids.data ?? h?.identifiers ?? []
   const all = '/search?q=' + encodeURIComponent(q)
   let n = 0
+  function copyOption() {
+    if (full) return
+    const i = n++
+    return { id: 'hit' + i, selected: i === active }
+  }
   function option(content: Slot, to?: string, click?: () => void) {
     const i = n++
     return (
@@ -258,8 +264,8 @@ function Results({
   }
   function group(title: string, rows: Slot[], href?: string, total = rows.length) {
     return rows.length ? (
-      <div key={title}>
-        <h3>{title}</h3>
+      <div key={title} role={full ? undefined : 'group'} aria-label={full ? undefined : title}>
+        <h3 aria-hidden={!full}>{title}</h3>
         {rows}
         {href &&
           total > rows.length &&
@@ -273,7 +279,7 @@ function Results({
         'Identifiers',
         identifiers.flatMap((a) => [
           <div className="hitid" key={a.type + a.norm}>
-            <Identifier a={{ ...a, value: a.norm }} />
+            <Identifier a={{ ...a, value: a.norm }} copyOption={copyOption()} />
             <small>
               {[
                 a.items > 0 && 'In ' + a.items + (a.items === 1 ? ' item' : ' items'),
@@ -429,7 +435,7 @@ function Search() {
             toggle(true)
             const n = document.querySelectorAll('#hits [role=option]').length
             if (n) {
-              const i = (active + (e.key === 'ArrowUp' ? (active < 0 ? -2 : -1) : 1) + n) % n
+              const i = e.key === 'ArrowUp' ? (Math.max(active, 0) + n - 1) % n : (active + 1) % n
               pick(i)
               document.getElementById('hit' + i)?.scrollIntoView({ block: 'nearest' })
             }
@@ -472,17 +478,24 @@ function Home() {
       <Heading>Home</Heading>
       <Data<T.Home> path="/home">
         {(h) => {
-          const known = new Map([...h.recent, ...h.reopened].map(p => [p.id, p]))
+          const known = new Map([...h.recent, ...h.reopened].map((p) => [p.id, p]))
           const queue = (title: string, { rows, total }: T.Page<T.ItemCard>, path: string) =>
             rows.length > 0 && (
-              <Panel title={title} action={<Link className="button primary" to={path}>See all {total}</Link>}>
+              <Panel
+                title={title}
+                action={
+                  <Link className="button primary" to={path}>
+                    See all {total}
+                  </Link>
+                }
+              >
                 {rows.map((i) => (
                   <div className="line inbox" key={i.id}>
                     <div>
                       <ItemLink i={i} />
                       <div className="row">
                         <KindIcon kind={i.kind} />
-                        <code>{known.get(i.profile_id)?.display_name}</code>
+                        {known.has(i.profile_id) && <code>{known.get(i.profile_id)?.display_name}</code>}
                         <small className={path === '/evidence' ? '' : 'due'}>
                           {path === '/evidence' ? age(i.created_at) : date(i.retention_until)}
                         </small>
@@ -497,9 +510,11 @@ function Home() {
             rows.length > 0 && (
               <Panel title={title}>
                 {rows.map((p) => (
-                  <div className="line recent" key={p.id}>
+                  <div className="line" key={p.id}>
                     <ProfileLink p={p} />
-                    {p.possibles > 0 && <Link to={urlFor(p) + '?tab=evidence'}>Possibles {p.possibles}</Link>}
+                    {p.possibles > 0 && (
+                      <Link to={urlFor(p) + '?tab=evidence&tray=open'}>Possibles {p.possibles}</Link>
+                    )}
                     <TlpChip value={p.classification} />
                     <small className="end">{age(p.updated_at)}</small>
                   </div>
@@ -508,54 +523,54 @@ function Home() {
             )
           return (
             <div className="home">
-              <div className="stack priorities">
-              {profiles('Reopened profiles', h.reopened)}
-              {!!h.reviews.length && (
-                <Panel title="Reviews waiting for me">
-                  {h.reviews.map((v) => (
-                    <div className="line" key={v.id}>
-                      <Link className="mono" to={'/versions/' + v.id}>
-                        {v.profile.display_name} · v{v.number}
-                      </Link>
-                      <TlpChip value={v.classification} />
-                      <small className="end">{v.author.name}</small>
-                    </div>
-                  ))}
-                </Panel>
-              )}
-              {!!h.tasks.length && (
-                <Panel title="My tasks">
-                  {h.tasks.map((t) => (
-                    <div key={t.id} className="line">
-                      {write && (
-                        <Action doIt={() => request('/tasks/' + t.id, { done: true }, 'PATCH')}>
-                          Done
-                        </Action>
-                      )}
-                      <span className="grow">{t.title}</span>
-                      <ProfileLink p={t.profile} />
-                      <TlpChip value={t.profile.classification} />
-                      <small className="end">{t.due && 'Due ' + date(t.due)}</small>
-                    </div>
-                  ))}
-                </Panel>
-              )}
-              {queue('Possibles', { rows: h.possibles.oldest, total: h.possibles.total }, '/evidence')}
-              {queue('Due for deletion within 14 days', h.expiring, '/evidence?expiring=true')}
+              <div className="stack">
+                {profiles('Reopened profiles', h.reopened)}
+                {!!h.reviews.length && (
+                  <Panel title="Reviews waiting for me">
+                    {h.reviews.map((v) => (
+                      <div className="line" key={v.id}>
+                        <Link className="mono" to={'/versions/' + v.id}>
+                          {v.profile.display_name} · v{v.number}
+                        </Link>
+                        <TlpChip value={v.classification} />
+                        <small className="end">{v.author.name}</small>
+                      </div>
+                    ))}
+                  </Panel>
+                )}
+                {!!h.tasks.length && (
+                  <Panel title="My tasks">
+                    {h.tasks.map((t) => (
+                      <div key={t.id} className="line">
+                        {write && (
+                          <Action doIt={() => request('/tasks/' + t.id, { done: true }, 'PATCH')}>
+                            Done
+                          </Action>
+                        )}
+                        <span className="grow">{t.title}</span>
+                        <ProfileLink p={t.profile} />
+                        <TlpChip value={t.profile.classification} />
+                        <small className="end">{t.due && 'Due ' + date(t.due)}</small>
+                      </div>
+                    ))}
+                  </Panel>
+                )}
+                {queue('Possibles', { rows: h.possibles.oldest, total: h.possibles.total }, '/evidence')}
+                {queue('Due for deletion within 14 days', h.expiring, '/evidence?expiring=true')}
               </div>
               <div className="stack updates">
-              {!!h.events.length && (
-                <Panel title="Recent events">
-                  {h.events.map((e) => (
-                    <div key={e.id} className="line">
-                      <Link to={'/events/' + e.id}>{e.title}</Link>
-                      <TlpChip value={e.classification} />
-                      <small className="end">{date(e.starts_on)}</small>
-                    </div>
-                  ))}
-                </Panel>
-              )}
-              {profiles('Recently updated profiles', h.recent)}
+                {!!h.events.length && (
+                  <Panel title="Recent events">
+                    {h.events.map((e) => (
+                      <div key={e.id} className="line">
+                        <Link to={'/events/' + e.id}>{e.title}</Link>
+                        <TlpChip value={e.classification} />
+                        <small className="end">{date(e.starts_on)}</small>
+                      </div>
+                    ))}
+                  </Panel>
+                )}
+                {profiles('Recently updated profiles', h.recent)}
               </div>
               {![
                 h.reviews,
@@ -667,10 +682,7 @@ function Frame() {
         </button>
         <div className="relative">
           <button
-            aria-label={
-              'User menu ' +
-              initials(user.name)
-            }
+            aria-label={'User menu ' + initials(user.name)}
             className="icon"
             onClick={() => pop('account')}
           >

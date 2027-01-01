@@ -87,10 +87,11 @@ function Queue({ rows, judge, due }: { rows: Row[]; judge: boolean; due: boolean
             <Popup label={'Delete ' + selected.length + '...'} title="Delete possibles">
               {(close) => (
                 <>
-                  <ul className="terms">
+                  <ul className="terms" tabIndex={0}>
                     {selected.map((r) => (
                       <li key={r.id}>
-                        <ItemTitle title={r.title} /> · <code>{r.profile.display_name}</code> · {date(r.retention_until)}
+                        <ItemTitle title={r.title} /> · <code>{r.profile.display_name}</code> ·{' '}
+                        {date(r.retention_until)}
                       </li>
                     ))}
                   </ul>

@@ -582,7 +582,8 @@ export function Download({ path, filename, children }: { path: string; filename:
     </>
   )
 }
-export function Copy({ text }: { text: string }) {
+type CopyOption = { id: string; selected: boolean }
+export function Copy({ text, option }: { text: string; option?: CopyOption }) {
   const act = useAction()
   return (
     <>
@@ -590,7 +591,10 @@ export function Copy({ text }: { text: string }) {
         className="icon"
         type="button"
         title="Copy"
-        aria-label="Copy"
+        id={option?.id}
+        role={option ? 'option' : undefined}
+        aria-selected={option?.selected}
+        aria-label={option ? 'Copy ' + defang(text) : 'Copy'}
         onClick={() =>
           act.run(async () => {
             await navigator.clipboard.writeText(restore(text))
@@ -604,7 +608,13 @@ export function Copy({ text }: { text: string }) {
     </>
   )
 }
-export function Identifier({ a }: { a: Pick<T.Account, 'value' | 'strong'> & { type_label?: string } }) {
+export function Identifier({
+  a,
+  copyOption,
+}: {
+  a: Pick<T.Account, 'value' | 'strong'> & { type_label?: string }
+  copyOption?: CopyOption
+}) {
   const v = defang(a.value)
   return (
     <span className="row identifier">
@@ -615,7 +625,7 @@ export function Identifier({ a }: { a: Pick<T.Account, 'value' | 'strong'> & { t
         {a.type_label && ' · ' + a.type_label}
       </span>
       <code title={v}>{v.length > 28 ? v.slice(0, 14) + '…' + v.slice(-12) : v}</code>
-      <Copy text={a.value} />
+      <Copy text={a.value} option={copyOption} />
     </span>
   )
 }

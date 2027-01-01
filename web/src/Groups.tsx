@@ -161,7 +161,12 @@ function Graph({ network: n }: { network: T.Network }) {
                   <circle cx={p.x} cy={p.y} r={r} />
                 )}
               </g>
-              <text className={label.hover ? 'on-hover' : ''} x={label.x} y={label.y + 4} textAnchor="middle">
+              <text
+                className={label.hover ? 'on-hover' : ''}
+                x={label.x}
+                y={label.y + 4}
+                textAnchor="middle"
+              >
                 {label.text}
               </text>
             </g>
@@ -170,7 +175,8 @@ function Graph({ network: n }: { network: T.Network }) {
       </svg>
       {n.clusters.map((c, i) => (
         <p className="suggested pad" key={i}>
-          Suggested cluster · {c.explanation} <code>{c.ids.map((k) => points.get(k)?.name).join(', ')}</code>
+          Suggested cluster · {c.explanation}{' '}
+          <code>{c.ids.map((k) => points.get(k)?.name).join(', ')}</code>
         </p>
       ))}
       {edge && (
@@ -336,8 +342,8 @@ function EditTie({ r }: { r: T.Relationship }) {
         )}
       </Popup>
       <Confirm label="Remove" title="Remove tie" doIt={() => request(path, undefined, 'DELETE')}>
-        The tie to <code>{r.other.name}</code> goes, and its claim is withdrawn. If it has only ended, give it
-        an end date instead.
+        The tie to <code>{r.other.name}</code> goes, and its claim is withdrawn. If it has only ended, give
+        it an end date instead.
       </Confirm>
     </>
   )

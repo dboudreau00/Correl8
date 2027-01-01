@@ -642,14 +642,22 @@ function Cell({ h, i, write }: { h: T.Hypothesis; i: T.ItemCard; write: boolean 
             value={v || ''}
             onChange={(e) =>
               a.run(() =>
-                request('/hypotheses/' + h.id + '/items/' + i.id, { stance: e.target.value || null }, 'PUT'),
+                request(
+                  '/hypotheses/' + h.id + '/items/' + i.id,
+                  { stance: e.target.value || null },
+                  'PUT',
+                ),
               )
             }
           >
             <option value="">Not judged</option>
             <Options group="judgement" />
           </select>
-        ) : v ? label('judgement', v) : 'Not judged'}
+        ) : v ? (
+          label('judgement', v)
+        ) : (
+          'Not judged'
+        )}
       </div>
       {a.note}
     </>
@@ -728,7 +736,14 @@ export function Attribution({ a }: Props) {
         }
       >
         {hs.length ? (
-          <div className="scroll">
+          <div
+            className="scroll"
+            onFocus={(event) => {
+              const cell = event.target.closest('td, th')
+              if (cell && cell !== cell.parentElement?.firstElementChild)
+                cell.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+            }}
+          >
             <table className="matrix">
               <thead>
                 <tr>
