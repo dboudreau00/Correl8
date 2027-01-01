@@ -25,6 +25,7 @@ import {
   useSession,
 } from './core'
 import { Password, Theme } from './Account'
+import { Declarations } from './Declarations'
 import { Ledger } from './Profile'
 function Codes({ codes }: { codes: string[] }) {
   return (
@@ -134,7 +135,7 @@ export function Users() {
         <>
           <Heading
             actions={
-              <button className="primary" onClick={() => set('new')}>
+              <button className="primary" data-step="add_user" onClick={() => set('new')}>
                 Add user
               </button>
             }
@@ -360,52 +361,11 @@ export function Settings() {
               <pre className="pad">{s.policy.text}</pre>
             </Panel>
           ) : tab === 'declarations' ? (
-            <div className="stack">
-              {s.declarations.map((d) => (
-                <Panel
-                  key={d.key}
-                  title={
-                    <>
-                      {d.label}{' '}
-                      {d.key !== 'LAWFUL_BASIS' && !d.value && (
-                        <small>Needed before files are accepted</small>
-                      )}
-                    </>
-                  }
-                  action={
-                    <Popup title={d.label} label="Declare">
-                      {(close) => (
-                        <Form
-                          label="Declare"
-                          done={close}
-                          save={(v) => request('/settings/declarations', { key: d.key, value: v.value })}
-                        >
-                          <label>
-                            Declaration
-                            <textarea required name="value" defaultValue={d.value || ''} />
-                            <small>{d.help}</small>
-                          </label>
-                        </Form>
-                      )}
-                    </Popup>
-                  }
-                >
-                  <div className="pad stack">
-                    <p>{d.help}</p>
-                    {d.value ? <p className="pre">{d.value}</p> : <strong>Not declared</strong>}
-                    {d.by && (
-                      <small>
-                        {d.by.name}, {date(d.at)}
-                      </small>
-                    )}
-                  </div>
-                </Panel>
-              ))}
-            </div>
+            <Declarations rows={s.declarations} />
           ) : tab === 'health' ? (
             <Panel title="Health">
               {s.health.map((h) => (
-                <div key={h.key} className="line">
+                <div key={h.key} className="line" data-step={h.key} tabIndex={-1}>
                   <strong>{h.label}</strong>
                   <span className={h.ok ? '' : 'due'}>{h.ok ? 'Working' : 'Problem'}</span>
                   <span>{h.detail}</span>

@@ -268,6 +268,7 @@ class PolicyText(Body):
 class Declaration(Body):
     key: str = Field(max_length=40)
     value: str = Field(max_length=2000)
+    replaces: dt.datetime | None = None
 
 
 @router.post("/settings/policy")
@@ -279,5 +280,5 @@ def set_policy(ctx: Fresh, body: PolicyText):
 
 @router.post("/settings/declarations")
 def declare(ctx: Fresh, body: Declaration):
-    upkeep.declare(ctx.conn, ctx.user, body.key, body.value)
+    upkeep.declare(ctx.conn, ctx.user, body.key, body.value, replaces=body.replaces)
     return ok(_settings(ctx.conn, ctx.user))

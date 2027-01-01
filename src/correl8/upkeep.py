@@ -6,12 +6,14 @@ dump goes when its time is up, as the project map has it, and what matched, the 
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import logging
 import math
 import socket
 import tempfile
 import threading
+from urllib.parse import urlsplit
 
 from correl8 import (
     access,
@@ -29,7 +31,7 @@ from correl8 import (
 )
 from correl8.config import settings
 from correl8.db import Conn, all_rows, one, transaction, value
-from correl8.errors import invalid
+from correl8.errors import conflict, invalid
 
 log = logging.getLogger("correl8.upkeep")
 #: Locked files re-hashed each day. More when that would take longer than ROUND days to get round all of them.
@@ -48,13 +50,20 @@ DECLARATIONS = {
     "LAWFUL_BASIS": "The legal ground for holding other people's data, such as victims' records found in dumps."}
 
 
-def declare(conn: Conn, user, key: str, words: str) -> None:
-    """Kept for good: a new statement is added beside the old ones, and the latest is the one in force."""
+def declare(conn: Conn, user, key: str, words: str, *, replaces: dt.datetime | None = None) -> None:
+    """Kept for good: a new statement is added beside the old ones, and the latest is the one in force. `replaces` is when the one it
+    takes the place of was made, so that nobody puts one aside without having read it."""
     access.need_admin(user)
     if key not in DECLARATIONS:
         raise invalid("That is not a declaration Correl8 asks for.")
     if len(words.strip()) < 3:
         raise invalid("Write the declaration out. A few words at least.")
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext('declaration'), hashtext(%s))", (key,))
+    now = one(conn, """SELECT d.declared_at, u.name FROM declaration d JOIN app_user u ON u.id = d.declared_by
+                        WHERE d.key = %s ORDER BY d.declared_at DESC LIMIT 1""", (key,))
+    if now and now["declared_at"] != replaces:
+        raise conflict(f"This is on record already: {now['name']} declared it on {now['declared_at']:%Y-%m-%d at %H:%M} UTC. Read it, then "
+                       "change it.")
     conn.execute("INSERT INTO declaration (key, value, declared_by) VALUES (%s, %s, %s)", (key, words.strip(), user.id))
     ledger.record(conn, user, "DECLARATION_MADE", "declaration", None, key=key, value=words.strip())
 
@@ -303,15 +312,28 @@ def _keys(conn: Conn) -> tuple[bool, str]:
     return True, f"New files are sealed under key {s.kek_id}. Every key that stored files need is present."
 
 
+def _https(conn: Conn) -> tuple[bool, str]:
+    url = settings().base_url
+    if url.startswith("https://"):
+        return True, f"It is reached at {url}."
+    if urlsplit(url).hostname in ("localhost", "127.0.0.1", "::1"):
+        return True, f"It is reached from this computer only, at {url}. Put it behind HTTPS before anybody uses it from another one."
+    return False, (f"{url} is not encrypted, so passwords and evidence can be read on the way. Put it behind a proxy that speaks HTTPS, and set "
+                   "CORREL8_BASE_URL to the https address.")
+
+
 CHECKS = (("database", "Database", _database), ("storage", "Storage and object lock", _storage),
           ("sandbox", "File reader is offline", _sandbox), ("worker", "Worker", _worker),
           ("anchor", "Last ledger anchor", _anchored), ("ledger", "Last ledger check", _verified),
-          ("keys", "Encryption keys", _keys))
+          ("keys", "Encryption keys", _keys), ("https", "Encrypted connection", _https))
 
 
-def health(conn: Conn) -> list[dict]:
+def health(conn: Conn, only=None) -> list[dict]:
+    """Every check, or those with a key in `only`."""
     out = []
     for key, label, check in CHECKS:
+        if only is not None and key not in only:
+            continue
         try:
             with conn.transaction():          # one check that fails must not take the next ones with it
                 ok, detail = check(conn)
