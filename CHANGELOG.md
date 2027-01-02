@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.6.1, 1 January 2027
+
+A pass over the whole portal, and two faults in adding evidence. There is no new migration.
+
+### Fixed
+- **A retry could put evidence to the wrong profile.** Where an item had arrived and linking it failed, the profile could be changed before trying again, and the
+  question and the reason then belonged to another. A batch stays with its profile once anything in it is saved.
+- **Text that looked like one of the portal's marks for a hidden character was stored as that character.** What you type is now stored as typed.
+- Escape in a dialog opened from another one closed both, and what had been typed in the first was lost.
+
+### The portal
+- One set of buttons, dialogs, chips and spacing on every screen. A dialog ends in a row that stays in sight, with Cancel beside what goes on, and the focus
+  goes where the work goes on.
+- A profile's header puts Add evidence, Submit and Report in one place, shrinks without flickering, and keeps its name and label in sight on every width.
+- The tabs of a profile follow the work: what is gathered, what is made of it, what leaves.
+- Home leads with what waits for you, and Submit says what is still missing.
+- What cannot be undone is in red, and the same kind of removal asks the same way everywhere.
+- A version to review shows its decision in sight, and a reviewer's Reports page opens on what waits.
+
+### Known faults
+Further faults are written down with a way round them where there is one, in [docs/ROADMAP.md](docs/ROADMAP.md), and are the work of 0.6.2. Read the first
+part before you lower how many backups are kept, update without reading the backup's output, or type a payment with a decimal comma.
+
+### Upgrading from 0.6.0
+Unpack the new version over the old folder (or `git pull`), then `./install.sh --update`.
+
 ## 0.6.0, 1 January 2027
 
 **A full review of 0.5.0.** Six reviewers each took one area and tried to break it. What they found is fixed here, apart from what is listed under Left open, and the tests they wrote

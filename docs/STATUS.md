@@ -21,6 +21,9 @@ The reviewers' tests are `tests/test_review_*.py`.
 
 **Version 0.6.0** closes what a full review of 0.5.0 by six reviewers found, in every part of the program. Their tests are `tests/test_full_*.py`.
 
+**Version 0.6.1** is a pass over the whole portal, described in `web/DESIGN.md`, with the faults in adding evidence that a further review found. What that
+review found and 0.6.1 does not fix is in `docs/ROADMAP.md`, and is the work of 0.6.2.
+
 **Checked:** the test suite, on a real Postgres 16 and a real MinIO with object lock; the "done when" of each phase; the compose stack, driven over HTTP by CI at every change; the portal, in
 Chromium, on its mock and on the real server. Two rounds of review tried to break it, and what they found is closed, each with a test.
 
