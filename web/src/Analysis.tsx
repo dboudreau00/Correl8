@@ -14,6 +14,7 @@ import {
   Heading,
   Identifier,
   ItemLink,
+  num,
   Options,
   Panel,
   Popup,
@@ -21,6 +22,7 @@ import {
   ProfileSelect,
   request,
   StateChip,
+  Suggested,
   TlpChip,
   urlFor,
   useAction,
@@ -64,7 +66,7 @@ function Result({ c, write = false }: { c: T.StyleComparison; write?: boolean })
           </p>
         )}
         <small className="block">
-          {c.language}, {c.words.toLocaleString('en-US')} and {c.other_words.toLocaleString('en-US')} words,{' '}
+          {c.language}, {num(c.words)} and {num(c.other_words)} words,{' '}
           {c.background} other writers
         </small>
       </div>
@@ -125,8 +127,8 @@ export function Writing({ a }: Props) {
             <div className="pad stack">
               <div>
                 <strong>
-                  {s.sources.words.toLocaleString('en-US')} words,{' '}
-                  {meta.policy.minimum_words.toLocaleString('en-US')} needed
+                  {num(s.sources.words)} words,{' '}
+                  {num(meta.policy.minimum_words)} needed
                 </strong>
                 <p>
                   {s.sources.items} items written by this actor
@@ -134,11 +136,11 @@ export function Writing({ a }: Props) {
                     '. ' + label('band', 'INSUFFICIENT_TEXT') + '.'}
                 </p>
               </div>
-              {!s.fingerprints.length && <p>Not run yet</p>}
+              {!s.fingerprints.length && <Empty>Not run yet</Empty>}
               {s.fingerprints.map((f) => (
                 <div key={f.id}>
                   <h3>
-                    {f.language}, {f.words.toLocaleString('en-US')} words in {f.messages} messages
+                    {f.language}, {num(f.words)} words in {f.messages} messages
                     {f.sufficiency === 'PROVISIONAL' && ' · Provisional'}
                   </h3>
                   <ul>
@@ -239,7 +241,7 @@ function SharedBranding({ c }: { c: T.Compare }) {
             {shot(x.a, c.a)}
             <div>
               <strong>{x.same_file ? 'Same file' : 'Look alike'}</strong>
-              <small>Suggested</small>
+              <Suggested />
             </div>
             {shot(x.b, c.b)}
           </div>
@@ -417,8 +419,8 @@ export function Behaviour({ a }: Props) {
   if (!a.behaviour) return locked
   return (
     <div className="stack">
-      <div className="between">
-        <strong>Observations, not a diagnosis</strong>
+      {/* What adds to the tab stands first in a row on its left, as on Accounts, Groups and Money. */}
+      <div className="row">
         {a.profile.can_write && (
           <Popup title="Add indicator" label="Add indicator" step="behaviour">
             {(close) =>
@@ -500,6 +502,7 @@ export function Behaviour({ a }: Props) {
             }
           </Popup>
         )}
+        <small>Observations, not a diagnosis</small>
       </div>
       {a.behaviour.length ? (
         a.behaviour.map((x) => (
@@ -543,7 +546,7 @@ export function Behaviour({ a }: Props) {
           </Panel>
         ))
       ) : (
-        <Empty>No observations</Empty>
+        <Empty>No observations yet</Empty>
       )}
     </div>
   )
@@ -639,7 +642,7 @@ export function Ideology({ a }: Props) {
             </div>
           ))
         ) : (
-          <Empty>No motivations</Empty>
+          <Empty>No motivations yet</Empty>
         )}
       </Panel>
       {['STATED', 'INFERRED', 'OBSERVED', ''].map((s) => {
@@ -823,7 +826,7 @@ export function Attribution({ a }: Props) {
             </table>
           </div>
         ) : (
-          <Empty>No hypotheses</Empty>
+          <Empty>No hypotheses yet</Empty>
         )}
       </Panel>
       <Panel title="Identity">

@@ -36,10 +36,11 @@ function apply() {
 }
 apply()
 media.addEventListener('change', apply)
-export function Theme() {
+/** `bare`: under a heading that says Theme already, the name is for a screen reader only. */
+export function Theme({ bare = false }: { bare?: boolean }) {
   return (
     <label>
-      Theme
+      <span className={bare ? 'hidden' : ''}>Theme</span>
       <select
         defaultValue={localStorage.theme || 'system'}
         onChange={(e) => {

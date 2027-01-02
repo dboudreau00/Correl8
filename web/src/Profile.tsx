@@ -1,21 +1,27 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import type * as T from '../contract/types'
 import {
   Action,
+  Age,
+  arrive,
   Avatar,
   Choice,
   Confidence,
   Confirm,
+  Cut,
   Data,
   date,
   defang,
   Empty,
   filled,
   Form,
+  Icon,
   Identifier,
   ItemLink,
+  keep,
   month,
+  num,
   Options,
   Paged,
   Panel,
@@ -23,18 +29,18 @@ import {
   Popup,
   ProfileLink,
   request,
+  short,
+  type Slot,
   split,
+  stamp,
   StateChip,
+  Suggested,
   Table,
   Tabs,
   TlpChip,
   useData,
   useParamsState,
   useSession,
-  type Slot,
-  Age,
-  keep,
-  short,
   useTitle,
 } from './core'
 import { Forums } from './Forums'
@@ -42,7 +48,7 @@ import { useIntake } from './Intake'
 import { bad, branded, EvidenceTab, excerpt, hashError, Tray } from './Items'
 import { BrandingCard, BrandingTab } from './Branding'
 import { Claims } from './Claims'
-import { Gates, later, notAssessed, ReportActions, ProfileReports, Submit, tabOf } from './Reports'
+import { Gates, later, notAssessed, Report, ReportActions, ProfileReports, Submit, tabOf } from './Reports'
 import { SharingTab } from './Sharing'
 import { Groups } from './Groups'
 import { Writing, Behaviour, Ideology, Attribution } from './Analysis'
@@ -78,7 +84,7 @@ function ledgerSummary(d: T.LedgerRow['detail']) {
         count === 1
           ? { messages: 'message', parties: 'party', items: 'item', exhibits: 'exhibit' }[key] || key
           : key
-      parts.push(key === 'depth' ? 'Depth ' + count : count.toLocaleString('en-US') + ' ' + unit)
+      parts.push(key === 'depth' ? 'Depth ' + count : num(count) + ' ' + unit)
     }
   }
   return parts.filter(Boolean).slice(0, 2).join(' · ')
@@ -121,7 +127,7 @@ export function Ledger({ path, profile }: { path: string; profile?: T.ProfilePag
         rows.length ? (
           <Table
             look="ledger"
-            cols={['Time (UTC)', 'User', 'Action', ...(profile ? [] : ['Profile']), 'Details']}
+            cols={['Time (UTC)', 'Who', 'What', ...(profile ? [] : ['Profile']), 'Details']}
             rows={rows.map((l) => [
               l.at.slice(0, 19).replace('T', ' '),
               l.actor,
@@ -162,14 +168,13 @@ function Timeline({ a }: Props) {
                 {rows.map((r, i) => (
                   <article className={'line entry ' + (r.suggested ? 'suggested' : '')} key={i}>
                     <time>
-                      {date(r.at)}
-                      {timed(r) && ' ' + r.at.slice(11, 16)}
+                      {timed(r) ? stamp(r.at) : date(r.at)}
                     </time>
                     <div>
                       <div className="row">
                         <small>{label('timeline', r.kind)}</small>
                         {r.suggested && (
-                          <small>{r.kind === 'PAYMENT' ? 'Does not count yet' : 'Suggested'}</small>
+                          (r.kind === 'PAYMENT' ? <span className="chip">Does not count yet</span> : <Suggested />)
                         )}
                         {r.ref.type === 'item' ? (
                           <ItemLink i={{ id: r.ref.id, title: r.title }} />
@@ -336,12 +341,18 @@ function Names({ a }: Props) {
           <small>{x.note}</small>
           {write && (
             <span className="end">
-              <Action doIt={() => request('/aliases/' + x.id, undefined, 'DELETE')}>Remove</Action>
+              <Confirm
+                label="Remove"
+                title="Remove name"
+                doIt={() => request('/aliases/' + x.id, undefined, 'DELETE')}
+              >
+                <code>{x.value}</code> leaves the profile. The history keeps it.
+              </Confirm>
             </span>
           )}
         </div>
       ))}
-      {!a.aliases.length && <Empty>No other names</Empty>}
+      {!a.aliases.length && <Empty>No other names yet</Empty>}
     </Panel>
   )
 }
@@ -528,14 +539,14 @@ function Side({ a }: Props) {
                   </div>
                 ))
               ) : (
-                <Empty>No tasks</Empty>
+                <Empty>No tasks yet</Empty>
               )
             ) : a.notes.length ? (
               a.notes.map((n) => (
                 <div className="line" key={n.id}>
                   <p className="pre">{n.body}</p>
                   <small>
-                    {n.by.name} · <Age at={n.at} />
+                    {n.by.name}, <Age at={n.at} />
                   </small>
                   {p.can_write && (
                     <span className="end">
@@ -545,7 +556,7 @@ function Side({ a }: Props) {
                 </div>
               ))
             ) : (
-              <Empty>No notes</Empty>
+              <Empty>No notes yet</Empty>
             )}
           </Panel>
         )
@@ -563,7 +574,7 @@ function Overview({ a }: Props) {
           title="Summary"
           action={
             p.can_write && (
-              <button className="text" onClick={() => set(!edit)}>
+              <button onClick={() => set(!edit)}>
                 {edit ? 'Cancel' : 'Edit'}
               </button>
             )
@@ -595,7 +606,7 @@ function Edit({ a }: Props) {
     { user, meta } = useSession(),
     [visibility, see] = useState<string>(p.visibility)
   return (
-    <Popup label="Edit profile" title="Edit profile">
+    <Popup label="Edit profile" title="Edit profile" look="quiet">
       {(close) => (
         <Form
           label="Save profile"
@@ -752,7 +763,7 @@ function Readers({ p, now, close }: { p: T.ProfilePage['profile']; now: Reader[]
 }
 function Access({ a }: Props) {
   return (
-    <Popup label="Access" title="Access">
+    <Popup label="Access" title="Access" look="quiet">
       {(close) => (
         <Data<{ people: Reader[] }> path={'/profiles/' + a.profile.id + '/access'}>
           {(d) => <Readers p={a.profile} now={d.people} close={close} />}
@@ -773,7 +784,11 @@ function Completion({ a }: Props) {
   const [expanded, toggle] = useState(false),
     missing = a.gates.filter((g) => !g.ok),
     ready = missing.every(later),
-    { change } = useParamsState()
+    { change } = useParamsState(),
+    // A profile that is with its reviewer, or finished, has nothing new to submit: the bar says where it stands,
+    // whatever was signed past on the way there.
+    state = a.profile.work_state,
+    version = a.versions.find((v) => (state === 'IN_REVIEW' || state === 'COMPLETE') && v.state === state)
   // To the place itself: the tab, what belongs in it, and the button that is the next step.
   function jump(g: T.Gate) {
     change({
@@ -787,10 +802,8 @@ function Completion({ a }: Props) {
     let tries = 20
     const look = () => {
       const next = document.querySelector<HTMLElement>('main [data-step="' + g.key + '"]')
-      if (next) {
-        next.scrollIntoView({ block: 'center' })
-        next.focus({ preventScroll: true })
-      } else if (tries--) setTimeout(look, 50)
+      if (next) arrive(next)
+      else if (tries--) setTimeout(look, 50)
     }
     setTimeout(look)
   }
@@ -798,18 +811,32 @@ function Completion({ a }: Props) {
     <footer className="complete">
       <div className="row nowrap">
         <button className="text" aria-expanded={expanded} onClick={() => toggle(!expanded)}>
-          {ready ? 'Ready to submit' : 'To complete · ' + a.profile.completeness + '%'}{' '}
+          {version
+            ? state === 'IN_REVIEW'
+              ? 'In review'
+              : 'Version ' + version.number + ' complete'
+            : ready
+              ? 'Ready to submit'
+              : 'To complete · ' + a.profile.completeness + '%'}{' '}
           {expanded ? '▾' : '▴'}
         </button>
-        {ready && <Submit a={a} label="Submit this profile" primary />}
-        {!expanded && (
-          <div className="row nowrap rail">
+        {version ? (
+          state === 'IN_REVIEW' ? (
+            <Link to={'/versions/' + version.id}>Open version {version.number}</Link>
+          ) : (
+            <Report a={a} primary />
+          )
+        ) : (
+          ready && <Submit a={a} label="Submit this profile" primary />
+        )}
+        {!expanded && !version && (
+          <Cut look="row nowrap rail">
             {missing.map((g) => (
               <button key={g.key} className="text" title={g.detail} onClick={() => jump(g)}>
                 {g.label}
               </button>
             ))}
-          </div>
+          </Cut>
         )}
       </div>
       {expanded && (
@@ -862,13 +889,43 @@ function Workspace({ a }: Props) {
     { label, me } = useSession(),
     open = sections[tab as T.ProfileTab],
     skipped = open && a.assessments.find((x) => x.section === open && !x.assessed),
-    [small, set] = useState(false)
+    [small, set] = useState(false),
+    head = useRef<HTMLDivElement>(null),
+    full = useRef(0)
   useEffect(() => {
-    const handler = () => set(scrollY > 110)
+    // It shrinks past one place and grows back before another, so that a little scrolling to and fro changes nothing.
+    const handler = () => set((was) => scrollY > (was ? 60 : 160))
     handler()
     window.addEventListener('scroll', handler)
     return () => window.removeEventListener('scroll', handler)
   }, [])
+  // The shrunk header keeps the height it lost as room under it. The page is then as long with either header, so a
+  // change of the header moves nothing, and it cannot flicker between the two at any width or with any name.
+  useLayoutEffect(() => {
+    const el = head.current
+    if (!el) return
+    const room = () => {
+      if (small) el.style.marginBottom = Math.max(0, full.current - el.offsetHeight) + 'px'
+      else {
+        el.style.marginBottom = ''
+        full.current = el.offsetHeight
+      }
+    }
+    room()
+    // What sticks under the header, and where a jump inside the page stops, follow the height it really has.
+    const root = document.documentElement,
+      measure = () => {
+        room()
+        root.style.setProperty('--stuck', (getComputedStyle(el).position === 'sticky' ? el.offsetHeight : 0) + 'px')
+      },
+      watch = new ResizeObserver(measure)
+    watch.observe(el)
+    measure()
+    return () => {
+      watch.disconnect()
+      root.style.removeProperty('--stuck')
+    }
+  }, [small])
   useTitle(p.display_name)
   useEffect(() => {
     const { id, kind, display_name, classification } = p
@@ -887,20 +944,27 @@ function Workspace({ a }: Props) {
     (c) =>
       c.lowered_from && !(p.work_state === 'REOPENED' && p.reopened_reason?.includes('“' + c.label + '”')),
   )
-  const tabs: Partial<Record<T.ProfileTab, string>> = {
+  // The name of a tab, and how much is in it as a quiet number.
+  const counted = (name: string, n: number) => (
+    <>
+      {name} <small>{n}</small>
+    </>
+  )
+  // What is gathered, then what is made of it, then what leaves.
+  const tabs: Partial<Record<T.ProfileTab, Slot>> = {
     overview: 'Overview',
-    branding: 'Branding ' + a.items.filter(branded).length,
+    branding: counted('Branding', a.items.filter(branded).length),
+    evidence: counted('Evidence', a.items.length),
+    accounts: counted('Accounts', a.accounts.length + a.forums.length),
     timeline: 'Timeline',
-    evidence: 'Evidence ' + a.items.length,
-    accounts: 'Accounts ' + (a.accounts.length + a.forums.length),
-    money: 'Money ' + a.payments.length,
-    groups: 'Groups ' + a.relationships.length,
+    money: counted('Money', a.payments.length),
+    groups: counted('Groups', a.relationships.length),
     writing: 'Writing',
     behaviour: 'Behaviour',
     ideology: 'Ideology',
     attribution: 'Attribution',
     reports: 'Reports',
-    ...(me.sharing && { sharing: a.sharing ? 'Sharing ' + a.sharing : 'Sharing' }),
+    ...(me.sharing && { sharing: a.sharing ? counted('Sharing', a.sharing) : 'Sharing' }),
     history: 'History',
   }
   const views: Record<string, Slot> = {
@@ -925,12 +989,12 @@ function Workspace({ a }: Props) {
   }
   return (
     <div className="workspace">
-      <div className={'profilehead panel ' + (small ? 'small' : '')}>
+      <div ref={head} className={'profilehead panel ' + (small ? 'small' : '')}>
         <div className="identity">
           <Avatar p={p} />
           <div className="grow">
             <div className="row">
-              <h1 className="mono" title={p.display_name}>
+              <h1 className="mono" title={p.display_name} tabIndex={-1}>
                 {p.display_name}
               </h1>
               <TlpChip value={p.classification} />
@@ -959,25 +1023,26 @@ function Workspace({ a }: Props) {
             </span>
             <small>Last seen {p.last_seen ? <Age at={p.last_seen} /> : 'unknown'}</small>
           </div>
-          <div className="row profileactions">
+          {/* What moves the work on first, then what ends it, then what is about the profile itself. */}
+          <Cut look="row profileactions">
             {p.can_write && (
-              <>
-                <button className="primary" onClick={() => intake({})}>
-                  + Add evidence
-                </button>
-                <Edit a={a} />
-              </>
+              <button className="primary" onClick={() => intake({})}>
+                <Icon name="plus" />
+                Add evidence
+              </button>
             )}
+            <ReportActions a={a} />
+            {p.can_write && <Edit a={a} />}
             {p.can_manage && <Access a={a} />}
-            <Link className="button" to={'/compare?a=' + p.id}>
+            <Link className="button quiet" to={'/compare?a=' + p.id}>
               Compare
             </Link>
-            <ReportActions a={a} />
-          </div>
+          </Cut>
         </div>
         <Tabs
           items={tabs}
           current={tab}
+          breaks={['writing', 'reports']}
           on={(k) => {
             change({ ...left, tab: k, tray: '' })
             window.scrollTo(0, 0)

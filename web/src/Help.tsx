@@ -77,6 +77,14 @@ const words: [string, Slot, string?][] = [
   ['Superseded', 'A report whose evidence has changed since. It can still be read, and says so.'],
   ['Custody log', 'Who added, opened, judged, sealed or exported an item, and when. It cannot be edited.'],
   [
+    'Locked copy',
+    'A copy of where the activity log stood, kept where it cannot be changed. Rows written since the last one are not yet protected: cut or rewritten, they would pass the check.',
+  ],
+  [
+    'Check value',
+    'A short value that names an encryption key without showing it. Write it on the offline copy of the key.',
+  ],
+  [
     'Firm',
     'Another team with its own Correl8. What it sends waits under Sharing and changes nothing until you add it. Your copy stays yours.',
   ],

@@ -26,6 +26,7 @@ import {
   request,
   short,
   StateChip,
+  Suggested,
   Table,
   TlpChip,
   urlFor,
@@ -88,7 +89,7 @@ function Graph({ network: n }: { network: T.Network }) {
   if (!n.edges.length) return <Empty>No ties yet</Empty>
   const describe = (e: T.Network['edges'][number]) => (
     <span>
-      {e.suggested ? 'Suggested · ' : ''}
+      {e.suggested && <Suggested />}{' '}
       {e.sign < 0 ? 'Hostile · ' : ''}
       {e.label}
       {(e.kind === 'TIE' || e.from) &&
@@ -210,7 +211,7 @@ function Graph({ network: n }: { network: T.Network }) {
         <span>● Actor</span>
         <span>■ Group</span>
         {n.edges.some((e) => e.kind === 'PAYMENT') && <span>→ Paid</span>}
-        {n.edges.some((e) => e.suggested && !notes.has(e.id)) && <span className="suggested">Suggested</span>}
+        {n.edges.some((e) => e.suggested && !notes.has(e.id)) && <Suggested />}
       </div>
       <details>
         <summary>Network table</summary>
@@ -428,7 +429,7 @@ function Import({ p }: { p: T.ProfileCard }) {
     source = chosen || (text.trim() ? guessSource(text) : 'STAFF_LIST'),
     listed = source === 'STAFF_LIST' || source === 'ROSTER'
   return (
-    <Popup label="Import" title="Import group map" primary step="groups">
+    <Popup label="Import" title="Import group map" step="groups">
       {(close) => (
         <Form
           label="Review import"
@@ -539,13 +540,20 @@ export function Groups({ a }: { a: T.ProfilePage }) {
       {order
         .filter((k) => sections.has(k))
         .map((k) => (
-          <Panel title={k + ' ' + sections.get(k)!.length} key={k}>
+          <Panel
+            title={
+              <>
+                {k} <span className="chip">{sections.get(k)!.length}</span>
+              </>
+            }
+            key={k}
+          >
             {sections
               .get(k)!
               .sort((x, y) => (k === 'Roster' ? x.role.localeCompare(y.role) : 0))
               .map((r) => (
                 <div className={'line ' + (r.suggested ? 'suggested' : '')} key={r.id}>
-                  {r.suggested && <small>Suggested</small>}
+                  {r.suggested && <Suggested />}
                   {k !== 'Roster' && <span>{r.label}</span>}
                   {r.other.id ? (
                     <Link
@@ -657,7 +665,7 @@ function Decisions({ batch: b, write, item }: { batch: T.ImportBatch; write: boo
   const count = (s: string) => parties.filter((p) => p.decision === s).length
   return (
     <>
-      <Heading actions={<TlpChip value={b.profile.classification} />}>Import review</Heading>
+      <Heading beside={<TlpChip value={b.profile.classification} />}>Import review</Heading>
       <div className="stack">
         <div className="row">
           <ProfileLink p={b.profile} />
@@ -795,13 +803,13 @@ function Decisions({ batch: b, write, item }: { batch: T.ImportBatch; write: boo
             {b.ties.map((t, i) => (
               <div key={t.id} className="line suggested">
                 <div className="grow">
-                  Suggested · <code>{t.source_name}</code> {t.label} <code>{t.target_name}</code>
+                  <Suggested /> <code>{t.source_name}</code> {t.label} <code>{t.target_name}</code>
                   {t.role && ', ' + t.role}
                   {(t.valid_from || t.valid_to) && <small> {dates(t.valid_from, t.valid_to)}</small>}
                   {t.evidence && <p>{t.evidence}</p>}
                 </div>
                 {enabled && without(t) ? (
-                  <small>Left out with an ignored name</small>
+                  <small>Left out with an ignored name.</small>
                 ) : enabled ? (
                   <select
                     className="auto"
@@ -890,6 +898,7 @@ function Decisions({ batch: b, write, item }: { batch: T.ImportBatch; write: boo
               <Confirm
                 label="Discard"
                 title="Discard import"
+                final
                 doIt={async () => {
                   await request(root + '/discard', {})
                   nav(urlFor(b.profile) + '?tab=groups')

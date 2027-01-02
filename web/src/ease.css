@@ -1,9 +1,9 @@
 /* A post pasted into New actor: what was read from it, and what was not. */
 .keeping {
-  gap: 8px;
+  gap: var(--s-2);
 }
 .keeping > .row {
-  gap: 4px 20px;
+  gap: var(--s-1) var(--s-4);
 }
 .read {
   list-style: none;
@@ -17,8 +17,8 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
-  gap: 6px 12px;
-  padding: 10px 12px;
+  gap: var(--s-1) var(--s-3);
+  padding: var(--s-2) var(--s-3);
 }
 .read li + li {
   border-top: 1px solid var(--line);
@@ -41,7 +41,7 @@
 /* Whose it is, and the name of whoever that is beside it where there is room. */
 .read .whose {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 12px;
+  gap: var(--s-2) var(--s-3);
 }
 @media (max-width: 479px) {
   .read .whose {
@@ -50,7 +50,7 @@
 }
 /* However much was pasted, the button that goes on is in view, and so is why it did not. */
 .stack.finish {
-  gap: 8px;
+  gap: var(--s-2);
   max-height: 46dvh;
   overflow: auto;
 }
@@ -59,11 +59,11 @@
   color: var(--ink-3);
 }
 .sorting {
-  gap: 8px;
+  gap: var(--s-2);
 }
 .sorting .stack {
-  gap: 8px;
-  padding-top: 4px;
+  gap: var(--s-2);
+  padding-top: var(--s-1);
 }
 .sorting code {
   overflow-wrap: anywhere;
@@ -78,8 +78,8 @@
   color: var(--ink-3);
 }
 .sample pre {
-  margin: 4px 0 0;
-  padding: 8px 12px;
+  margin: var(--s-1) 0 0;
+  padding: var(--s-2) var(--s-3);
   background: var(--sunken);
   border-radius: var(--r-md);
   font-size: var(--t-xs);
@@ -98,13 +98,13 @@ form.line.misread .row button {
 }
 /* Many judged at once. What is ticked stays in reach however long the list. */
 .picking {
-  gap: 8px 12px;
+  gap: var(--s-2) var(--s-3);
 }
 .picking.on {
   position: sticky;
   top: var(--topbar);
-  z-index: 2;
-  padding: 8px 0;
+  z-index: var(--z-head);
+  padding: var(--s-2) 0;
   background: var(--ground);
 }
 .judged {
@@ -117,9 +117,9 @@ form.line.misread .row button {
 .judged li {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr) auto;
-  gap: 2px 12px;
+  gap: var(--s-0) var(--s-3);
   align-items: baseline;
-  padding: 6px 0;
+  padding: var(--s-2) 0;
   border-bottom: 1px solid var(--line);
 }
 .judged span {
@@ -133,16 +133,16 @@ form.line.misread .row button {
 }
 .types .off small {
   display: block;
-  padding-left: 32px;
+  padding-left: var(--s-6);
 }
 .without {
-  gap: 4px;
+  gap: var(--s-1);
 }
 .types {
-  gap: 4px;
+  gap: var(--s-1);
 }
 .types legend {
-  padding-bottom: 4px;
+  padding-bottom: var(--s-1);
 }
 .reston select {
   max-width: 240px;
@@ -159,13 +159,13 @@ form.line.misread .row button {
 .steps li {
   display: grid;
   grid-template-columns: 26px minmax(0, 1fr);
-  gap: 2px 12px;
-  padding: 10px var(--s-4);
+  gap: var(--s-0) var(--s-3);
+  padding: var(--pad-row-dense) var(--pad);
   border-top: 1px solid var(--line);
 }
 .steps li > div {
   display: grid;
-  gap: 2px;
+  gap: var(--s-0);
   align-content: center;
   min-height: 24px;
 }
@@ -175,26 +175,26 @@ form.line.misread .row button {
   color: var(--ink-2);
 }
 .steps a {
-  font-weight: 500;
+  font-weight: var(--w-medium);
 }
-.steps .tick {
+/* The number of a step: one look in the first steps, in Help and on the custom report. */
+.steps .tick,
+.stepno {
   display: grid;
   place-items: center;
   width: 24px;
   height: 24px;
   border: 1px solid var(--edge);
   border-radius: 50%;
-  font-size: var(--t-xs);
-  font-weight: 600;
+  font: var(--w-bold) var(--t-xs) var(--mono);
   color: var(--ink-2);
 }
 .steps .done {
-  padding-block: 6px;
   color: var(--ink-2);
 }
 .steps .done a {
   color: var(--ink-2);
-  font-weight: 400;
+  font-weight: var(--w-regular);
 }
 .steps .done .tick {
   border-color: transparent;
@@ -213,7 +213,7 @@ form.line.misread .row button {
   scroll-margin-top: calc(var(--topbar) + var(--s-4));
 }
 .jumps {
-  gap: 4px 20px;
+  gap: var(--s-1) var(--s-4);
   margin-bottom: var(--s-4);
 }
 .jumps a {
@@ -232,25 +232,25 @@ form.line.misread .row button {
 .glossary dt,
 .glossary dd {
   margin: 0;
-  padding-top: 12px;
+  padding-top: var(--s-3);
 }
 .glossary dt {
-  font-weight: 600;
-  padding-right: 16px;
+  font-weight: var(--w-bold);
+  padding-right: var(--s-4);
 }
 .glossary dd {
   color: var(--ink-2);
 }
 .glossary ul {
   list-style: none;
-  margin: 4px 0 0;
+  margin: var(--s-1) 0 0;
   padding: 0;
 }
 .glossary .scales {
-  margin-top: 8px;
+  margin-top: var(--s-2);
 }
 .reach li {
-  padding-top: 6px;
+  padding-top: var(--s-2);
 }
 .shortcuts {
   display: grid;
@@ -260,15 +260,15 @@ form.line.misread .row button {
   border-top: 1px solid var(--line);
 }
 .shortcuts h3 {
-  margin: 0 0 8px;
+  margin: 0 0 var(--s-2);
 }
 .shortcuts dl {
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 12px;
+  gap: var(--s-2) var(--s-3);
 }
 .shortcuts dt {
   display: flex;
-  gap: 4px;
+  gap: var(--s-1);
 }
 .shortcuts dd {
   margin: 0;
@@ -286,7 +286,7 @@ form.line.misread .row button {
     grid-template-columns: minmax(0, 1fr);
   }
   .glossary dd {
-    padding-top: 2px;
+    padding-top: var(--s-0);
   }
   .shortcuts {
     grid-template-columns: minmax(0, 1fr);
@@ -307,7 +307,7 @@ section .line.unreviewed > button:not(.primary, .icon) {
 @media (max-width: 767px) {
   .newpictures li .times {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px 12px;
+    gap: var(--s-2) var(--s-3);
   }
   .newpictures li .times > :first-child {
     grid-column: 1/-1;

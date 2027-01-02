@@ -55,6 +55,7 @@ type Entry = {
   written: boolean
   many: boolean // a box that takes one address on each line
   open: boolean // what is rarely filled in is in view
+  fresh?: boolean // asked for by its button, so the typing starts in it
   force: boolean
   step: '' | 'Sending...' | 'Reading...' | 'Saved'
   item?: string // set once it has arrived: another try goes on from here and does not send it again
@@ -298,7 +299,11 @@ function Row({
     picture = !!x.file && isPicture(x.file),
     sourced = x.kind === 'CHAT' || x.kind === 'DUMP',
     name = x.file?.name ?? (x.what === 'link' ? (x.many ? 'Links' : 'Link') : 'Text'),
-    called = x.title || x.body.trim().split('\n')[0].slice(0, 80) || name
+    called = x.title || x.body.trim().split('\n')[0].slice(0, 80) || name,
+    // When the material is from is asked for on request, and stays once there is something in it.
+    [asked, ask] = useState(false),
+    dated = asked || !!x.date || !!x.time || !!x.offset.trim()
+  if (dated && !asked) ask(true)
   return (
     <li>
       {picture ? (
@@ -313,7 +318,12 @@ function Row({
         {x.what === 'text' && (
           <label>
             Text
-            <textarea required value={x.body} onChange={(e) => set({ body: e.target.value })} />
+            <textarea
+              required
+              autoFocus={x.fresh}
+              value={x.body}
+              onChange={(e) => set({ body: e.target.value })}
+            />
           </label>
         )}
         <div className={'grid' + (x.what === 'link' ? ' address' : '')}>
@@ -322,6 +332,7 @@ function Row({
               Addresses, one per line
               <textarea
                 required
+                autoFocus={x.fresh}
                 className="mono"
                 rows={Math.min(10, Math.max(3, x.body.split('\n').length + 1))}
                 value={x.body}
@@ -386,13 +397,14 @@ function Row({
             </label>
           )}
         </div>
-        {x.what !== 'link' && (
+        {x.what !== 'link' && dated && (
           <div className="grid times">
             <label>
               Date of the material
               <input
                 type="date"
                 required={!!x.time}
+                autoFocus={asked && !x.date && !x.time}
                 value={x.date}
                 onChange={(e) => set({ date: e.target.value })}
               />
@@ -452,7 +464,8 @@ function Row({
         )}
         {(picture && x.kind === 'IMAGE' && x.shape) ||
         (sourced && x.origin && others) ||
-        x.what !== 'text' ? (
+        x.what !== 'text' ||
+        !dated ? (
           <div className="row extras">
             {picture && !branding && x.kind === 'IMAGE' && x.shape && (
               <button type="button" className="text" onClick={() => set({ kind: x.shape })}>
@@ -462,6 +475,11 @@ function Row({
             {sourced && x.origin && others && (
               <button type="button" className="text" onClick={share}>
                 Same origin for the others
+              </button>
+            )}
+            {x.what !== 'link' && !dated && (
+              <button type="button" className="text" onClick={() => ask(true)}>
+                Add a date
               </button>
             )}
             {x.what !== 'text' && !x.open && (
@@ -550,7 +568,10 @@ function AddEvidence({
     [refused, refuse] = useState(() => wrong(ask.files ?? [])),
     // Opened from an address, the dialog is there before the page knows its own profile.
     [chosen, choose] = useState(ask.profile),
-    who = chosen ?? here,
+    // Once something of a batch is saved, the rest goes to the same profile, wherever the page has gone since. What is
+    // saved cannot be judged for another, and one batch is not to be split between two by accident.
+    [held, hold] = useState<T.ProfileRef>(),
+    who = held ?? chosen ?? here,
     [making, make] = useState(false),
     [found, place] = useState(''),
     [places] = useState(() => kept<string>('found')),
@@ -644,7 +665,7 @@ function AddEvidence({
       })
     const file = x.file!
     if (file.size > meta.max_upload_bytes)
-      throw failure('It is larger than ' + Math.floor(meta.max_upload_bytes / 1048576) + ' MB')
+      throw failure('It is larger than ' + Math.floor(meta.max_upload_bytes / 1048576) + ' MB.')
     const body = new FormData(),
       sourced = x.kind === 'CHAT' || x.kind === 'DUMP',
       fields = {
@@ -697,6 +718,7 @@ function AddEvidence({
       patch(x.key, { step: 'Sending...' })
       try {
         const { id } = await send(x, '/profiles/' + who.id + '/items/')
+        hold(who)
         if (judging) {
           left.set(x.key, id)
           patch(x.key, { item: id, step: 'Reading...' })
@@ -753,6 +775,7 @@ function AddEvidence({
   // The same file is on the profile already, so that item can do what the new one was for.
   async function use(x: Entry) {
     const there = x.error!.existing!
+    hold(who)
     if (claim)
       return patch(x.key, {
         item: there.id,
@@ -782,7 +805,7 @@ function AddEvidence({
   const list = rows,
     n = list.reduce((sum, x) => sum + sizeOf(x), 0),
     add = (what: 'link' | 'text') =>
-      setList([...list, entry({ what, open: what === 'link', many: what === 'link' })]),
+      setList([...list, entry({ what, open: what === 'link', many: what === 'link', fresh: true })]),
     spent = n > 0 && list.every((x) => x.error?.existing && !x.force && !x.item),
     everyone = list.every((x) => x.judged),
     sources = list.filter((x) => x.kind === 'CHAT' || x.kind === 'DUMP'),
@@ -822,7 +845,17 @@ function AddEvidence({
       <form ref={form} onSubmit={submit} className={over ? 'stack over' : 'stack'}>
         <fieldset disabled={!!run} className="stack">
           <legend className="hidden">{branding ? 'Pictures' : 'Evidence'}</legend>
-          {!known && (
+          {!known && held && (
+            <div className="row whom">
+              <label className="grow">
+                Which actor or group?
+                <select disabled value={held.id}>
+                  <option value={held.id}>{held.display_name}</option>
+                </select>
+              </label>
+            </div>
+          )}
+          {!known && !held && (
             <div className="row whom">
               <label className="grow">
                 Which actor or group?
@@ -971,6 +1004,12 @@ function AddEvidence({
             {run && (
               <button type="button" disabled={stopping} onClick={end}>
                 {stopping ? 'Stopping...' : 'Stop'}
+              </button>
+            )}
+            {/* As in every dialog: what goes on first, and leaving beside it. */}
+            {!run && !spent && (
+              <button type="button" className="quiet" onClick={() => close(list, who)}>
+                Cancel
               </button>
             )}
             <div role="status" className="row">

@@ -8,7 +8,7 @@ test('hostile names, large profiles and empty records', async ({ page: p }) => {
     'mixed_ЖΩ',
     '*{}#?!',
     'x'.repeat(200),
-    'left⟦U+202E⟧right⟦U+0001⟧',
+    'left⟦\u2060U+202E⟧right⟦\u2060U+0001⟧',
     '<img src=x onerror=alert(1)>',
     '=HYPERLINK("example.test")',
   ])
@@ -50,7 +50,7 @@ test('viewer has a read-only tray and locked sections', async ({ page: p }) => {
     await expect(p.getByText('Locked')).toBeVisible()
   }
   await p.goto('/users')
-  await expect(p.getByRole('alert')).toContainText('not yours to open')
+  await expect(p.getByRole('alert')).toContainText('you cannot open it')
 })
 test('blocked intake and a fresh code replay', async ({ page: p }) => {
   await login(p, 'intake')

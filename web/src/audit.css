@@ -22,7 +22,7 @@
   max-height: 240px;
   overflow: auto;
   background: var(--ground);
-  padding: 8px;
+  padding: var(--s-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -35,7 +35,7 @@ button.link {
   display: inline-block;
   min-height: 24px;
   min-width: 24px;
-  line-height: 24px;
+  line-height: var(--lh-lg);
   cursor: pointer;
   color: inherit;
   text-decoration: underline;
@@ -47,7 +47,7 @@ button.link {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 14px;
+  gap: var(--s-1) var(--s-3);
 }
 .audit td > button.link {
   display: block;
@@ -59,22 +59,23 @@ button.link:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
-.views button {
-  font-size: 13px;
-  min-height: 30px;
-  padding: 3px 10px;
-}
 .protection {
   margin: 0;
-  color: var(--ink-2);
+  gap: var(--s-1) var(--s-3);
 }
-.protection.open {
-  color: inherit;
+/* Ready-made views are filters, so they stand back from the fields under them until one is pressed. */
+.views button:not([aria-pressed='true'], :hover) {
+  border-color: var(--line);
 }
 .count {
   margin: 0;
   color: var(--ink-2);
   font-size: var(--t-sm);
+}
+/* How many a table holds is said once, above it, at the end of the line. */
+.count.above {
+  padding: var(--s-2) var(--pad);
+  text-align: right;
 }
 .export-row {
   align-items: start;
@@ -83,12 +84,12 @@ button.link:focus-visible {
 .hash {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s-1);
   flex-wrap: wrap;
   max-width: 100%;
 }
 .hash code {
-  font-size: 12px;
+  font-size: var(--t-xs);
   overflow-wrap: anywhere;
 }
 .hash small {
@@ -99,8 +100,39 @@ p.note {
   color: var(--ink-2);
   font-size: var(--t-sm);
 }
-.users .chip {
-  margin-left: 6px;
+/* Users: a role, an address and a time are never broken in the middle. The status gives way first. */
+.users td > .row {
+  gap: var(--s-1) var(--s-2);
+}
+@media (min-width: 768px) {
+  /* A word is never broken here: a column is as wide as its longest one, and lines turn at the spaces. */
+  .users :is(td, th, .chip) {
+    overflow-wrap: break-word;
+  }
+  .users td:is(:nth-child(2), :nth-child(3), :nth-child(4)) {
+    white-space: nowrap;
+  }
+  .panel:has(> table.users) {
+    overflow-x: auto;
+  }
+}
+@media (min-width: 768px) and (max-width: 1279px) {
+  /* Where it is tight, the last sign-in keeps a share of the width, so that it is a date, a time and an address. */
+  .users :is(th, td):nth-child(6) {
+    width: 19%;
+  }
+  .users td:nth-child(6) > small {
+    white-space: nowrap;
+  }
+}
+@media (min-width: 1280px) {
+  /* Where there is room, when somebody last signed in and what can be done about them are one line each. */
+  .users td:is(:nth-child(6), :nth-child(7)) {
+    white-space: nowrap;
+  }
+  .users td:last-child > .row {
+    flex-wrap: nowrap;
+  }
 }
 @media (min-width: 768px) {
   .audit {
@@ -124,7 +156,7 @@ p.note {
   .audit details[open] pre {
     position: absolute;
     right: 0;
-    z-index: 2;
+    z-index: var(--z-head);
     width: min(560px, 70vw);
     border: 1px solid var(--line);
   }

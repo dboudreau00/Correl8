@@ -105,7 +105,7 @@ test('whose it is can be put right, and a set can be labelled, filtered and copi
   await expect(p.getByText('Copied 1')).toBeVisible()
   expect((await page(p, id)).accounts.map((x) => x.cluster).sort()).toEqual(['', 'Cash-out'])
   expect(await p.evaluate(() => navigator.clipboard.readText())).toBe((await page(p, id)).accounts.find((x) => x.cluster)!.value)
-  const [file] = await Promise.all([p.waitForEvent('download'), p.getByText('Export indicators (CSV)').click()])
+  const [file] = await Promise.all([p.waitForEvent('download'), p.getByText('Export indicators CSV').click()])
   expect(file.suggestedFilename()).toBe('put_right-indicators.csv')
 })
 test('a pasted payment fills the form, and is on both pages, both timelines and the network', async ({ page: p }) => {

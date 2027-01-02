@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { Link, useLocation } from 'react-router'
 import type * as T from '../contract/types'
-import { Action, Panel, request, useData } from './core'
+import { Action, arrive, Panel, request, useData } from './core'
 /** What a new installation still has to do. Undefined once it is done or put away. */
 export function useFirstSteps(on: boolean) {
   const r = useData<T.FirstSteps>('/first-steps', on),
@@ -49,7 +49,7 @@ export function FirstSteps({ steps }: { steps: T.FirstSteps['steps'] }) {
                 {todo[s.key] ?? s.label}
                 {s.done && <span className="hidden"> (done)</span>}
               </Link>
-              {!s.done && s.detail && <small>{s.detail}</small>}
+              {s.detail && <small>{s.detail}</small>}
             </div>
           </li>
         ))}
@@ -67,10 +67,8 @@ export function useLanding() {
       timer = 0
     const look = () => {
       const there = document.querySelector<HTMLElement>('main [data-step="' + step + '"]')
-      if (there) {
-        there.scrollIntoView({ block: 'center' })
-        there.focus({ preventScroll: true })
-      } else if (tries--) timer = window.setTimeout(look, 100)
+      if (there) arrive(there)
+      else if (tries--) timer = window.setTimeout(look, 100)
     }
     timer = window.setTimeout(look)
     return () => clearTimeout(timer)

@@ -23,11 +23,13 @@ import {
   request,
   restore,
   short,
+  stamp,
+  StateChip,
   TlpChip,
+  urlFor,
   useAction,
   useParamsState,
   useSession,
-  urlFor,
   type Values,
   Why,
 } from './core'
@@ -74,12 +76,13 @@ export function Whose({
       </label>
       {named && (
         <label>
-          {name[now.held_by]}
+          <span>
+            {name[now.held_by]} <small>Optional</small>
+          </span>
           <input
             name={on ? undefined : 'holder'}
             value={now.holder}
             maxLength={200}
-            placeholder="If it is known"
             onChange={(e) => change({ ...now, holder: e.target.value })}
           />
         </label>
@@ -126,10 +129,10 @@ export function AccountTools({
             Copy all
           </button>
           <Download path={file('identifiers')} filename={p.display_name + '-identifiers.csv'}>
-            Export CSV
+            Export identifiers CSV
           </Download>
           <Download path={file('indicators')} filename={p.display_name + '-indicators.csv'}>
-            Export indicators (CSV)
+            Export indicators CSV
           </Download>
         </>
       )}
@@ -260,7 +263,7 @@ function PasteIdentifiers({ a, clusters }: { a: T.ProfilePage; clusters: string[
     )
   }
   return (
-    <Popup label="Paste identifiers" title="Paste identifiers" roomy primary>
+    <Popup label="Paste identifiers" title="Paste identifiers" roomy>
       {(close) => (
         <Form
           label={chosen.length ? 'Add ' + chosen.length + (chosen.length === 1 ? ' identifier' : ' identifiers') : 'Add identifiers'}
@@ -439,7 +442,7 @@ function sums(rows: T.Payment[], direction: T.Payment['direction']) {
   return [...by].map(([asset, list]) => total(list.map((p) => p.amount!)) + ' ' + asset).join(', ')
 }
 const when = (p: Pick<T.Payment, 'paid_at' | 'precision'>) =>
-  p.paid_at ? date(p.paid_at) + (p.precision === 'TIME' ? ', ' + p.paid_at.slice(11, 16) + ' UTC' : '') : 'Date not known'
+  p.paid_at ? (p.precision === 'TIME' ? stamp(p.paid_at) : date(p.paid_at)) : 'Date not known'
 function End({ end: e, title }: { end: T.PaymentEnd | null; title: string }) {
   return (
     <div className="end-of">
@@ -463,7 +466,6 @@ function End({ end: e, title }: { end: T.PaymentEnd | null; title: string }) {
 }
 export function Money({ a }: { a: T.ProfilePage }) {
   const p = a.profile,
-    { label } = useSession(),
     rows = a.payments,
     paid = sums(rows, 'OUT'),
     got = sums(rows, 'IN')
@@ -471,7 +473,7 @@ export function Money({ a }: { a: T.ProfilePage }) {
     <div className="stack">
       <div className="row">
         {p.can_write && (
-          <Popup label="Record payment" title="Record payment" roomy primary>
+          <Popup label="Record payment" title="Record payment" roomy>
             {(close) => <PaymentForm a={a} close={close} />}
           </Popup>
         )}
@@ -518,7 +520,7 @@ export function Money({ a }: { a: T.ProfilePage }) {
                     Rests on{' '}
                     {x.items.map((i) => (
                       <span key={i.id}>
-                        <ItemLink i={i} /> ({label('state', i.state)})
+                        <ItemLink i={i} /> <StateChip value={i.state} />
                       </span>
                     ))}
                   </>
@@ -543,7 +545,7 @@ export function Money({ a }: { a: T.ProfilePage }) {
             )}
           </article>
         ))}
-        {!rows.length && <Empty>No payments</Empty>}
+        {!rows.length && <Empty>No payments yet</Empty>}
       </Panel>
     </div>
   )
@@ -694,7 +696,7 @@ function PaymentForm({ a, now, close }: { a: T.ProfilePage; now?: T.Payment; clo
             className="mono"
             rows={3}
             value={text}
-            placeholder="A transaction id and two addresses, or the sentence they are in"
+            placeholder="A transaction ID and two addresses, or the sentence they are in"
             onPaste={() => (timer.current = -1)}
             onChange={(e) => paste(e.target.value, timer.current === -1 ? 0 : 500)}
           />

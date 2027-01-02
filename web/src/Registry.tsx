@@ -7,7 +7,9 @@ import {
   Choice,
   Confidence,
   Data,
+  date,
   Dialog,
+  Download,
   Empty,
   failure,
   filled,
@@ -16,6 +18,7 @@ import {
   Icon,
   Identifier,
   keep,
+  num,
   Options,
   Paged,
   PersonSelect,
@@ -23,15 +26,13 @@ import {
   ProfileLink,
   ProfileSelect,
   refang,
+  request,
   SearchBox,
+  short,
+  split,
   StateChip,
   Table,
   TlpChip,
-  Download,
-  date,
-  request,
-  short,
-  split,
   useAction,
   useData,
   useDebounce,
@@ -647,6 +648,9 @@ export function Registry({ kind }: { kind: T.ProfileKind }) {
           {(rows, total) =>
             rows.length ? (
               <>
+                <p className="count above">
+                  {num(total)} {total === 1 ? noun : noun + 's'}
+                </p>
                 <Table
                   cards={cards}
                   cols={[
@@ -700,9 +704,6 @@ export function Registry({ kind }: { kind: T.ProfileKind }) {
                     ]
                   })}
                 />
-                <div className="line muted">
-                  {total} {total === 1 ? noun : noun + 's'}
-                </div>
               </>
             ) : Object.keys(fields).length ? (
               <Empty clear={() => apply({})}>No results</Empty>

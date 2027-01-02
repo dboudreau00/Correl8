@@ -13,6 +13,7 @@ import {
   Form,
   ItemLink,
   ItemTitle,
+  num,
   Options,
   Panel,
   Popup,
@@ -256,7 +257,7 @@ function Same({ a, x, c, close }: { a: T.ProfilePage; x: T.ForumAccount; c: T.Fo
             </option>
           ))}
         </select>
-        {firm && sure !== 'LOW' && !items.length && <small>Above low needs accepted evidence, and this profile has none</small>}
+        {firm && sure !== 'LOW' && !items.length && <small>Above low needs accepted evidence, and this profile has none.</small>}
       </label>
     </Form>
   )
@@ -308,11 +309,17 @@ function Change({ a, x, c, write }: { a: T.ProfilePage; x: T.ForumAccount; c: T.
       )}
       {write && (
         <div className="row">
-          <Popup label={c.link ? 'Edit' : 'Why is it the same?'} title="Why is it the same account?" primary={!c.link}>
+          <Popup label={c.link ? 'Edit' : 'Why is it the same?'} title="Why is it the same?" primary={!c.link}>
             {(close) => <Same a={a} x={x} c={c} close={close} />}
           </Popup>
           {c.link && (
-            <Action doIt={() => request('/forums/links/' + c.link!.id, undefined, 'DELETE')}>Take back</Action>
+            <Confirm
+              label="Take back"
+              title="Take back the reason"
+              doIt={() => request('/forums/links/' + c.link!.id, undefined, 'DELETE')}
+            >
+              The two stand apart again. The history keeps the reason.
+            </Confirm>
           )}
         </div>
       )}
@@ -398,7 +405,7 @@ function Account({ a, x }: { a: T.ProfilePage; x: T.ForumAccount }) {
                   {label('forum_status', s.status)}
                   {s.joined_on && <small>Joined {date(s.joined_on)}</small>}
                   {s.rank && <small>{s.rank}</small>}
-                  {s.posts !== null && <small>{s.posts.toLocaleString('en-US')} posts</small>}
+                  {s.posts !== null && <small>{num(s.posts)} posts</small>}
                   {s.key_fpr && (
                     <small title={s.key_fpr}>
                       PGP key <code>{s.key_fpr.slice(-16)}</code>
@@ -436,7 +443,7 @@ function Account({ a, x }: { a: T.ProfilePage; x: T.ForumAccount }) {
           ))}
         </tbody>
       </table>
-      {x.earlier > 0 && <small>{x.earlier.toLocaleString('en-US')} earlier not listed</small>}
+      {x.earlier > 0 && <small>{num(x.earlier)} earlier not listed</small>}
     </article>
   )
 }
@@ -463,7 +470,7 @@ export function Forums({ a }: { a: T.ProfilePage }) {
       {a.forums.map((x) => (
         <Account key={x.id} a={a} x={x} />
       ))}
-      {!a.forums.length && <Empty>No forum accounts</Empty>}
+      {!a.forums.length && <Empty>No forum accounts yet</Empty>}
     </Panel>
   )
 }

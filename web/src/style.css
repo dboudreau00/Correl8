@@ -2,11 +2,9 @@
 @import '@fontsource/ibm-plex-sans/latin-400.css';
 @import '@fontsource/ibm-plex-sans/latin-500.css';
 @import '@fontsource/ibm-plex-sans/latin-600.css';
-@import '@fontsource/ibm-plex-sans/latin-700.css';
 @import '@fontsource/ibm-plex-sans/cyrillic-400.css';
 @import '@fontsource/ibm-plex-sans/cyrillic-500.css';
 @import '@fontsource/ibm-plex-sans/cyrillic-600.css';
-@import '@fontsource/ibm-plex-sans/cyrillic-700.css';
 @import '@fontsource/ibm-plex-mono/latin-400.css';
 @import '@fontsource/ibm-plex-mono/latin-600.css';
 @import '@fontsource/ibm-plex-mono/cyrillic-400.css';
@@ -20,7 +18,7 @@ body {
   margin: 0;
   background: var(--ground);
   color: var(--ink);
-  font: var(--t-md)/20px var(--font);
+  font: var(--t-md) / var(--lh-md) var(--font);
   font-variant-numeric: tabular-nums;
 }
 button,
@@ -31,17 +29,21 @@ select,
   font: inherit;
   color: inherit;
   background: var(--surface);
-  border: 1px solid var(--edge);
+  border-width: 1px;
+  border-style: solid;
   border-radius: var(--r-md);
   min-height: var(--control);
-  padding: 6px 10px;
+  padding: var(--pad-control);
   max-width: 100%;
+}
+:where(button, input, textarea, select, .button) {
+  border-color: var(--edge);
 }
 input:not([type='checkbox'], [type='radio']),
 textarea,
 select {
   width: 100%;
-  font-weight: 400;
+  font-weight: var(--w-regular);
 }
 input[type='checkbox'],
 input[type='radio'] {
@@ -56,19 +58,21 @@ textarea {
   min-height: 76px;
   resize: vertical;
 }
+/* A placeholder is an example or a format, set in the face of the words around the field whatever the field holds. */
 input::placeholder,
 textarea::placeholder {
   color: var(--ink-3);
+  font-family: var(--font);
 }
 label {
-  font-weight: 500;
+  font-weight: var(--w-medium);
   display: grid;
-  gap: 4px;
+  gap: var(--s-1);
 }
 label:has([type='checkbox'], [type='radio']) {
   display: flex;
   align-items: center;
-  min-height: 28px;
+  min-height: var(--control-sm);
 }
 fieldset {
   border: none;
@@ -79,7 +83,7 @@ button,
 .button,
 summary {
   cursor: pointer;
-  font-weight: 500;
+  font-weight: var(--w-medium);
 }
 button,
 .button,
@@ -93,7 +97,7 @@ nav a,
 .tabs {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-2);
 }
 button,
 .button {
@@ -101,18 +105,23 @@ button,
   display: inline-flex;
   justify-content: center;
   transition:
-    background var(--quick),
+    background-color var(--quick),
+    border-color var(--quick),
     color var(--quick);
-  line-height: 18px;
+  line-height: var(--lh-sm);
   text-decoration: none;
 }
 button:hover:not(:disabled),
-.button:hover,
+.button:hover:not([aria-disabled='true']),
 nav a:hover,
 .search [aria-selected='true'] {
   background: var(--accent-soft);
   color: var(--accent);
   text-decoration: none;
+}
+/* Under the pointer the edge of a bordered button takes the colour of its words. One without an edge keeps none. */
+:where(button, .button):where(:hover:not(:disabled, [aria-disabled='true'])) {
+  border-color: var(--accent);
 }
 button:disabled {
   cursor: default;
@@ -124,10 +133,10 @@ button:disabled {
   color: var(--on-accent);
   background: var(--accent);
   border-color: var(--accent);
-  font-weight: 600;
+  font-weight: var(--w-bold);
 }
 button.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  background: var(--accent-hover);
   color: var(--on-accent);
 }
 a,
@@ -135,27 +144,27 @@ a,
 summary {
   color: var(--accent);
   text-decoration: none;
-  font-weight: 500;
+  font-weight: var(--w-medium);
 }
 a:hover,
 .text:hover {
   text-decoration: underline;
 }
 summary {
-  min-height: 26px;
+  min-height: var(--control-sm);
 }
 .icon,
 .text,
 .hit {
   background: none;
   border-color: transparent;
-  min-height: 28px;
+  min-height: var(--control-sm);
   min-width: 24px;
-  padding: 2px 4px;
+  padding: var(--s-0) var(--s-1);
 }
 .icon {
   min-width: 28px;
-  gap: 4px;
+  gap: var(--s-1);
 }
 .text {
   padding-inline: 1px;
@@ -168,7 +177,13 @@ svg {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-main:focus {
+/* A field has an edge already, so its ring sits on it. */
+:is(input:not([type='checkbox'], [type='radio'], [type='file']), select, textarea):focus-visible {
+  outline-offset: 0;
+  border-color: var(--accent);
+}
+main:focus,
+h1:focus {
   outline: 0;
 }
 h1,
@@ -180,26 +195,33 @@ blockquote,
 pre {
   margin: 0;
 }
+/* One weight for bold: a heading, a label in bold and a name are the same 600. */
+h1,
+h2,
+h3,
+b,
+strong {
+  font-weight: var(--w-bold);
+}
 h1 {
-  font-size: 26px;
-  line-height: 34px;
-  letter-spacing: -0.6px;
+  font-size: var(--t-2xl);
+  line-height: var(--lh-xl);
+  letter-spacing: -0.01em;
 }
 h2 {
-  font-size: 16px;
-  line-height: 23px;
-  font-weight: 600;
+  font-size: var(--t-lg);
+  line-height: var(--lh-lg);
 }
 h3 {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--t-md);
+  line-height: var(--lh-md);
 }
 small,
 .muted,
 time {
   color: var(--ink-3);
-  font-size: 13px;
-  font-weight: 400;
+  font-size: var(--t-sm);
+  font-weight: var(--w-regular);
 }
 code,
 .mono,
@@ -207,7 +229,7 @@ kbd,
 .profilelink a,
 pre {
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: var(--t-sm);
 }
 pre,
 .pre {
@@ -217,7 +239,7 @@ hr {
   width: 100%;
   border: 0;
   border-top: 1px solid var(--line);
-  margin: 12px 0;
+  margin: var(--s-3) 0;
 }
 .row,
 .between,
@@ -251,28 +273,23 @@ hr {
   padding: var(--s-4);
 }
 .panelhead {
-  padding: 10px var(--s-4);
+  padding: var(--s-1) var(--pad);
   min-height: 48px;
 }
 .panelhead + .pad {
   border-top: 1px solid var(--line);
 }
 .line {
-  padding: 12px 16px;
+  padding: var(--pad-row) var(--pad);
   border-top: 1px solid var(--line);
-  gap: 10px;
-}
-.line button:not(.text, .icon, dialog *) {
-  min-height: 28px;
-  padding: 4px 8px;
-  font-size: 13px;
+  gap: var(--s-2);
 }
 .panel:has(> .panelhead + .empty:last-child) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  padding: 8px 16px;
-  gap: 4px 12px;
+  padding: var(--s-2) var(--s-4);
+  gap: var(--s-1) var(--s-3);
 }
 .panel:has(> .empty:last-child:nth-child(2)) > .panelhead {
   display: contents;
@@ -284,17 +301,12 @@ hr {
 .panelhead + .empty:last-child {
   padding: 0;
 }
-.panelhead > button:not(.primary) {
-  font-size: var(--t-sm);
-  min-height: 28px;
-  padding: 3px 8px;
-}
 .empty {
-  padding: 12px 16px;
+  padding: var(--pad-row) var(--pad);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: var(--s-2);
   color: var(--ink-2);
   flex-wrap: wrap;
 }
@@ -306,15 +318,16 @@ kbd {
   align-items: center;
   justify-content: center;
   background: var(--ground);
-  padding: 0 6px;
-  font-size: 12px;
-  font-weight: 500;
-  border-radius: 5px;
+  padding: 0 var(--pad-chip);
+  font-size: var(--t-xs);
+  font-weight: var(--w-medium);
+  border-radius: var(--r-sm);
   color: var(--ink-2);
 }
 .tlp {
+  flex: none;
   display: inline-block;
-  font: 400 var(--t-xs)/16px var(--mono);
+  font: var(--w-regular) var(--t-xs) / var(--lh-xs) var(--mono);
   border-radius: 2px;
   padding: 0 3px;
   background: var(--tlp-ground);
@@ -333,34 +346,34 @@ kbd {
 }
 .confidence {
   white-space: nowrap;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--t-sm);
+  font-weight: var(--w-medium);
 }
 .confidence span {
-  font: 14px/18px var(--font);
+  font: var(--t-md) / var(--lh-sm) var(--font);
   letter-spacing: 1px;
   color: var(--ink);
 }
 .kind,
 .identifier {
-  font-size: 12px;
+  font-size: var(--t-xs);
   color: var(--ink-2);
-  gap: 5px;
+  gap: var(--s-1);
 }
 .problem,
 .warning,
 .success {
-  padding: 12px 16px;
-  border-radius: 6px;
+  padding: var(--pad-row) var(--pad);
+  border-radius: var(--r-md);
   background: var(--danger-soft);
   color: var(--danger);
 }
 .problem ul {
-  margin: 5px 0;
-  padding-left: 20px;
+  margin: var(--s-1) 0;
+  padding-left: var(--indent);
 }
 .problem button {
-  margin-left: 8px;
+  margin-left: var(--s-2);
 }
 .warning {
   background: var(--warn-soft);
@@ -370,31 +383,48 @@ kbd {
   background: var(--ok-soft);
   color: var(--ok);
 }
+/* Over the start of the bar, where it covers no row of a list and no button of the last one. */
 .notices {
+  --rail: var(--menu);
   position: fixed;
   bottom: 72px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: calc(var(--rail) + var(--s-5));
   display: grid;
-  justify-items: center;
-  gap: 8px;
+  justify-items: start;
+  gap: var(--s-2);
   width: max-content;
-  max-width: 92vw;
-  z-index: 40;
+  max-width: calc(100vw - var(--rail) - var(--s-6));
+  z-index: var(--z-toast);
+}
+body:has(.frame.mini) .notices {
+  --rail: var(--menu-min);
+}
+body:has(.login) .notices {
+  --rail: 0px;
+}
+@media (max-width: 1099px) {
+  .notices {
+    --rail: var(--menu-min);
+  }
+}
+@media (max-width: 767px) {
+  :root .notices {
+    --rail: 0px;
+    left: var(--s-3);
+    max-width: calc(100vw - var(--s-5));
+  }
 }
 .notice {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 9px 14px;
-  border-radius: 6px;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-4);
+  border-radius: var(--r-md);
   background: var(--ink);
   color: var(--surface);
 }
 .notice button {
   flex: none;
-  min-height: 26px;
-  padding: 2px 8px;
   background: none;
   border-color: currentColor;
 }
@@ -404,14 +434,14 @@ kbd {
 }
 .skeleton {
   display: grid;
-  gap: 12px;
-  padding: 20px;
+  gap: var(--s-3);
+  padding: var(--s-4);
   background: var(--surface);
 }
 .skeleton i {
   height: 28px;
   background: var(--sunken);
-  border-radius: 5px;
+  border-radius: var(--r-sm);
 }
 .skeleton i:last-child {
   width: 65%;
@@ -456,12 +486,24 @@ kbd {
 .login .text {
   align-self: center;
 }
-.login form .text {
-  align-self: flex-end;
-  margin: -16px 0;
+.login .field {
+  display: grid;
+  gap: var(--s-1);
+}
+.login .field .text {
+  min-height: 0;
+  padding-block: 0;
+}
+.login .field label {
+  display: block;
 }
 .login form small {
-  margin-top: -14px;
+  margin-top: calc(-1 * var(--s-3));
+}
+/* The one panel that floats on an empty page. */
+:root:not([data-theme='dark']) .login section {
+  border-color: transparent;
+  box-shadow: var(--shadow);
 }
 .brand {
   height: 26px;
@@ -483,7 +525,7 @@ aside {
   position: fixed;
   top: 0;
   background: var(--surface);
-  z-index: 12;
+  z-index: var(--z-frame);
 }
 header {
   left: var(--rail);
@@ -491,18 +533,31 @@ header {
   height: var(--topbar);
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 0 24px;
+  gap: var(--s-4);
+  padding: 0 var(--s-5);
   border-bottom: 1px solid var(--line);
 }
 header b,
 nav b {
   background: var(--accent-soft);
   color: var(--accent);
-  font-weight: 600;
+  font-weight: var(--w-bold);
 }
 header b {
-  padding: 0 5px;
+  padding: 0 var(--s-1);
+}
+/* The count of the bell sits on the bell, so it does not read as a button of its own. */
+header .icon {
+  position: relative;
+  min-height: var(--control);
+  min-width: var(--control);
+}
+header .icon > svg + b {
+  position: absolute;
+  top: 0;
+  right: calc(-1 * var(--s-1));
+  min-width: 16px;
+  line-height: var(--lh-xs);
 }
 aside {
   width: var(--rail);
@@ -513,19 +568,19 @@ aside {
 }
 aside .between {
   height: var(--topbar);
-  padding: 0 16px 0 21px;
+  padding: 0 var(--s-4) 0 calc(var(--s-2) + var(--s-3));
 }
 nav {
-  padding: 16px 10px;
+  padding: var(--s-4) var(--s-2);
 }
 nav a {
   position: relative;
   color: var(--ink-2);
-  gap: 12px;
-  border-radius: 6px;
-  margin-bottom: 4px;
+  gap: var(--s-3);
+  border-radius: var(--r-md);
+  margin-bottom: var(--s-1);
   height: 40px;
-  padding: 0 12px;
+  padding: 0 var(--s-3);
 }
 nav b {
   margin-left: auto;
@@ -533,7 +588,7 @@ nav b {
 nav a.active {
   color: var(--accent);
   background: var(--accent-soft);
-  font-weight: 600;
+  font-weight: var(--w-bold);
 }
 nav a.active:before {
   position: absolute;
@@ -543,7 +598,7 @@ nav a.active:before {
   bottom: 6px;
   background: var(--accent);
   width: 3px;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
 }
 nav a.active b {
   background: var(--surface);
@@ -558,28 +613,29 @@ nav a.active b {
 .mini aside .between {
   height: auto;
   flex-direction: column;
-  gap: 4px;
-  padding: 16px 0 0;
+  gap: var(--s-1);
+  padding: var(--s-4) 0 0;
 }
 .mini aside a {
   justify-content: center;
   padding: 0;
 }
 .frame main {
-  padding: 24px;
+  padding: var(--s-5);
   max-width: 1800px;
   margin: auto;
 }
 .heading {
-  margin-bottom: 20px;
+  margin-bottom: var(--s-4);
+  min-height: var(--control);
 }
 .skip {
   position: fixed;
   left: 10px;
   top: -80px;
-  padding: 8px;
+  padding: var(--s-2);
   background: var(--surface);
-  z-index: 99;
+  z-index: var(--z-skip);
 }
 .skip:focus {
   top: 6px;
@@ -592,7 +648,7 @@ nav a.active b {
 .scrim {
   position: fixed;
   inset: var(--topbar) 0 0;
-  z-index: 11;
+  z-index: var(--z-scrim);
 }
 .search {
   display: flex;
@@ -616,40 +672,83 @@ nav a.active b {
 }
 .search input {
   padding: 6px 68px 6px 40px;
-  background: var(--ground);
-  height: 36px;
-  border-color: var(--edge);
+  height: var(--control);
 }
 .float {
   position: absolute;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-lg);
   box-shadow: var(--shadow);
-  padding: 12px;
+  padding: var(--s-3);
   top: calc(100% + 6px);
   right: 0;
   min-width: 194px;
   max-height: 72dvh;
   overflow: auto;
-  z-index: 8;
+  z-index: var(--z-bar);
 }
 .search .float {
   width: 100%;
 }
+/* A hit: what it is, why it was found, and its label, each in its own place on every row. */
 .hit {
   width: 100%;
-  justify-content: flex-start;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  align-items: center;
+  justify-content: stretch;
+  gap: var(--s-1) var(--s-3);
   text-align: left;
-  padding: 8px;
+  padding: var(--s-2);
 }
-.hit small {
-  margin-left: auto;
+.hit > small {
+  grid-column: 2;
+  grid-row: 1;
+}
+.hit > .tlp {
+  grid-column: 3;
+  grid-row: 1;
+}
+.hit > .more {
+  color: var(--accent);
+}
+/* A menu under the top bar is a list of the same rows. */
+.menu {
+  gap: var(--s-0);
+  padding: var(--s-2);
+}
+.menu .hit {
+  display: flex;
+  min-height: var(--control);
+  padding: var(--s-1) var(--s-2);
+  font-weight: var(--w-medium);
+}
+.menu hr {
+  margin: var(--s-1) 0;
+}
+.menu > :is(.who, label, small) {
+  padding: var(--s-1) var(--s-2);
+}
+.menu > .who {
+  display: grid;
+  gap: var(--s-0);
+}
+@media (max-width: 767px) {
+  .hit {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .hit > small {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .hit > .tlp {
+    grid-column: 2;
+  }
 }
 .search h3,
 .float h3 {
-  padding: 8px;
+  padding: var(--s-2);
 }
 .avatar {
   display: inline-grid;
@@ -660,7 +759,7 @@ nav a.active b {
   border-radius: 50%;
   background: var(--sunken);
   color: var(--ink-2);
-  font: 600 12px var(--mono);
+  font: var(--w-bold) var(--t-xs) var(--mono);
 }
 [data-theme='dark'] :is(.avatar, .chip) {
   background: var(--line);
@@ -683,15 +782,15 @@ header .avatar {
   max-width: 100%;
 }
 .profilelink > a {
-  font-weight: 600;
+  font-weight: var(--w-bold);
 }
 .profilelink .float {
   left: 0;
   right: auto;
   top: 100%;
   font-family: var(--font);
-  font-size: 14px;
-  z-index: 6;
+  font-size: var(--t-md);
+  z-index: var(--z-card);
   width: 230px;
   max-width: 65vw;
 }
@@ -702,14 +801,19 @@ dialog {
   padding: 0;
   color: inherit;
   background: var(--surface);
-  width: min(510px, 96vw);
+  width: min(var(--dialog), 96vw);
   max-height: 94dvh;
 }
 dialog::backdrop {
-  background: rgb(5 14 28/0.35);
+  background: var(--scrim);
 }
 dialog {
   overscroll-behavior: contain;
+  /* The foot is measured: it is taller with a refusal in it, and on a narrow screen. */
+  scroll-padding-block: 72px calc(var(--foot, 72px) + var(--s-4));
+}
+[data-theme='dark'] :is(dialog, .float) {
+  border: 1px solid var(--line);
 }
 dialog.drawer {
   margin: 0 0 0 auto;
@@ -725,7 +829,7 @@ dialog.drawer {
   position: sticky;
   top: 0;
   background: var(--surface);
-  z-index: 2;
+  z-index: var(--z-head);
   flex-wrap: nowrap;
 }
 .dialoghead h2 {
@@ -736,7 +840,7 @@ dialog.drawer {
 .grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: var(--s-4);
   align-items: start;
 }
 .home > :empty {
@@ -746,66 +850,77 @@ dialog.drawer {
   grid-template-columns: 1fr;
 }
 .home .line {
-  padding-block: 8px;
+  padding-block: var(--s-2);
 }
-.home .line > .tlp,
-.hit > .tlp {
+.home .line > .tlp {
   order: 1;
   margin-left: auto;
 }
 .home .line > .end {
   margin-left: 0;
 }
+.home .line > .last {
+  order: 2;
+}
+/* A list of profiles, of reviews or of events has the same four places on every row: what it is, what waits on it,
+   when, and its label. */
 .home .inbox,
+.home .cols,
 .home .updates .line {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
 }
+.home .cols,
 .home .updates .line {
-  grid-template-columns: minmax(0, 1fr) auto 84px auto;
+  grid-template-columns: minmax(0, 1fr) auto 84px minmax(76px, auto);
 }
+.home .cols > .end,
 .home .updates .line > .end {
   grid-column: 3;
   text-align: right;
 }
-.home .inbox {
-  padding-block: 12px;
+.home .cols > .tlp,
+.home .updates .line > .tlp {
+  grid-column: 4;
+  justify-self: end;
 }
 .inbox .item-title {
-  font-size: var(--t-lg);
-  font-weight: 600;
+  font-size: var(--t-md);
+  font-weight: var(--w-bold);
 }
 .inbox .row {
   color: var(--ink-2);
-  gap: 12px;
-}
-.home .panelhead .primary {
-  padding: 4px 12px;
-  min-height: 30px;
-}
-.home .panelhead .primary:hover {
-  color: var(--on-accent);
-  background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  gap: var(--s-3);
 }
 @media (max-width: 767px) {
+  /* On a phone: the name, when and the label on one line, and what waits on it under the name. */
+  .home .cols,
   .home .updates .line {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
+  .home .cols > .end,
   .home .updates .line > .end {
-    grid-column: 1;
-    text-align: left;
-  }
-  .home .updates .tlp {
-    grid-row: 1;
     grid-column: 2;
+    grid-row: 1;
+  }
+  .home .cols > .tlp,
+  .home .updates .line > .tlp {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .home .cols > :nth-child(2):not(.end, .tlp) {
+    grid-column: 1 / -1;
+  }
+  .home .cols > span:empty {
+    display: none;
   }
 }
 .tabs {
   overflow: auto;
-  gap: 16px;
+  gap: var(--s-4);
   border-bottom: 1px solid var(--line);
-  margin-bottom: 16px;
-  padding-inline: 4px;
+  margin-bottom: var(--s-4);
+  padding-inline: var(--s-1);
 }
 .tabs a,
 .tabs button {
@@ -813,7 +928,7 @@ dialog.drawer {
   border: 0;
   border-bottom: 3px solid transparent;
   border-radius: 0;
-  padding: 10px 3px;
+  padding: var(--s-3) var(--s-1);
   white-space: nowrap;
   flex: none;
   color: var(--ink-2);
@@ -823,10 +938,35 @@ dialog.drawer {
 .tabs [aria-pressed='true'] {
   border-color: var(--accent);
   color: var(--accent);
-  font-weight: 600;
+  font-weight: var(--w-bold);
 }
 .tabs :focus-visible {
   outline-offset: -2px;
+}
+/* A tab that starts a group stands a little apart, and how much a tab holds is a quiet number after its name. */
+.tabs [data-break] {
+  margin-left: var(--s-3);
+}
+.tabs button {
+  gap: var(--s-1);
+}
+.tabs small {
+  color: inherit;
+  font-weight: var(--w-regular);
+  font-variant-numeric: tabular-nums;
+}
+/* A row that is cut fades at the edge where there is more of it. */
+[data-more] {
+  scrollbar-width: none;
+}
+[data-more='end'] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+}
+[data-more='start'] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent);
+}
+[data-more='start end'] {
+  mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
 }
 table {
   width: 100%;
@@ -835,25 +975,38 @@ table {
 }
 td,
 th {
-  padding: 12px;
+  padding: var(--pad-row);
   border-top: 1px solid var(--line);
   vertical-align: middle;
 }
+/* The first column starts where the title of its panel does. */
+td:first-child,
+th:first-child {
+  padding-left: var(--pad);
+}
 th {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--t-sm);
+  font-weight: var(--w-medium);
   color: var(--ink-2);
-  background: var(--ground);
+  background: var(--head);
+}
+.panel > table:first-child th:first-child,
+.panel > :is(div, .scroll):first-child > table:first-child th:first-child {
+  border-top-left-radius: calc(var(--r-lg) - 1px);
+}
+.panel > table:first-child th:last-child,
+.panel > :is(div, .scroll):first-child > table:first-child th:last-child {
+  border-top-right-radius: calc(var(--r-lg) - 1px);
 }
 thead th {
   border-top: 0;
 }
 tbody tr:hover {
-  background: color-mix(in srgb, var(--ground), transparent 45%);
+  background: var(--row-hover);
 }
 .scroll {
   overflow: auto;
-  padding: 4px;
+  padding: var(--s-1);
 }
 @media (max-width: 1099px) {
   .frame {
@@ -866,8 +1019,8 @@ tbody tr:hover {
   }
   aside .between {
     height: auto;
-    padding: 16px 0 0;
-    gap: 4px;
+    padding: var(--s-4) 0 0;
+    gap: var(--s-1);
     flex-direction: column;
   }
   aside a {
@@ -891,11 +1044,11 @@ tbody tr:hover {
     display: none;
   }
   header {
-    gap: 6px;
-    padding: 0 8px;
+    gap: var(--s-2);
+    padding: 0 var(--s-2);
   }
   header .primary {
-    padding: 5px 7px;
+    padding: var(--s-1) var(--s-2);
   }
   .mobile {
     display: inline-flex;
@@ -915,7 +1068,7 @@ tbody tr:hover {
     width: auto;
   }
   .frame main {
-    padding: 12px;
+    padding: var(--s-3);
   }
   .grid {
     grid-template-columns: 1fr;
@@ -923,10 +1076,10 @@ tbody tr:hover {
   .pad,
   .panelhead,
   .line {
-    padding: 12px;
+    padding: var(--s-3);
   }
   .heading {
-    margin-bottom: 12px;
+    margin-bottom: var(--s-3);
   }
   dialog.drawer {
     width: 100vw;
@@ -944,9 +1097,9 @@ tbody tr:hover {
   }
   table:not(.matrix) td {
     border: none;
-    padding: 4px 12px;
+    padding: var(--s-1) var(--s-3);
     display: flex;
-    gap: 10px;
+    gap: var(--s-2);
     flex-wrap: wrap;
     align-items: center;
   }
@@ -954,32 +1107,48 @@ tbody tr:hover {
     content: attr(data-label);
     min-width: 90px;
     color: var(--ink-3);
-    font-size: 12px;
+    font-size: var(--t-xs);
+  }
+  /* A table turned into cards: the first cell is the title of its card, and a second line stays under its value. */
+  table:not(.matrix, .fields, .habits, .board, .cards) td:first-child {
+    font-size: var(--t-md);
+    font-weight: var(--w-bold);
+  }
+  table:not(.matrix, .fields, .habits, .board, .cards) td:first-child:before {
+    display: none;
+  }
+  td[data-label] > small {
+    flex-basis: 100%;
+    padding-left: calc(90px + var(--s-2));
+  }
+  td:first-child[data-label] > small {
+    padding-left: 0;
+    font-weight: var(--w-regular);
   }
   tr {
     border-bottom: 1px solid var(--line);
-    padding: 10px 0;
+    padding: var(--s-2) 0;
   }
 }
 
 select.auto {
   width: auto;
   vertical-align: middle;
-  font-size: 14px;
-  margin-left: 8px;
+  font-size: var(--t-md);
+  margin-left: var(--s-2);
 }
 .nowrap {
   flex-wrap: nowrap;
 }
 .registry .pad {
-  padding: 12px 16px;
+  padding: var(--pad-row) var(--pad);
 }
 .registry .grow {
   max-width: 320px;
 }
 .registry td {
-  font-size: 13px;
-  padding: 8px 10px;
+  font-size: var(--t-sm);
+  padding: var(--pad-row-dense) var(--s-2);
 }
 .registry th:first-child {
   width: 28%;
@@ -989,7 +1158,7 @@ select.auto {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-2);
 }
 .registry-name .aliases {
   margin: -4px 0 0 36px;
@@ -1004,15 +1173,10 @@ select.auto {
   align-items: center;
   justify-content: space-between;
   width: 108px;
-  gap: 4px;
+  gap: var(--s-1);
 }
 .chips {
-  padding: 0 16px 14px;
-}
-.chips button {
-  font-size: 13px;
-  min-height: 28px;
-  padding: 3px 8px;
+  padding: 0 var(--pad) var(--s-3);
 }
 progress {
   height: 8px;
@@ -1034,20 +1198,20 @@ table.cards tr {
 table.cards tbody {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 305px), 1fr));
-  gap: 12px;
-  padding: 12px;
+  gap: var(--s-3);
+  padding: var(--s-3);
 }
 table.cards tr {
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 10px;
+  border-radius: var(--r-lg);
+  padding: var(--s-2);
 }
 table.cards td {
   display: flex;
-  gap: 10px;
+  gap: var(--s-2);
   justify-content: space-between;
   border: 0;
-  padding: 4px;
+  padding: var(--s-1);
 }
 table.cards td:before {
   content: attr(data-label);
@@ -1066,85 +1230,136 @@ table.cards td:first-child:before {
 }
 
 .workspace {
-  padding-bottom: 80px;
+  padding-bottom: var(--bar-room);
   display: grid;
-  gap: 14px;
+  gap: var(--gutter);
 }
 .profilehead {
   position: sticky;
   top: var(--topbar);
-  z-index: 7;
+  z-index: var(--z-stick);
 }
 .profilehead .tabs {
-  margin: 0 12px;
+  margin: 0 var(--s-3);
   border: 0;
-  gap: 16px;
+  gap: var(--s-3);
 }
 .identity {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: var(--s-4);
   align-items: center;
-  padding: 16px;
+  padding: var(--s-4);
   border-bottom: 1px solid var(--line);
+}
+/* The name keeps room for itself, whatever stands beside it. */
+.identity > .grow {
+  min-width: min(100%, 180px);
 }
 .identity .avatar {
   width: 64px;
   height: 64px;
-  font-size: 24px;
-  border-radius: 10px;
+  font-size: var(--t-name);
+  border-radius: var(--r-lg);
 }
 .identity h1 {
-  font-size: 24px;
-  line-height: 32px;
+  font-size: var(--t-name);
+  line-height: var(--lh-xl);
 }
 .identity .extra {
   color: var(--ink-2);
-  gap: 1px;
+  gap: var(--s-0);
 }
 .identity .facts {
   flex: none;
 }
+/* The actions are one block that is never broken up. From 1280 px it stands beside the name. Under that it has a line
+   of its own, so that the name is never squeezed. */
 .profileactions {
-  max-width: 304px;
-  gap: 4px;
+  flex: none;
+  flex-wrap: nowrap;
+  gap: var(--s-2);
   justify-content: flex-end;
+  max-width: 100%;
+  margin-left: auto;
 }
-.profileactions > button:not(.primary),
-.profileactions > .button,
-.controls > button:not(.lead),
-.line button:not(.primary, .icon, .text, dialog *),
-.panelhead > .row > button:not(.primary),
-.support > button,
-.claim > .row > button,
-dialog .foot button:not(.primary) {
+.small .profileactions > .quiet {
+  display: none;
+}
+@media (min-width: 768px) and (max-width: 1279px) {
+  .profilehead:not(.small) .profileactions {
+    flex-basis: 100%;
+  }
+}
+/* Buttons by what they are for, whatever they stand in.
+   Small: the 28 px button of a row, a panel head, a cell or a bar. */
+.line button:not(.text, .icon, dialog *),
+:is(.panelhead, .panelhead > .row, .chips, .controls, .support, .gate, .cell, .kinds, .views, .notice, .claim > .row, .claim > .between, .complete > .row)
+  > :is(button, .button):not(.icon, .text),
+:is(.matrix th, .chosen, td) :is(button, .button):not(.icon, .text, .item-title, .link, dialog *),
+.profileactions > :is(button, .button).quiet,
+:is(button, .button).small {
+  min-height: var(--control-sm);
+  padding: var(--pad-control-sm);
+  font-size: var(--t-sm);
+}
+/* Quiet: something to do with the row it stands in. Words in blue, and a soft fill only under the pointer. Where it
+   applies is inside :where(), so the look weighs the same wherever it is set, and less than pressed, disabled and red:
+   each of those can then say its own. */
+:is(button, .button):not(.primary):where(
+    .line button:not(.icon, .text, .solid, dialog *),
+    :is(.controls, .support, .claim > .row, .claim > .between) > :not(.lead, .solid),
+    .matrix th button:not(.text),
+    .formend > .row > .cancel,
+    .formend > .row > .end > :not(.solid),
+    .foot button:not(.solid),
+    .quiet
+  ) {
   background: transparent;
   border-color: transparent;
   color: var(--accent);
 }
-.profileactions > button:not(.primary),
-.profileactions > .button,
-.controls > button:not(.lead),
-.support > button,
-.line button:not(.primary, .icon, .text, dialog *) {
-  font-size: var(--t-sm);
-  padding: 4px 8px;
-  min-height: 28px;
-}
 @media (hover: hover) and (pointer: fine) {
-  .line:not(:hover, :focus-within, .suggested) > button:not(.text, .icon, .primary),
-  .line:not(:hover, :focus-within, .suggested) > .end > button:not(.primary, .icon),
-  tr:not(:hover, :focus-within) td:last-child > button:not(.primary) {
+  :is(button, .button):not(.primary):where(td:last-child > :not(.solid), td:last-child > :is(.row, span) > :not(.solid)) {
+    background: transparent;
+    border-color: transparent;
+    color: var(--accent);
+  }
+}
+/* What cannot be undone is red: the words of a quiet button, and the whole of the button that does it. */
+button.danger:not(:disabled, .primary) {
+  color: var(--danger);
+}
+button.danger:hover:not(:disabled, .primary) {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+/* On a pointer an action of a row is grey until the row is under it, the red ones too. */
+@media (hover: hover) and (pointer: fine) {
+  .line:not(:hover, :focus-within, .suggested) > button:not(.text, .icon, .primary, .solid),
+  .line:not(:hover, :focus-within, .suggested) > .end > button:not(.primary, .icon, .solid),
+  tr:not(:hover, :focus-within) td:last-child > :is(button, .button):not(.primary, .solid),
+  tr:not(:hover, :focus-within) td:last-child > :is(.row, span) > :is(button, .button):not(.primary, .solid) {
     color: var(--ink-3);
     background: transparent;
     border-color: transparent;
   }
+}
+.primary.final:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+button.primary.final:hover:not(:disabled) {
+  background: var(--danger-hover);
+  border-color: var(--danger-hover);
 }
 button:disabled:not(.primary) {
   color: var(--ink-3);
   cursor: default;
 }
 .small .identity {
-  padding: 6px 16px;
+  padding: var(--s-1) var(--pad);
   flex-wrap: nowrap;
 }
 .small .extra,
@@ -1155,7 +1370,8 @@ button:disabled:not(.primary) {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
-  font-size: 18px;
+  font-size: var(--t-xl);
+  line-height: var(--lh-lg);
   max-width: 240px;
 }
 .workspacebody,
@@ -1163,7 +1379,7 @@ button:disabled:not(.primary) {
   display: grid;
   align-items: start;
   grid-template-columns: minmax(0, 1fr) 300px;
-  gap: 16px;
+  gap: var(--s-4);
 }
 .overview {
   grid-template-columns: minmax(0, 1fr) 270px;
@@ -1172,22 +1388,23 @@ button:disabled:not(.primary) {
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--line);
-  padding: 0 0 4px 14px;
-  gap: 10px;
+  padding: 0 0 var(--s-1) var(--gutter);
+  gap: var(--s-3);
 }
 .traylist {
   display: grid;
-  gap: 10px;
+  gap: var(--s-3);
 }
 /* It stays beside the page, with its own scroll, from under the header to above the bar. */
 @media (min-width: 1100px) {
   .tray {
     position: sticky;
-    top: 172px;
-    max-height: max(320px, calc(100dvh - 318px));
-  }
-  .small ~ .workspacebody > .tray {
-    max-height: max(320px, calc(100dvh - 236px));
+    top: calc(var(--topbar) + var(--stuck, 102px) + var(--s-3));
+    max-height: max(
+      320px,
+      calc(100dvh - var(--topbar) - var(--stuck, 102px) - var(--s-3) - var(--bar-room) - var(--s-5))
+    );
+    transition: top var(--move) var(--ease);
   }
   .traylist {
     overflow: auto;
@@ -1199,18 +1416,18 @@ button:disabled:not(.primary) {
 }
 .tray .item,
 .item {
-  padding: 12px 16px;
-  gap: 6px;
+  padding: var(--pad-row) var(--pad);
+  gap: var(--s-2);
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-lg);
   align-items: flex-start;
 }
 .item > .row {
   width: 100%;
 }
 .item p {
-  font-size: 13px;
+  font-size: var(--t-sm);
   color: var(--ink-2);
 }
 .item-title {
@@ -1218,16 +1435,11 @@ button:disabled:not(.primary) {
   justify-content: flex-start;
 }
 .metadata {
-  gap: 4px 8px;
+  gap: var(--s-1) var(--s-2);
 }
 .item > .item-title {
   font-size: var(--t-md);
-  font-weight: 600;
-}
-.controls > button {
-  font-size: 13px;
-  padding: 3px 9px;
-  min-height: 28px;
+  font-weight: var(--w-bold);
 }
 .controls > .lead:not(:disabled) {
   background: var(--accent-soft);
@@ -1240,24 +1452,42 @@ button:disabled:not(.primary) {
 }
 .due {
   color: var(--warn);
-  font-weight: 600;
+  font-weight: var(--w-bold);
+}
+/* A flag or a state is a chip. Amber asks for a look, red says something is wrong, dashed was found by a machine. */
+:root .chip.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+:root .chip.bad {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+:root .chip.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+:root .chip.suggested {
+  padding: 0 var(--pad-chip);
+  background: none;
+  color: var(--ink-2);
 }
 .drop {
   display: grid;
   justify-items: center;
   background: var(--surface);
   border: 1px dashed var(--edge);
-  border-radius: 6px;
+  border-radius: var(--r-md);
   text-align: center;
-  padding: 12px;
-  font-size: 13px;
+  padding: var(--s-3);
+  font-size: var(--t-sm);
   color: var(--ink-2);
-  gap: 2px;
+  gap: var(--s-0);
 }
 .browse {
   position: relative;
   color: var(--accent);
-  padding: 3px 8px;
+  padding: var(--pad-control-sm);
 }
 .browse:hover {
   text-decoration: underline;
@@ -1280,30 +1510,45 @@ button:disabled:not(.primary) {
   display: none;
 }
 .indent {
-  margin-left: 24px;
+  margin-left: var(--s-5);
 }
 .zoom {
   width: 200%;
 }
 .complete {
   position: fixed;
-  z-index: 8;
+  z-index: var(--z-bar);
   bottom: 0;
   left: var(--rail);
   right: 0;
   background: var(--surface);
-  border-top: 1px solid var(--line);
-  padding: 10px 24px;
+  box-shadow: var(--lift);
+  padding: var(--s-3) calc(var(--s-5) + var(--pad));
 }
-.complete > .row > button {
+.complete > .row > .text {
   flex: none;
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--w-bold);
+}
+.complete > .row > :is(button, .button) {
+  flex: none;
+}
+/* A page with a bar fixed to its foot ends above it. */
+.underbar {
+  padding-bottom: var(--bar-room);
+}
+.heading > .row > .chip,
+.heading > .row > .tlp {
+  flex: none;
+}
+/* A handle as the title of a page is set as it is on its profile. */
+.heading h1.mono {
+  font-size: var(--t-name);
 }
 .rail {
   overflow: auto;
-  padding: 4px;
-  gap: 18px;
+  padding: var(--s-1);
+  gap: var(--s-4);
 }
 .rail button {
   white-space: nowrap;
@@ -1322,7 +1567,7 @@ button:disabled:not(.primary) {
     grid-template-columns: 1fr;
   }
   .traytab {
-    display: block;
+    display: inline-flex;
   }
   .workspacebody:not(.trayopen) .tray,
   .trayopen > div:first-child {
@@ -1333,25 +1578,21 @@ button:disabled:not(.primary) {
     padding: 0;
   }
   .identity {
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-  .profileactions {
-    max-width: 100%;
+    gap: var(--s-2);
   }
 }
 @media (max-width: 767px) {
   .identity {
-    padding: 12px;
+    padding: var(--s-3);
   }
   .identity .avatar {
     width: 42px;
     height: 42px;
-    font-size: 16px;
+    font-size: var(--t-lg);
   }
   .identity h1 {
-    font-size: 19px;
-    line-height: 24px;
+    font-size: var(--t-xl);
+    line-height: var(--lh-lg);
   }
   .profilehead:not(.small) {
     position: static;
@@ -1359,16 +1600,17 @@ button:disabled:not(.primary) {
   .identity .facts {
     display: flex;
     flex-flow: row wrap;
-    gap: 8px;
+    gap: var(--s-2);
     flex: 1 1 100%;
   }
-  .profileactions {
-    justify-content: flex-start;
-  }
-  .small .profileactions > :is(button, .button):not(.primary),
+  /* The shrunk header of a phone has room for the name, its label and one button. */
+  .small .profileactions > :not(.primary),
   .small .identity .chip,
   .small .identity .facts {
     display: none;
+  }
+  .small .identity > .grow {
+    min-width: 0;
   }
   .small .identity {
     align-items: center;
@@ -1378,10 +1620,10 @@ button:disabled:not(.primary) {
     flex: none;
   }
   .complete {
-    padding: 8px 12px;
+    padding: var(--s-2) var(--s-3);
   }
   .profilehead .tabs {
-    margin-inline: 6px;
+    margin-inline: var(--s-1);
   }
   .small .identity > .grow > .row {
     flex-wrap: nowrap;
@@ -1389,21 +1631,12 @@ button:disabled:not(.primary) {
 }
 
 .claim {
-  padding: 12px 16px;
+  padding: var(--pad-row) var(--pad);
   border-top: 1px solid var(--line);
 }
 .claim > p {
-  margin: 2px 0 7px;
+  margin: var(--s-0) 0 var(--s-2);
   color: var(--ink-2);
-}
-.claim > .row > button,
-.claim > .between > button {
-  font-size: 13px;
-  padding: 3px 6px;
-  min-height: 26px;
-  background: transparent;
-  border-color: transparent;
-  color: var(--accent);
 }
 .claim > .between > button:hover {
   border-color: var(--accent);
@@ -1411,9 +1644,10 @@ button:disabled:not(.primary) {
 .claim > .row > button:first-of-type {
   margin-left: auto;
 }
+/* The one the keys act on reads as the current page does in the menu: a bar and a tint, and no second outline. */
 .queue.selected {
-  border-color: var(--accent);
   box-shadow: inset 3px 0 var(--accent);
+  background: var(--accent-tint);
 }
 .queue .item,
 .queue > .line {
@@ -1421,7 +1655,7 @@ button:disabled:not(.primary) {
   background: none;
 }
 .queue .item {
-  padding: 0 16px 12px;
+  padding: 0 var(--s-4) var(--s-3);
 }
 @media (min-width: 900px) {
   .queue {
@@ -1433,7 +1667,7 @@ button:disabled:not(.primary) {
     padding-right: 0;
   }
   .queue .item {
-    padding-top: 12px;
+    padding-top: var(--s-3);
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
   }
@@ -1450,8 +1684,51 @@ button:disabled:not(.primary) {
     justify-content: end;
   }
 }
-.filters label {
+/* The bar above a list: the search first, then what narrows it, each under its name and all on one line. */
+.filters {
+  align-items: flex-end;
+  gap: var(--s-2) var(--s-3);
+}
+.filters > label,
+.filters > .field {
   flex: 1 1 160px;
+  max-width: 260px;
+}
+.filters > .field {
+  display: grid;
+  gap: var(--s-1);
+  font-weight: var(--w-medium);
+}
+.filters > label:has([type='checkbox']) {
+  flex: none;
+  min-height: var(--control);
+}
+.filters > [type='search'] {
+  flex: 2 1 220px;
+}
+.listfoot {
+  margin-top: calc(-1 * var(--s-2));
+}
+.listfoot > .row {
+  margin-left: auto;
+}
+.listfoot > .last {
+  order: 1;
+}
+@media (max-width: 767px) {
+  /* The count and Trash on one line, what is printed on the next. */
+  .listfoot > .row {
+    order: 2;
+    flex-basis: 100%;
+    margin-left: calc(-1 * var(--s-2));
+  }
+}
+.line.filed {
+  display: grid;
+  gap: var(--s-1);
+}
+.filed .note {
+  color: var(--ink-2);
 }
 .report-row > .tlp,
 .event-row > .tlp {
@@ -1475,10 +1752,10 @@ button:disabled:not(.primary) {
 }
 .timeline {
   border-left: 2px solid var(--edge);
-  padding-left: 18px;
+  padding-left: var(--s-4);
 }
 .timeline h2 {
-  padding: 14px 0;
+  padding: var(--s-3) 0;
 }
 .timeline .line {
   background: var(--surface);
@@ -1500,13 +1777,13 @@ button:disabled:not(.primary) {
   display: none;
 }
 .graph-key {
-  gap: 16px;
+  gap: var(--s-4);
   font-size: var(--t-sm);
   color: var(--ink-2);
 }
 .suggested {
   border-style: dashed;
-  padding: 8px;
+  padding: var(--s-2);
 }
 
 .hours {
@@ -1519,36 +1796,29 @@ button:disabled:not(.primary) {
 .matrix th,
 .matrix td {
   min-width: 164px;
-  padding: 6px 10px;
+  padding: var(--s-2) var(--s-2);
   border-right: 1px solid var(--line);
 }
 .matrix thead th {
-  padding-block: 12px;
+  padding-block: var(--s-3);
   vertical-align: top;
 }
 .matrix thead strong {
   display: block;
   color: var(--ink);
   font-size: var(--t-md);
-  margin-bottom: 4px;
+  margin-bottom: var(--s-1);
 }
 .matrix th p {
-  font-weight: 400;
+  font-weight: var(--w-regular);
 }
 .matrix th .row {
-  gap: 4px;
-}
-.matrix th button:not(.text) {
-  padding: 2px 4px;
-  min-height: 28px;
-  color: var(--accent);
-  border-color: transparent;
-  background: transparent;
+  gap: var(--s-1);
 }
 .matrix th:first-child {
   position: sticky;
   left: 0;
-  z-index: 1;
+  z-index: var(--z-cell);
   width: 26%;
   min-width: min(36vw, 180px);
 }
@@ -1558,19 +1828,19 @@ button:disabled:not(.primary) {
 .judgement {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--s-1);
   color: var(--ink-2);
   font-size: var(--t-sm);
   border-radius: var(--r-sm);
-  padding: 0 4px;
+  padding: 0 var(--s-1);
   min-height: 32px;
 }
 .judgement > span {
   flex: none;
   width: 20px;
   text-align: center;
-  font-size: 18px;
-  font-weight: 600;
+  font-size: var(--t-glyph);
+  font-weight: var(--w-bold);
 }
 .judgement.CONSISTENT {
   color: var(--ink);
@@ -1584,11 +1854,11 @@ button:disabled:not(.primary) {
 }
 .judgement select {
   cursor: pointer;
-  padding: 4px 0;
+  padding: var(--s-1) 0;
   min-height: 32px;
   border: 0;
   background: transparent;
-  font-weight: 500;
+  font-weight: var(--w-medium);
 }
 .judgement option {
   color: var(--ink);
@@ -1600,7 +1870,7 @@ button:disabled:not(.primary) {
 @media (max-width: 767px) {
   .matrix th,
   .matrix td {
-    padding-inline: 6px;
+    padding-inline: var(--s-1);
   }
   .scroll:has(.matrix) {
     scroll-padding-inline-start: calc(36vw + 4px);
@@ -1613,7 +1883,7 @@ button:disabled:not(.primary) {
 .compare {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  gap: var(--gutter);
 }
 @media (max-width: 767px) {
   .compare {
@@ -1641,7 +1911,7 @@ button:disabled:not(.primary) {
 .identifier {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 6px;
+  gap: var(--s-0) var(--s-1);
   max-width: 100%;
 }
 .identifier > span {
@@ -1672,7 +1942,7 @@ button:disabled:not(.primary) {
   align-items: start;
 }
 .registry td .profilelink bdi {
-  line-height: 20px;
+  line-height: var(--lh-md);
   padding-top: 3px;
 }
 @media (min-width: 768px) {
@@ -1681,7 +1951,7 @@ button:disabled:not(.primary) {
   }
   .registry table:not(.cards) [data-label='Members'] {
     text-align: right;
-    padding-right: 24px;
+    padding-right: var(--s-5);
   }
 }
 .registry .line button {
@@ -1696,7 +1966,7 @@ button:disabled:not(.primary) {
   }
   .registry td,
   .registry th {
-    padding-inline: 6px;
+    padding-inline: var(--s-1);
   }
   .registry .confidence {
     display: flex;
@@ -1710,16 +1980,23 @@ button:disabled:not(.primary) {
   .registry td:first-child:before {
     display: none;
   }
-  .profileactions button,
-  .profileactions button:not(.primary) {
-    min-height: 30px;
-    font-size: 13px;
-    padding: 4px;
-  }
+  /* On a phone the actions are one row that scrolls, so the header stays short. */
   .profileactions {
-    gap: 1px;
-    justify-content: space-between;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: var(--s-1);
     width: 100%;
+    overflow-x: auto;
+    padding: var(--s-0);
+  }
+  .profileactions > :is(button, .button) {
+    flex: none;
+    min-height: var(--control-sm);
+    padding: var(--pad-control-sm);
+    font-size: var(--t-sm);
+  }
+  .identity .facts {
+    font-size: var(--t-sm);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -1747,14 +2024,17 @@ body {
   scrollbar-color: var(--edge) transparent;
 }
 html:has(dialog[open]) {
-  --behind: color-mix(in srgb, var(--ground) 65%, rgb(5 14 28));
+  --behind: color-mix(in srgb, var(--ground), var(--scrim));
   scrollbar-color: var(--behind) var(--behind);
 }
+/* A jump inside a page stops under whatever is stuck to the top of it: the header of a profile, at the height it has. */
 html {
-  scroll-padding-top: 170px;
+  scroll-padding-top: calc(var(--topbar) + var(--stuck, 102px) + var(--s-3));
   scroll-padding-bottom: 76px;
 }
-.profilehead {
+/* The whole page, not only the header: measuring the shrunk header would otherwise let the browser hold on to something
+   below it, and move the page by what the header lost. On a phone with a long name that threw the reader to the top. */
+html:has(.profilehead) {
   overflow-anchor: none;
 }
 button,
@@ -1797,7 +2077,7 @@ td > a {
   width: 240px;
 }
 .pager {
-  padding: 12px 16px;
+  padding: var(--pad-row) var(--pad);
 }
 .narrow {
   max-width: 260px;
@@ -1812,7 +2092,7 @@ td > a {
   color: var(--ink-2);
 }
 h2 small {
-  margin-left: 6px;
+  margin-left: var(--s-2);
 }
 
 /* What is missing first, what is done in one quiet line, and never more than a third of the window. */
@@ -1822,28 +2102,23 @@ h2 small {
 .complete .gates {
   max-height: min(34dvh, 320px);
   overflow: auto;
-  margin-top: 8px;
-  padding-right: 8px;
+  margin-top: var(--s-2);
+  padding-right: var(--s-2);
 }
 .gate {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 16px;
-  padding: 8px 0;
+  gap: var(--s-1) var(--s-4);
+  padding: var(--s-2) 0;
   border-top: 1px solid var(--line);
 }
 .gate > div {
   flex: 1 1 300px;
 }
 .gate > div > :first-child {
-  margin-right: 8px;
-}
-.gate > button {
-  min-height: 28px;
-  padding: 4px 8px;
-  font-size: 13px;
+  margin-right: var(--s-2);
 }
 .gate > label {
   flex: 1 1 100%;
@@ -1851,14 +2126,14 @@ h2 small {
 .gatesdone {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 14px;
-  padding: 8px 0 2px;
+  gap: var(--s-0) var(--s-3);
+  padding: var(--s-2) 0 var(--s-0);
   border-top: 1px solid var(--line);
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: var(--t-xs);
 }
 .gatesdone > span:first-child {
-  font-weight: 600;
+  font-weight: var(--w-bold);
 }
 .gates > .gate:first-child,
 .gates > .gatesdone:first-child {
@@ -1878,8 +2153,8 @@ h2 small {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 190px);
   align-items: center;
-  gap: 4px 12px;
-  padding: 5px 6px 5px 12px;
+  gap: var(--s-1) var(--s-3);
+  padding: var(--s-1) var(--s-2) var(--s-1) var(--s-3);
 }
 .speaker + .speaker {
   border-top: 1px solid var(--line);
@@ -1891,21 +2166,21 @@ h2 small {
 }
 .speaker select {
   min-height: 30px;
-  padding: 3px 6px;
-  font-size: 13px;
+  padding: var(--pad-control-sm);
+  font-size: var(--t-sm);
 }
 .wide-cell {
   grid-column: 1/-1;
   display: grid;
-  gap: 6px;
+  gap: var(--s-2);
 }
 .messages {
   display: grid;
-  gap: 12px;
+  gap: var(--s-3);
 }
 .messages blockquote {
   display: flex;
-  gap: 8px;
+  gap: var(--s-2);
   align-items: flex-start;
   margin-right: 8%;
 }
@@ -1915,19 +2190,19 @@ h2 small {
 }
 .messages blockquote > div {
   background: var(--ground);
-  padding: 6px 12px 8px;
-  border-radius: 0 8px 8px;
+  padding: var(--s-2) var(--s-3);
+  border-radius: 0 var(--r-lg) var(--r-lg);
 }
 .messages .from-subject > div {
-  border-radius: 8px 0 8px 8px;
+  border-radius: var(--r-lg) 0 var(--r-lg) var(--r-lg);
   background: var(--sunken);
 }
 .messages .row {
-  gap: 2px 12px;
+  gap: var(--s-0) var(--s-3);
   justify-content: space-between;
 }
 .messages code {
-  font-weight: 600;
+  font-weight: var(--w-bold);
 }
 .messages small {
   font-size: var(--t-xs);
@@ -1943,89 +2218,114 @@ h2 small {
 .reading {
   max-height: 46dvh;
   overflow: auto;
-  padding: 12px;
+  padding: var(--s-3);
   background: var(--ground);
   border-radius: var(--r-md);
 }
 .log {
   display: grid;
-  gap: 4px;
+  gap: var(--s-1);
   max-height: 240px;
   overflow: auto;
-  font-size: 13px;
+  font-size: var(--t-sm);
 }
 .terms,
 .dialoglist {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--indent);
   max-height: 200px;
   overflow: auto;
 }
 .sealed {
   border-left: 3px solid var(--ink);
-  padding-left: 12px;
+  padding-left: var(--s-3);
 }
 .sealed p {
   color: var(--ink-2);
 }
 .skipped {
-  padding: 10px 14px;
+  padding: var(--pad-row) var(--pad);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--surface);
 }
 .entry {
   display: grid;
-  grid-template-columns: 130px minmax(0, 1fr);
+  grid-template-columns: 176px minmax(0, 1fr);
   align-items: start;
 }
+.entry > time {
+  white-space: nowrap;
+}
 .entry p {
-  margin-top: 2px;
+  margin-top: var(--s-0);
 }
 .hitid {
-  padding: 8px;
+  padding: var(--s-2);
 }
 .alert {
-  padding: 10px 12px;
+  padding: var(--s-3) var(--s-3);
   border-left: 3px solid var(--line);
   display: grid;
-  gap: 4px;
+  gap: var(--s-1);
 }
 .unread {
   border-color: var(--accent);
   background: var(--ground);
 }
 .unread p {
-  font-weight: 600;
+  font-weight: var(--w-bold);
 }
 .habits td,
 .habits th {
-  padding: 6px 8px;
-  font-size: 13px;
+  padding: var(--s-2) var(--s-2);
+  font-size: var(--t-sm);
 }
 .participant {
   display: grid;
-  gap: 10px;
-  padding: 0 0 12px;
+  gap: var(--s-3);
+  padding: 0 0 var(--s-3);
   border-bottom: 1px solid var(--line);
 }
 legend {
-  padding: 0 0 6px;
-  font-weight: 500;
+  padding: 0 0 var(--s-1);
+  font-weight: var(--w-medium);
 }
 .picklist {
   max-height: 170px;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
-  padding: 4px 10px;
+  padding: var(--s-1) var(--s-2);
 }
 .picklist label {
-  font-weight: 400;
+  font-weight: var(--w-regular);
 }
 .foot {
   border-top: 1px solid var(--line);
-  padding-top: 14px;
+  padding-top: var(--s-3);
+}
+/* The end of a form. In a dialog it is a foot that stays in sight: what goes on first, Cancel beside it, and what
+   takes something away at the far end. */
+.formend {
+  gap: var(--s-2);
+}
+.formend > .row > .cancel {
+  display: none;
+}
+dialog > .pad > form:last-child > fieldset > .formend {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-cell);
+  max-height: 46dvh;
+  overflow: auto;
+  margin: 0 calc(-1 * var(--pad)) calc(-1 * var(--pad));
+  padding: var(--pad-row) var(--pad);
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+dialog > .pad > form > fieldset > .formend > .row > .cancel {
+  display: inline-flex;
 }
 .grow > .identifier,
 .grow > .row > .identifier {
@@ -2045,8 +2345,8 @@ legend {
   }
   .speaker {
     grid-template-columns: minmax(0, 1fr) auto 45%;
-    gap: 6px;
-    padding: 4px 6px;
+    gap: var(--s-2);
+    padding: var(--s-1) var(--s-2);
   }
   .ledger td:last-child:before {
     display: none;
@@ -2057,7 +2357,7 @@ legend {
   }
   .drawer:has(.speakers) .grid {
     grid-template-columns: 1fr 1fr;
-    gap: 8px;
+    gap: var(--s-2);
   }
   .complete .gates {
     max-height: 44dvh;
@@ -2071,7 +2371,7 @@ legend {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 4px;
+  gap: var(--s-1);
   flex: 1;
 }
 .record small {
@@ -2080,8 +2380,8 @@ legend {
   text-overflow: ellipsis;
 }
 .record summary {
-  min-height: 28px;
-  padding: 4px;
+  min-height: var(--control-sm);
+  padding: var(--s-1);
   font-size: var(--t-sm);
 }
 .record:has(details[open]) {
@@ -2094,7 +2394,7 @@ legend {
   max-height: 240px;
   overflow: auto;
   background: var(--ground);
-  padding: 8px;
+  padding: var(--s-2);
 }
 @media (min-width: 768px) {
   .ledger {
@@ -2116,7 +2416,7 @@ legend {
     white-space: nowrap;
   }
   .ledger td {
-    padding-block: 8px;
+    padding-block: var(--s-2);
   }
 }
 .fields td:first-child {
@@ -2124,13 +2424,25 @@ legend {
   color: var(--ink-2);
 }
 .overview .identifier code {
-  font-size: 12px;
+  font-size: var(--t-xs);
 }
 .block {
   display: block;
 }
 .before {
-  margin-bottom: 14px;
+  margin-bottom: var(--s-4);
+}
+.sub {
+  padding: 0 var(--pad) var(--s-2);
+  color: var(--ink-3);
+  font-size: var(--t-sm);
+}
+/* Under 1100 px the possibles are behind a small button at the end of the line, with their count. */
+.traytab {
+  justify-self: end;
+  min-height: var(--control-sm);
+  padding: var(--pad-control-sm);
+  font-size: var(--t-sm);
 }
 @media (max-width: 767px) {
   .grow > .identifier,
@@ -2167,18 +2479,13 @@ legend {
 img.zoom {
   height: auto;
 }
-.kinds button {
-  font-size: var(--t-sm);
-  min-height: 28px;
-  padding: 3px 10px;
-}
 .gallery {
   --column: 200px;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--column)), 1fr));
   align-items: start;
-  gap: 20px 16px;
-  padding: 4px 16px 16px;
+  gap: var(--s-5) var(--s-4);
+  padding: var(--s-1) var(--s-4) var(--s-4);
 }
 .gallery.of-avatar {
   --column: 150px;
@@ -2195,11 +2502,11 @@ img.zoom {
 }
 .asset {
   display: grid;
-  gap: 6px;
+  gap: var(--s-2);
 }
 .asset > button:not(.text) {
   display: grid;
-  gap: 8px;
+  gap: var(--s-2);
   justify-content: stretch;
   padding: 0;
   border: 0;
@@ -2261,25 +2568,25 @@ img.zoom {
 .noshot {
   display: grid;
   justify-items: center;
-  gap: 6px;
-  padding: 16px 8px;
+  gap: var(--s-1);
+  padding: var(--s-4) var(--s-2);
   color: var(--ink-3);
   font-size: var(--t-xs);
-  font-weight: 400;
+  font-weight: var(--w-regular);
   text-align: center;
 }
 .alike {
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
-  padding: 8px;
+  gap: var(--s-2);
+  padding: var(--s-2);
   border: 1px dashed var(--edge);
   border-radius: var(--r-md);
   font-size: var(--t-sm);
 }
 .alike .row {
-  gap: 2px 12px;
+  gap: var(--s-0) var(--s-3);
 }
 .asset > .text {
   justify-self: start;
@@ -2306,8 +2613,8 @@ img.zoom {
 .newest {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  padding: 0 16px 16px;
+  gap: var(--s-2);
+  padding: 0 var(--s-4) var(--s-4);
 }
 .newest .plate {
   aspect-ratio: 1;
@@ -2322,14 +2629,14 @@ img.zoom {
   height: 100cqw;
 }
 .newest .noshot {
-  padding: 4px;
+  padding: var(--s-1);
 }
 dialog.roomy {
-  width: min(760px, 96vw);
+  width: min(var(--dialog-wide), 96vw);
 }
 .newpictures {
   display: grid;
-  gap: 16px;
+  gap: var(--s-4);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2337,9 +2644,9 @@ dialog.roomy {
 .newpictures li {
   display: grid;
   grid-template-columns: 176px minmax(0, 1fr) 64px;
-  gap: 16px;
+  gap: var(--s-4);
   align-items: start;
-  padding-bottom: 16px;
+  padding-bottom: var(--s-4);
   border-bottom: 1px solid var(--line);
 }
 .newpictures li > .plate {
@@ -2349,12 +2656,12 @@ dialog.roomy {
   max-height: 166px;
 }
 .newpictures fieldset {
-  gap: 8px;
+  gap: var(--s-2);
 }
 .newpictures legend {
   padding: 0;
   color: var(--ink-3);
-  font-weight: 400;
+  font-weight: var(--w-regular);
 }
 .newpictures li > .icon {
   justify-self: end;
@@ -2366,17 +2673,17 @@ dialog.roomy {
   grid-column: 1/-1;
 }
 .whose {
-  gap: 8px;
+  gap: var(--s-2);
 }
 .whose .row {
-  gap: 20px;
+  gap: var(--s-4);
 }
 .pair {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 110px minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
-  padding: 12px;
+  gap: var(--s-3);
+  padding: var(--s-3);
   border: 1px dashed var(--edge);
   border-radius: var(--r-md);
 }
@@ -2387,7 +2694,7 @@ dialog.roomy {
 }
 .pair figure {
   display: grid;
-  gap: 6px;
+  gap: var(--s-1);
   margin: 0;
 }
 .pair .plate {
@@ -2401,13 +2708,13 @@ dialog.roomy {
   justify-items: start;
 }
 .panel:has(> .pad > .pair) {
-  margin-bottom: 14px;
+  margin-bottom: var(--s-4);
 }
 @media (max-width: 767px) {
   .gallery {
     --column: 130px;
-    gap: 16px 12px;
-    padding: 0 12px 12px;
+    gap: var(--s-4) var(--s-3);
+    padding: 0 var(--s-3) var(--s-3);
   }
   .gallery.of-avatar {
     --column: 130px;
@@ -2436,11 +2743,11 @@ dialog.roomy {
     grid-template-columns: 1fr;
   }
   .newest {
-    padding: 0 12px 12px;
+    padding: 0 var(--s-3) var(--s-3);
   }
   .newpictures li {
     grid-template-columns: 88px minmax(0, 1fr) 28px;
-    gap: 12px;
+    gap: var(--s-3);
   }
   .newpictures li > .plate {
     height: 104px;
@@ -2472,7 +2779,7 @@ dialog.roomy {
 .dropping {
   position: fixed;
   inset: var(--topbar) 0 0 var(--rail);
-  z-index: 30;
+  z-index: var(--z-drop);
   display: grid;
   place-items: center;
   border: 3px dashed var(--accent);
@@ -2480,7 +2787,7 @@ dialog.roomy {
   pointer-events: none;
 }
 .dropping strong {
-  padding: 12px 20px;
+  padding: var(--s-3) var(--s-5);
   border-radius: var(--r-md);
   background: var(--accent);
   color: var(--on-accent);
@@ -2506,9 +2813,9 @@ dialog.roomy {
 .finish {
   position: sticky;
   bottom: 0;
-  z-index: 1;
-  margin: 0 calc(-1 * var(--s-4)) calc(-1 * var(--s-4));
-  padding: 12px var(--s-4);
+  z-index: var(--z-cell);
+  margin: 0 calc(-1 * var(--pad)) calc(-1 * var(--pad));
+  padding: var(--pad-row) var(--pad);
   background: var(--surface);
   border-top: 1px solid var(--line);
 }
@@ -2532,7 +2839,7 @@ dialog.roomy {
   outline-offset: 2px;
 }
 .extras {
-  gap: 4px 16px;
+  gap: var(--s-1) var(--s-4);
 }
 .extras:empty {
   display: none;
@@ -2542,28 +2849,28 @@ dialog.roomy {
 }
 .why {
   display: grid;
-  gap: 6px;
+  gap: var(--s-1);
   align-content: start;
 }
 .why .row {
-  gap: 6px;
+  gap: var(--s-1);
 }
 .why .row button {
   display: block;
-  min-height: 26px;
+  min-height: var(--control-sm);
   max-width: 100%;
-  padding: 2px 8px;
+  padding: var(--pad-control-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--t-xs);
-  font-weight: 400;
+  font-weight: var(--w-regular);
   border-color: var(--line);
 }
 .material {
   display: grid;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-3);
   background: var(--ground);
   border-radius: var(--r-md);
 }
@@ -2586,7 +2893,7 @@ dialog.roomy {
   border-radius: var(--r-md);
 }
 .attach h3 {
-  padding: 8px 12px;
+  padding: var(--s-2) var(--s-3);
   background: var(--ground);
   border-bottom: 1px solid var(--line);
 }
@@ -2597,23 +2904,23 @@ dialog.roomy {
 }
 .attach li {
   display: grid;
-  gap: 10px;
-  padding: 8px 12px;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
   border-bottom: 1px solid var(--line);
 }
 .attach li > label {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start;
-  gap: 10px;
-  font-weight: 400;
+  gap: var(--s-2);
+  font-weight: var(--w-regular);
 }
 .attach li > label > span:nth-of-type(1) {
   display: grid;
-  gap: 2px;
+  gap: var(--s-0);
 }
 .attach .on {
-  background: color-mix(in srgb, var(--accent-soft) 35%, transparent);
+  background: var(--accent-tint);
 }
 .attach .on > label {
   grid-template-columns: auto minmax(0, 1fr);
@@ -2640,75 +2947,37 @@ dialog.roomy {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 8px;
-  margin-bottom: 4px;
+  gap: 0 var(--s-2);
+  margin-bottom: var(--s-1);
   font-size: var(--t-sm);
   color: var(--ink-2);
 }
 .rests a {
   min-height: 0;
-  padding-block: 2px;
+  padding-block: var(--s-0);
 }
 a.text {
   display: inline-block;
   min-height: 24px;
 }
 .item > a.item-title {
-  padding-block: 2px;
+  padding-block: var(--s-0);
 }
 a.hit {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   color: inherit;
-  font-weight: 500;
+  font-weight: var(--w-medium);
   border-radius: var(--r-md);
 }
 a.hit:hover {
   background: var(--accent-soft);
   text-decoration: none;
 }
-.keys {
-  color: var(--ink-2);
-  font-size: var(--t-sm);
-}
-.keys kbd {
-  border: 1px solid var(--line);
-  background: var(--surface);
-  min-width: 22px;
-}
-.sub {
-  padding: 0 16px 10px;
-  color: var(--ink-3);
-  font-size: var(--t-sm);
-}
-.narrowed {
-  gap: 8px 10px;
-}
-.narrowed select.auto {
-  margin: 0;
-}
-.narrowed .inline {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-.whose-evidence {
-  display: flex;
-  gap: 6px;
-  max-width: 220px;
-}
+
 .step small {
   margin-left: auto;
 }
 .found .end {
-  gap: 2px;
-}
-.complete .primary {
-  min-height: 30px;
-  padding: 4px 12px;
+  gap: var(--s-0);
 }
 .complete > .row > button.primary {
   color: var(--on-accent);
@@ -2717,7 +2986,7 @@ a.hit:hover {
 .brandgroups {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: var(--s-4);
 }
 .brandgroups > .panel {
   --n: 1;
@@ -2749,9 +3018,6 @@ a.hit:hover {
   --wide: 300px;
 }
 @media (max-width: 767px) {
-  .keys {
-    display: none;
-  }
   .newpictures li:not(:has(canvas, .noshot)) {
     grid-template-columns: minmax(0, 1fr) 28px;
   }
@@ -2767,20 +3033,87 @@ a.hit:hover {
   .newpictures.many canvas {
     max-height: 70px;
   }
-  .finish {
-    margin: 0 -12px -12px;
-    padding-inline: 12px;
-  }
   .newpictures li .thirds {
     grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-  }
-  .whose-evidence {
-    max-width: none;
+    gap: var(--s-2);
   }
 }
 @media (min-width: 768px) {
   .newpictures .address {
     grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
   }
+}
+
+/* Motion: short, on the two durations, and none where less was asked for (both are 0 ms then). What a tab holds never
+   moves, and nothing fades: a half-shown word is a word that cannot be read. */
+nav a,
+.tabs a,
+.tabs button,
+.hit,
+tbody tr,
+.line,
+.item,
+.queue,
+input,
+select,
+textarea {
+  transition:
+    background-color var(--quick),
+    border-color var(--quick),
+    color var(--quick),
+    box-shadow var(--quick);
+}
+.profilehead {
+  transition: box-shadow var(--move);
+}
+.profilehead.small {
+  box-shadow: var(--drop);
+}
+.home .line:has(> a, > .profilelink):hover {
+  background: var(--row-hover);
+}
+/* Where a link from the bar or from the first steps landed. */
+.arrived {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-md);
+  animation: arrived var(--move) 1.4s forwards;
+}
+@keyframes arrived {
+  to {
+    outline-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog:not(.drawer)[open] {
+    transition: transform var(--move) var(--ease);
+  }
+  dialog[open]::backdrop {
+    transition: opacity var(--move);
+  }
+  .float,
+  .notice {
+    transition: transform var(--quick) var(--ease);
+  }
+  @starting-style {
+    dialog:not(.drawer)[open] {
+      transform: translateY(8px);
+    }
+    dialog[open]::backdrop {
+      opacity: 0;
+    }
+    .float {
+      transform: translateY(-4px);
+    }
+    .notice {
+      transform: translateY(8px);
+    }
+  }
+  :is(button, .button):active:not(:disabled) {
+    transform: translateY(1px);
+  }
+}
+/* The name of a field is one weight in every form, whatever stands inside it. */
+label > :is(strong, b) {
+  font-weight: inherit;
 }

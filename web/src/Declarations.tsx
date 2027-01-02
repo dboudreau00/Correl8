@@ -41,7 +41,7 @@ export function Declarations({ rows }: { rows: Declaration[] }) {
           title={
             <>
               {d.label}{' '}
-              {d.key !== 'LAWFUL_BASIS' && !d.value && <small>Needed before files are accepted</small>}
+              {d.key !== 'LAWFUL_BASIS' && !d.value && <small>Needed before files are accepted.</small>}
             </>
           }
           action={

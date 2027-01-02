@@ -21,7 +21,7 @@ test('what the forum controls carries a low grade, and a signed message more', a
   await open(p, 'bit_forge', 'accounts')
   const x = forum(p, 'Example Forum')
   await btn(x, 'Why is it the same?').click()
-  const d = dialog(p, 'Why is it the same account?')
+  const d = dialog(p, 'Why is it the same?')
   await expect(btn(d, 'Save')).toBeDisabled()
   await d.getByRole('checkbox', { name: 'The same join date' }).check()
   await expect(d).toContainText('Low confidence at most')
@@ -36,6 +36,8 @@ test('what the forum controls carries a low grade, and a signed message more', a
   await expect(x.locator('.forumchange')).toContainText('Within the forum’s control: The same join date')
   await expect(x.locator('.warning')).toHaveCount(0)
   await btn(x.locator('.forumchange'), 'Take back').click()
+  // A recorded judgement is not unsaid by one click.
+  await btn(dialog(p, 'Take back the reason'), 'Take back').click()
   await expect(btn(x, 'Why is it the same?')).toBeVisible()
 })
 

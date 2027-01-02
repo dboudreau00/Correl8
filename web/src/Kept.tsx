@@ -1,23 +1,29 @@
 // Evidence that is kept: the trash, what is going soon, the custody of one exhibit, and the checks an administrator runs.
 import { useState } from 'react'
+import { Link } from 'react-router'
 import type * as T from '../contract/types'
 import {
   Action,
   announce,
+  Confirm,
   Copy,
   date,
   Download,
   Empty,
   failure,
+  Flag,
   Form,
+  ItemLink,
   ItemTitle,
   Loading,
+  num,
   Panel,
   Popup,
   ProblemNote,
   ProfileLink,
   refresh,
   request,
+  type Slot,
   stamp,
   Table,
   useAction,
@@ -118,66 +124,50 @@ export function reasonsOf(why: string) {
 const refusals = (r: Refused) => r.refused.flatMap((x) => reasonsOf(x.why))
 async function restore(ids: string[]) {
   const r = await request<{ restored: number } & Refused>('/items/restore', { ids })
-  if (r.refused.length) throw { ...failure('It was not restored'), reasons: refusals(r) }
+  if (r.refused.length) throw { ...failure('It was not restored.'), reasons: refusals(r) }
   announce(r.restored === 1 ? 'Restored' : r.restored + ' restored')
 }
 export function DeleteItem({ i, done }: { i: T.ItemCard; done?: () => void }) {
   return (
-    <Popup label="Delete" title="Delete item">
-      {(close) => (
-        <Form
-          label="Move to trash"
-          done={() => {
-            close()
-            done?.()
-          }}
-          save={async (v) => {
-            const r = await request<{ trashed: number; purge_after: string | null } & Refused>('/items/trash', {
-              ids: [i.id],
-              reason: v.reason,
-            })
-            if (r.refused.length) throw { ...failure('It was not deleted'), reasons: refusals(r) }
-            announce('In the trash until ' + date(r.purge_after), {
-              label: 'Restore',
-              run: () => void restore([i.id]).then(refresh),
-            })
-          }}
-        >
-          <div className="warning">
-            It goes to the trash and out of sight. It can be restored from there until it is purged.
-          </div>
-          <label>
-            Why?
-            <input required name="reason" pattern=".*\S.*" />
-          </label>
-        </Form>
-      )}
-    </Popup>
+    <Confirm
+      label="Delete"
+      title="Delete item"
+      go="Move to trash"
+      look="danger"
+      reason="Why?"
+      done={done}
+      doIt={async (reason) => {
+        const r = await request<{ trashed: number; purge_after: string | null } & Refused>('/items/trash', {
+          ids: [i.id],
+          reason,
+        })
+        if (r.refused.length) throw { ...failure('It was not deleted.'), reasons: refusals(r) }
+        announce('In the trash until ' + date(r.purge_after), {
+          label: 'Restore',
+          run: () => void restore([i.id]).then(refresh),
+        })
+      }}
+    >
+      It goes to the trash and out of sight. It can be restored from there until it is purged.
+    </Confirm>
   )
 }
 function PurgeNow({ r }: { r: T.TrashRow }) {
   return (
-    <Popup label="Purge now" title="Purge now">
-      {(close) => (
-        <Form
-          label="Destroy the file"
-          done={close}
-          save={async (v) => {
-            const out = await request<{ purged: number } & Refused>('/items/purge', { ids: [r.id], reason: v.reason })
-            if (out.refused.length) throw { ...failure('It was not purged'), reasons: refusals(out) }
-            announce('Purged')
-          }}
-        >
-          <div className="warning">
-            The file is destroyed for good, today. The title, the hash and the history stay.
-          </div>
-          <label>
-            Why can it not wait until {date(r.purge_after)}?
-            <input required name="reason" pattern=".*\S.*" />
-          </label>
-        </Form>
-      )}
-    </Popup>
+    <Confirm
+      label="Purge now"
+      title="Purge now"
+      go="Destroy the file"
+      final
+      reason={'Why can it not wait until ' + date(r.purge_after) + '?'}
+      doIt={async (reason) => {
+        const out = await request<{ purged: number } & Refused>('/items/purge', { ids: [r.id], reason })
+        if (out.refused.length) throw { ...failure('It was not purged.'), reasons: refusals(out) }
+        announce('Purged')
+      }}
+    >
+      The file is destroyed for good, today. The title, the hash and the history stay.
+    </Confirm>
   )
 }
 export function Trash({ profile }: { profile?: string }) {
@@ -227,47 +217,75 @@ export function Trash({ profile }: { profile?: string }) {
 // -- going soon -------------------------------------------------------------------------------------------------
 const soon = (i: T.ItemCard) =>
   !!i.retention_until && !i.purged_at && !i.original_deleted && Date.parse(i.retention_until) <= Date.now() + 14 * day
-export function GoingSoon({ items, names = false }: { items: (T.ItemCard & { profile?: T.ProfileRef })[]; names?: boolean }) {
+export function GoingSoon({
+  items,
+  names = false,
+  more,
+}: {
+  items: (T.ItemCard & { profile?: T.ProfileRef })[]
+  names?: boolean
+  more?: Slot
+}) {
   const { write } = useSession(),
     due = items.filter(soon)
   if (!due.length) return null
   return (
     <section aria-label="Going soon" className="panel">
-      <h2>
-        Going soon <span className="chip">{due.length}</span>
-      </h2>
+      <div className="between panelhead">
+        <h2>
+          Going soon <span className="chip">{due.length}</span>
+        </h2>
+        {more}
+      </div>
       {due.map((i) => (
         <div className="line" key={i.id}>
-          <span>
-            <ItemTitle title={i.title} />
-            <small>
-              {names && i.profile && (
-                <>
-                  {' '}
-                  <ProfileLink p={i.profile} />
-                </>
-              )}{' '}
-              {i.kind === 'DUMP' || i.state === 'LINKED' ? 'The original is deleted after ' : 'Due for deletion on '}
-              {date(i.retention_until)}
-            </small>
+          <span className="grow">
+            <ItemLink i={i} />
+            <span className="row metadata">
+              {names && i.profile && <ProfileLink p={i.profile} />}
+              <Flag tone="warn">
+                {i.kind === 'DUMP' || i.state === 'LINKED' ? 'The original is deleted after ' : 'Due for deletion on '}
+                {date(i.retention_until)}
+              </Flag>
+            </span>
           </span>
-          {write && <KeepLonger i={i} />}
+          {write && (
+            <span className="end">
+              <KeepLonger i={i} />
+            </span>
+          )}
         </div>
       ))}
     </section>
   )
 }
-export function ExpiringSoon() {
-  const r = useData<{ rows: (T.ItemCard & { profile: T.ProfileRef })[]; total: number }>('/items?expiring=true&limit=20')
+/** What goes soon, everywhere, or on one profile when the list beside it is of that profile. */
+export function ExpiringSoon({ more = false, profile }: { more?: boolean; profile?: string }) {
+  // Asked for one profile, the list is of that profile, and not what is left of the first twenty of them all.
+  const r = useData<{ rows: (T.ItemCard & { profile: T.ProfileRef })[]; total: number }>(
+    '/items?expiring=true&limit=20' + (profile ? '&profile_id=' + encodeURIComponent(profile) : ''),
+  )
   if (r.error) return <ProblemNote error={r.error} retry={() => void r.refetch()} />
-  return r.data ? <GoingSoon items={r.data.rows} names /> : null
+  return r.data ? (
+    <GoingSoon
+      items={r.data.rows}
+      names
+      more={
+        more && (
+          <Link className="button" to="/evidence?expiring=true">
+            See all {num(r.data.total)}
+          </Link>
+        )
+      }
+    />
+  ) : null
 }
 export function KeepLonger({ i }: { i: T.ItemCard }) {
   return (
     <Popup label="Keep 90 days longer" title="Keep 90 days longer">
       {(close) => (
         <Form
-          label="Keep it"
+          label="Keep 90 days longer"
           done={close}
           save={(v) =>
             request('/items/' + i.id + '/retention', {
@@ -400,7 +418,6 @@ export function KeysAndChecks() {
             ])}
           />
         )}
-        <small>The check value names a key without showing it. Write it on the offline copy of the key.</small>
       </Panel>
       <Panel
         title="Stored files"

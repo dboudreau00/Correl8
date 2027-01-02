@@ -68,7 +68,7 @@ const screens = {
   add: [
     a,
     async () => {
-      await button('+ Add evidence').click()
+      await p.getByRole('button', { name: 'Add evidence', exact: true }).first().click()
       await p.locator('dialog input[type=file]').first().setInputFiles([
         { name: 'listing_0301.webp', mimeType: 'image/webp', buffer: listing },
         { name: 'result.json', mimeType: 'application/json', buffer: Buffer.from('{"name":"x","messages":[]}') },

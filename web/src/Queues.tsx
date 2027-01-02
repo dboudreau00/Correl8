@@ -13,6 +13,9 @@ import {
   filled,
   Form,
   Heading,
+  Icon,
+  ItemTitle,
+  kept,
   month,
   Options,
   Paged,
@@ -23,12 +26,10 @@ import {
   refresh,
   request,
   SearchBox,
+  short,
   StateChip,
   Tabs,
   TlpChip,
-  ItemTitle,
-  kept,
-  short,
   urlFor,
   useData,
   useParamsState,
@@ -45,9 +46,8 @@ import {
   Line,
   possible,
   typing,
-  uncounted,
 } from './Items'
-import { ExpiringSoon, fromOffset, toOffset, Trash } from './Kept'
+import { ExpiringSoon, fromOffset, offsetField, toOffset, Trash } from './Kept'
 import { GradeForm } from './Claims'
 import { JudgeMany } from './Judge'
 type Row = T.ItemCard & { profile: T.ProfileRef }
@@ -107,16 +107,6 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
     back = came.find((p) => p.id === params.profile_id)
   return (
     <div className="stack">
-      {judge && !!rows.length && (
-        <p className="keys">
-          <kbd>J</kbd> <kbd>K</kbd> move, <kbd>Enter</kbd> open
-          {write && (
-            <>
-              , <kbd>X</kbd> tick, <kbd>L</kbd> link, <kbd>S</kbd> seal, <kbd>R</kbd> rule out
-            </>
-          )}
-        </p>
-      )}
       {picks && !!rows.length && (
         <div className={'row picking' + (selected.length ? ' on' : '')}>
           <label>
@@ -136,49 +126,39 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
             </>
           )}
           {due && !!selected.length && (
-            <Popup label={'Delete ' + selected.length + '...'} title="Delete possibles">
-              {(close) => (
-                <>
-                  <ul className="terms" tabIndex={0}>
-                    {selected.map((r) => (
-                      <li key={r.id}>
-                        <ItemTitle title={r.title} /> · <code>{r.profile.display_name}</code> ·{' '}
-                        {date(r.retention_until)}
-                      </li>
-                    ))}
-                  </ul>
-                  <Form
-                    label={'Delete ' + selected.length}
-                    done={() => {
-                      select([])
-                      close()
-                    }}
-                    save={async (v) => {
-                      const { refused } = await request<{ refused: { id: string; why: string }[] }>(
-                        '/items/trash',
-                        { ids: selected.map((i) => i.id), reason: v.reason },
-                      )
-                      if (!refused.length) return
-                      const names = new Map(rows.map((r) => [r.id, r.title]))
-                      select(refused.map((x) => x.id))
-                      void refresh()
-                      throw {
-                        ...failure(refused.length + ' of ' + selected.length + ' were not deleted'),
-                        reasons: refused.map((x) => names.get(x.id) + ': ' + x.why),
-                      }
-                    }}
-                  >
-                    <div className="warning">
-                      They go to the trash and out of sight. They can be restored from there until they are purged.
-                    </div>
-                    <label>
-                      Why?
-                      <input required name="reason" pattern=".*\S.*" />
-                    </label>
-                  </Form>
-                </>
-              )}
-            </Popup>
+            <Confirm
+              label={'Delete ' + selected.length + '...'}
+              title="Delete possibles"
+              go={'Delete ' + selected.length}
+              reason="Why?"
+              done={() => select([])}
+              before={
+                <ul className="terms" tabIndex={0}>
+                  {selected.map((r) => (
+                    <li key={r.id}>
+                      <ItemTitle title={r.title} /> · <code>{r.profile.display_name}</code> ·{' '}
+                      {date(r.retention_until)}
+                    </li>
+                  ))}
+                </ul>
+              }
+              doIt={async (reason) => {
+                const { refused } = await request<{ refused: { id: string; why: string }[] }>('/items/trash', {
+                  ids: selected.map((i) => i.id),
+                  reason,
+                })
+                if (!refused.length) return
+                const names = new Map(rows.map((r) => [r.id, r.title]))
+                select(refused.map((x) => x.id))
+                void refresh()
+                throw {
+                  ...failure(refused.length + ' of ' + selected.length + ' were not deleted.'),
+                  reasons: refused.map((x) => names.get(x.id) + ': ' + x.why),
+                }
+              }}
+            >
+              They go to the trash and out of sight. They can be restored from there until they are purged.
+            </Confirm>
           )}
         </div>
       )}
@@ -198,11 +178,13 @@ function Queue({ rows: all, judge, due }: { rows: Row[]; judge: boolean; due: bo
                 checked={ids.includes(r.id)}
                 onChange={(e) => tick(r.id, e.target.checked)}
                 type="checkbox"
+                title={judge ? 'Key X' : undefined}
+                aria-keyshortcuts={judge ? 'X' : undefined}
               />
             )}
             <ProfileLink p={r.profile} />
           </div>
-          <ItemRow write={write} i={r} />
+          <ItemRow write={write} i={r} keys={judge} />
         </div>
       ))}
       {action && <Decide i={action.i} action={action.what} close={() => set(undefined)} />}
@@ -266,6 +248,7 @@ export function Evidence() {
         actions={
           write && (
             <button className="primary" onClick={() => intake({})}>
+              <Icon name="plus" />
               Add evidence
             </button>
           )
@@ -282,51 +265,47 @@ export function Evidence() {
         <Trash />
       ) : (
       <div className="stack">
-        <ExpiringSoon />
-        {judge && <p className="muted">{uncounted}</p>}
-        <div className="row narrowed">
+        <ExpiringSoon profile={params.profile_id} />
+        {/* One bar for every list: the search first, then what narrows it under its name, applied as it is chosen. */}
+        <div className="row filters">
           {!judge && (
             <SearchBox label="Search evidence" value={params.q || ''} on={(q) => change({ q }, true)} />
           )}
           {(['state', 'kind'] as const).map(
             (k) =>
               !(k === 'state' && (due || judge)) && (
-                <select
-                  key={k}
-                  className="auto"
-                  aria-label={k === 'state' ? 'State' : 'Kind'}
-                  value={params[k] || ''}
-                  onChange={(e) => change({ [k]: e.target.value })}
-                >
-                  <option value="">{k === 'state' ? 'All states' : 'All kinds'}</option>
-                  <Options group={k} />
-                </select>
+                <label key={k}>
+                  {k === 'state' ? 'State' : 'Kind'}
+                  <select value={params[k] || ''} onChange={(e) => change({ [k]: e.target.value })}>
+                    <option value="">All</option>
+                    <Options group={k} />
+                  </select>
+                </label>
               ),
           )}
           {!judge && (
             <>
-              <select
-                className="auto"
-                aria-label="Branding"
-                value={params.branding || ''}
-                onChange={(e) => change({ branding: e.target.value })}
-              >
-                <BrandFilter />
-              </select>
-              <select
-                className="auto"
-                aria-label="Added"
-                value={params.added || ''}
-                onChange={(e) => change({ added: e.target.value, from: '', to: '' })}
-              >
-                <option value="">Added any time</option>
-                <option value="7">Last 7 days</option>
-                <option value="30">Last 30 days</option>
-                <option value="between">Between two days</option>
-              </select>
+              <label>
+                Branding
+                <select value={params.branding || ''} onChange={(e) => change({ branding: e.target.value })}>
+                  <BrandFilter />
+                </select>
+              </label>
+              <label>
+                Added
+                <select
+                  value={params.added || ''}
+                  onChange={(e) => change({ added: e.target.value, from: '', to: '' })}
+                >
+                  <option value="">Any time</option>
+                  <option value="7">Last 7 days</option>
+                  <option value="30">Last 30 days</option>
+                  <option value="between">Between two days</option>
+                </select>
+              </label>
               {params.added === 'between' &&
                 ['from', 'to'].map((k) => (
-                  <label key={k} className="inline">
+                  <label key={k}>
                     {k === 'from' ? 'From' : 'To'}
                     <input
                       type="date"
@@ -337,15 +316,16 @@ export function Evidence() {
                 ))}
             </>
           )}
-          <span className="whose-evidence">
+          <div className="field">
+            <span aria-hidden="true">Profile</span>
             <ProfileSelect
               key={params.profile_id || ''}
               label="Profile"
-              empty="All profiles"
+              empty="All"
               initial={params.profile_id ? { id: params.profile_id, name: 'This profile' } : null}
               on={(profile_id) => change({ profile_id })}
             />
-          </span>
+          </div>
           <label>
             <input
               type="checkbox"
@@ -451,14 +431,7 @@ function EventForm({ e, done }: { e?: T.EventDetail; done: (e: T.EventDetail) =>
         </label>
         <label>
           UTC offset
-          <input
-            name="utc_offset"
-            className="mono"
-            pattern="[+\-](0\d|1[0-4]):[0-5]\d"
-            placeholder="+00:00"
-            defaultValue={e?.starts_time ? fromOffset(e.utc_offset) : ''}
-            title="The clock the times were read on, such as +02:00. Leave it empty for UTC."
-          />
+          <input name="utc_offset" {...offsetField} defaultValue={e?.starts_time ? fromOffset(e.utc_offset) : ''} />
         </label>
         <label>
           Place
@@ -514,7 +487,7 @@ function EventForm({ e, done }: { e?: T.EventDetail; done: (e: T.EventDetail) =>
               {profile && <small>{profile.display_name}</small>}
             </label>
           ))}
-          {!usable.size && <small>Link or seal evidence first</small>}
+          {!usable.size && <small>Link or seal evidence first.</small>}
         </div>
       </fieldset>
     </Form>
@@ -542,6 +515,7 @@ export function Events() {
     )
   const create = write && (
     <button className="primary" onClick={() => change({ new: 'event' })}>
+      <Icon name="plus" />
       New event
     </button>
   )
@@ -688,7 +662,7 @@ export function EventPage() {
             {e.evidence.length ? (
               e.evidence.map((i) => <ItemRow key={i.id} i={i} write={false} />)
             ) : (
-              <Empty>No evidence</Empty>
+              <Empty>No evidence yet</Empty>
             )}
           </div>
         </>

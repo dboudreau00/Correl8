@@ -110,7 +110,7 @@ test('the evidence is searched, filtered, added with one click and put in order'
   await expect(shelf(p)).toContainText('hxxps://board[.]example/thread/19')
   await btn(p, 'Used by a claim').click()
   await expect(shelf(p).getByRole('listitem')).toHaveCount(4)
-  await p.getByLabel('Search the evidence').fill('no such thing')
+  await p.getByLabel('Search evidence').fill('no such thing')
   await expect(shelf(p)).toContainText('No results')
   await btn(p, 'Clear filters').click()
   await btn(p, 'Dump matches 2').click()
@@ -296,9 +296,9 @@ test('without a finished version it is a working copy, and says so', async ({ pa
   await expect(p.getByText('No accepted evidence in this version')).toBeVisible()
   await expect(p.getByLabel('Behaviour', { exact: true })).toBeDisabled()
   await expect(outline(p)).toContainText('It is locked for 5 years.')
-  // The Report button has the standard ones and this one.
+  // The Report button has the standard ones and this one. A finished profile has it in its header and in its bar.
   await open(p, 'ridge_ferry')
-  await btn(p, 'Report').click()
+  await btn(p.locator('.profilehead'), 'Report').click()
   await expect(reader(p).getByText('Which reports?')).toBeVisible()
   await expect(reader(p).getByRole('link', { name: 'Custom report' })).toHaveAttribute(
     'href',

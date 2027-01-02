@@ -134,7 +134,7 @@ try {
       await expect(p.getByRole('dialog')).toBeVisible()
     })
   await dialog('edit-profile', 'Edit profile')
-  await dialog('add-evidence', '+ Add evidence')
+  await dialog('add-evidence', 'Add evidence')
   await dialog('add-identifier', 'Add', actor + '?tab=accounts')
   await dialog('import-dialog', 'Import', group + '?tab=groups')
   await dialog('add-tie', 'Add tie', group + '?tab=groups')

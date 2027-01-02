@@ -365,7 +365,7 @@ test('a dump keeps what matches, and a link stays text', async ({ browser }) => 
   await expect(dialog(p)).toContainText("other people's data included")
   await p.keyboard.press('Escape')
   await p.keyboard.press('Escape')
-  await btn(p, '+ Add evidence').click()
+  await btn(p, 'Add evidence').click()
   await btn(dialog(p), 'Link').click()
   await p.getByLabel('Address').fill('http://board.example.test/thread/8')
   await p.getByLabel('Title').fill('Sale thread')
@@ -567,7 +567,7 @@ test('somebody with less clearance sees less, and is told only what they may kno
     await expect(a.getByText('Locked', { exact: true })).toBeVisible()
   }
   await a.goto('/users')
-  await expect(a.getByRole('alert')).toContainText('not yours to open')
+  await expect(a.getByRole('alert')).toContainText('you cannot open it')
 
   const g = await signIn(browser, 'green')
   await g.goto(actorUrl)
