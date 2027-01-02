@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from pydantic import Field
 
-from correl8 import branding, crypto, items, profiles
+from correl8 import access, branding, crypto, items, profiles
 from correl8.api.core import Body, Fresh, Paged, Signed, Who, done, ok
 from correl8.db import transaction
 from correl8.errors import conflict
@@ -210,6 +210,7 @@ def access_list(ctx: Signed, id: UUID):
 
 @router.put("/profiles/{id}/access")
 def set_access(ctx: Signed, id: UUID, body: Access):
+    access.need_fresh(ctx.user)
     return ok(profiles.set_access(ctx.conn, ctx.user, id, [p.model_dump() for p in body.people]))
 
 

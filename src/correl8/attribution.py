@@ -32,7 +32,7 @@ def hypotheses(conn: Conn, user: User, profile_id) -> list[dict]:
         stances = {str(s["item_id"]): s["stance"] for s in by[r["id"]] if s["item_id"] in readable}
         out.append({**{k: r[k] for k in ("id", "statement", "names_person", "status", "reason")}, "stances": stances,
                     # Counted whole, so that two readers see the same order.
-                    "inconsistent": sum(s["stance"] == "INCONSISTENT" for s in by[r["id"]]), "unanswered": len(readable) - len(stances)})
+                    "inconsistent": sum(s == "INCONSISTENT" for s in stances.values()), "unanswered": len(readable) - len(stances)})
     return sorted(out, key=lambda h: (h["status"] == "REJECTED", h["inconsistent"], h["unanswered"]))
 
 
@@ -101,7 +101,7 @@ def change(conn: Conn, user: User, hypothesis_id, *, statement: str | None = Non
         before = one(conn, "SELECT id, names_person FROM hypothesis WHERE profile_id = %s AND status = 'LEADING' AND removed_at IS NULL AND id <> %s",
                      (row["profile_id"], row["id"]))
         if before and before["names_person"] and "IDENTITY" not in user.sections:
-            raise conflict("The leading hypothesis is in the identity section, which is restricted. Ask somebody cleared for it to change it.")
+            raise conflict("This explanation cannot be made the leading one here. Ask the profile's owner to do it.")
         if before:       # only one leads
             conn.execute("UPDATE hypothesis SET status = 'OPEN' WHERE id = %s", (before["id"],))
             ledger.record(conn, user, "HYPOTHESIS_CHANGED", "hypothesis", before["id"], row["profile_id"], was="LEADING", now="OPEN")

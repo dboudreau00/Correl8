@@ -7,7 +7,9 @@ vulnerability". If that button is missing, open an issue that says only that you
 
 ## What counts
 
-- Reading, or learning of, something above your clearance, in a closed section or on a closed profile. A name, a count or a different error is enough.
+- Reading, or learning of, something above your clearance, in a closed section or on a closed profile. A name or a different error is enough, and so is a count, except where the
+  page says on purpose that something is withheld: a claim numbers the items you may not open, a gate counts claims it does not name, a version names the
+  sections left out of it, and a shared identifier says that another profile has it.
 - Getting past one of the rules in [docs/PROJECT-MAP.md](docs/PROJECT-MAP.md), section 15: a grade above what the evidence allows, Correl8's own output
   counted as evidence, an author reviewing their own work, a sealed file changed or deleted before its date.
 - Changing or removing a ledger row without `correl8 ledger verify` noticing, or reading or changing evidence without a row.

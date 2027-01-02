@@ -20,7 +20,9 @@ redacted view they had.
    neither removed nor switched off, by anybody.
 2. **Changes to an administrator.** Only a master or the command line can demote, lower, switch off or reset an
    administrator. Nobody raises their own clearance or sections. Every change to an administrator, and every new one,
-   alerts all active administrators.
+   alerts all active administrators. **Nobody hands out more than they hold:** an administrator who is not the master cannot give an
+   account, or reset one that has, more clearance or sections than their own, because signing in as a second account would get round
+   the rule. Every other new account and every reset alerts the administrators too, and a reset alerts the person it was done to.
 3. **The master reads the whole log.** `GET /ledger` gives a master every row unredacted: actor (id, name, email), time,
    action, object with a label, profile name, address, session and detail, also for restricted profiles and profiles
    above their clearance. This is a deliberate exception to "what a reader may not open is absent", and it is for the log
@@ -99,8 +101,9 @@ No change to the ledger table or to what its hash covers: addresses, sessions an
 - **The master's view leaks.** It is one route, it needs the flag, and each use is recorded. Ordinary auditors get no
   label, email, address or id of a thing they cannot open.
 - **The private signing key leaks or is lost.** It is sealed under the key-encryption key, never leaves `signing.py`,
-  and `rotate-keys` moves it. If it cannot be opened a new key is made and recorded; old public keys still verify old
-  files. Somebody who can write to the database could add a key of their own, which is why its making is in the
+  and `rotate-keys` moves it. Where the key-encryption key it is sealed under is not at
+  hand, nothing is signed and Health says so; only `correl8 new-signing-key` makes a new one, and that is recorded. Old public
+  keys still verify old files. Somebody who can write to the database could add a key of their own, which is why its making is in the
   anchored ledger and the fingerprint is meant to be noted outside Correl8.
 - **A pack or export is altered after it left.** The manifest is signed; `verify.py` fails on one changed byte.
 - **Nobody is left who can manage a profile.** The master's take-over.

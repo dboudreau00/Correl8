@@ -282,7 +282,7 @@ sudo usermod -aG docker $USER      # then close the terminal and open a new one
 Take the newest version from the [Releases page](https://github.com/dboudreau00/Correl8/releases) and put its number in the first line:
 
 ```sh
-V=0.5.0
+V=0.6.0
 curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/correl8-$V.tar.gz
 curl -fLO https://github.com/dboudreau00/Correl8/releases/download/v$V/SHA256SUMS
 sha256sum -c SHA256SUMS && tar xzf correl8-$V.tar.gz && cd correl8 && ./install.sh
@@ -317,7 +317,7 @@ Then open http://localhost:8080, sign in and choose your own password. Record th
 | `./install.sh --configure` | Changes the address, port or backup settings |
 | `./install.sh --update` | Makes a backup, then moves to a new version and keeps the data. From a package, unpack the new one over the same folder first; from source, `git pull` first |
 | `./install.sh --restore FOLDER` | Brings a whole installation back on a new machine from a backup folder and the key you stored: evidence, locks and audit log |
-| `./install.sh --uninstall` | Asks twice, then destroys the program's data, sealed evidence included |
+| `./install.sh --uninstall` | Names what goes, asks twice, then destroys the program's data, sealed evidence included. It only touches the installation of its own folder |
 
 `./install.sh --help` lists the options for installing without being asked.
 

@@ -340,8 +340,9 @@ def _record(conn: Conn, user: User, action: str, row: dict, pages, **more) -> No
     """One ledger row for each page it concerns, as for an event. Who may not see the payment does not see the row."""
     said = {"txid": row["txid"], "amount": " ".join(x for x in (amount(row["amount"]), row["asset"]) if x) or None,
             "sender": row["from_value"], "receiver": row["to_value"]}
+    then = {"then": {"classification": row["classification"], "closed": False}} | more
     for page in dict.fromkeys(pages):
-        ledger.record(conn, user, action, "payment", row["id"], page, **{k: v for k, v in said.items() if v}, **more)
+        ledger.record(conn, user, action, "payment", row["id"], page, **{k: v for k, v in said.items() if v}, **then)
 
 
 def _own_up(conn: Conn, user: User, home: dict, given: dict, facts: dict, item_id) -> None:
@@ -405,7 +406,7 @@ def _open(conn: Conn, user: User, payment_id) -> tuple[dict, dict]:
 def change(conn: Conn, user: User, payment_id, given: dict) -> dict:
     """`given` holds only what was sent. Reports that gave it as it was are marked superseded."""
     row, home = _open(conn, user, payment_id)
-    item_ids = given.pop("item_ids", None)
+    item_ids, taken = given.pop("item_ids", None), []
     facts = _facts(given, row)
     changed = {k: facts[k] for k in _FACTS if facts[k] != row[k]}
     if changed:
@@ -415,9 +416,9 @@ def change(conn: Conn, user: User, payment_id, given: dict) -> dict:
     if item_ids is not None:
         label = access.strictest(label, _on_page(conn, user, home, item_ids))
         # One that this person may not open is not theirs to take off.
-        conn.execute(f"""DELETE FROM payment_item x USING item i JOIN profile p ON p.id = i.profile_id WHERE x.payment_id = %(id)s AND i.id = x.item_id
-                           AND i.id <> ALL(%(keep)s::uuid[]) AND i.classification <= %(clearance)s::tlp AND {access.VISIBLE}""",
-                     access.params(user, id=row["id"], keep=[str(i) for i in item_ids]))
+        taken = all_rows(conn, f"""DELETE FROM payment_item x USING item i JOIN profile p ON p.id = i.profile_id WHERE x.payment_id = %(id)s AND i.id = x.item_id
+                           AND i.id <> ALL(%(keep)s::uuid[]) AND i.classification <= %(clearance)s::tlp AND {access.VISIBLE} RETURNING x.item_id""",
+                         access.params(user, id=row["id"], keep=[str(i) for i in item_ids]))
         conn.execute("INSERT INTO payment_item (payment_id, item_id) SELECT %s, unnest(%s::uuid[]) ON CONFLICT DO NOTHING", (row["id"], [str(i) for i in item_ids]))
     label = access.strictest(label, value(conn, """SELECT coalesce(max(i.classification), 'CLEAR') FROM payment_item x JOIN item i ON i.id = x.item_id
                                                     WHERE x.payment_id = %s""", (row["id"],)))
@@ -425,11 +426,12 @@ def change(conn: Conn, user: User, payment_id, given: dict) -> dict:
     conn.execute(f"UPDATE payment SET {''.join(f'{k} = %({k})s, ' for k in changed)}classification = %(label)s, updated_at = now() WHERE id = %(id)s",
                  changed | {"label": label, "id": row["id"]})
     now = _one(conn, user, row["id"])
-    if changed or row["counts"] and not now["counts"] or TLP.index(label) > TLP.index(row["classification"]):
+    if changed or taken or row["counts"] and not now["counts"] or TLP.index(label) > TLP.index(row["classification"]):
         claims.supersede(conn, user, other_ids=[row["id"]], why="a payment was changed")
     told = {k for k in changed if not k.endswith(("_norm", "_type"))}
     show = lambda r: {k: amount(r[k]) if k == "amount" else r[k] for k in sorted(told)} | ({"classification": r["classification"]} if label != row["classification"] else {})  # noqa: E731
     _record(conn, user, "PAYMENT_CHANGED", now, [home["id"], *(p["id"] for p in others)], was=show(row), now=show(now),
+            then={"classification": access.strictest(row["classification"], label), "closed": False},
             **({"items": [str(i) for i in item_ids]} if item_ids is not None else {}))
     _own_up(conn, user, home, given, facts, next(iter(item_ids or ()), None))
     access.touched(conn, home["id"])
@@ -537,13 +539,16 @@ def moved(conn: Conn, page_id: str, then: list[dict]) -> int:
     """How many of a version's payments no longer say, on accepted evidence and between the same holders, what they said in it."""
     from correl8.jsonutil import plain
     rows = {str(r["id"]): r for r in all_rows(conn, f"SELECT x.*, {COUNTS} AS counts FROM payment x WHERE x.id = ANY(%s::uuid[])", ([p["id"] for p in then],))}
-    held = _named(conn, _pairs(list(rows.values())))
+    held, rests = _named(conn, _pairs(list(rows.values()))), {}
+    for r in all_rows(conn, "SELECT payment_id, item_id FROM payment_item WHERE payment_id = ANY(%s::uuid[])", ([p["id"] for p in then],)):
+        rests.setdefault(str(r["payment_id"]), set()).add(str(r["item_id"]))
 
     def gone(p: dict) -> bool:
         live = rows.get(p["id"])
         home = p["recorded_on"]["id"] if p["recorded_on"] else page_id
         if live is None or live["removed_at"] or not live["counts"] or str(live["profile_id"]) != home or amount(live["amount"]) != p["amount"] \
-                or any(plain(live[k]) != p[k] for k in ("asset", "chain", "txid", "paid_at", "precision", "note")):
+                or any(plain(live[k]) != p[k] for k in ("asset", "chain", "txid", "paid_at", "precision", "note")) \
+                or not set(p.get("items", [])) <= rests.get(p["id"], set()):
             return True
         for side, c in _COLUMN.items():
             if (p[side] and (p[side]["type"], p[side]["norm"])) != (live[f"{c}_type"] and (live[f"{c}_type"], live[f"{c}_norm"])):

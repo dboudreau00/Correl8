@@ -191,7 +191,10 @@ function Send({ t, start }: { t: Thread; start?: boolean }) {
     </Popup>
   )
 }
-function Graded({ e }: { e: { confidence?: T.Confidence | null; sources?: number | null } }) {
+function Graded({ e }: { e: { type?: string; confidence?: T.Confidence | null; sources?: number | null } }) {
+  // What a forum showed has no grade: it has evidence, or nobody can check it.
+  if (e.type === 'forum')
+    return typeof e.sources === 'number' ? <small>{e.sources ? many(e.sources, 'source', 'sources') : 'No accepted evidence'}</small> : null
   return e.confidence || e.sources ? (
     <small>
       <Confidence value={e.confidence ?? null} />, {many(e.sources ?? 0, 'source', 'sources')}
@@ -550,7 +553,12 @@ function Cell({ r, c, t, write }: { r: T.ShareRow; c: T.ShareCell; t: Thread; wr
   return (
     <div className={c.to_do ? 'cell todo' : 'cell'} role="group" aria-label={words + ', ' + t.partner.name}>
       {e && (c.same ? <span className="chip">Same</span> : <Said e={e} t={t} cell={c} />)}
-      {e && c.same && <Graded e={e} />}
+      {e && c.same && (
+        <>
+          <Graded e={e} />
+          <More of={e.more?.filter((m) => !r.ours?.more?.some((o) => o.name === m.name && o.text === m.text))} />
+        </>
+      )}
       {c.decision && (
         <small>
           {c.decision.decision === 'TAKEN' ? 'Added.' : ended('Denied: ' + c.decision.reason)} {c.decision.by.name},{' '}

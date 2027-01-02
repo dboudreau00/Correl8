@@ -39,6 +39,26 @@ def _turn():
         _places.release()
 
 
+_by: dict = {}
+_count = threading.Lock()
+
+
+@contextmanager
+def share_of(who: str):
+    """One address may hold half of the places."""
+    with _count:
+        if _by.get(who, 0) >= (AT_ONCE + WAITING) // 2:
+            raise Refused(429, "Too many people are signing in at this moment. Try again in a few seconds.", code="too_many")
+        _by[who] = _by.get(who, 0) + 1
+    try:
+        yield
+    finally:
+        with _count:
+            _by[who] -= 1
+            if not _by[who]:
+                del _by[who]
+
+
 def hash_password(password: str) -> str:
     with _turn():
         return _hasher.hash(password)

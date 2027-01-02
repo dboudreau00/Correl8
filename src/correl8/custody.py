@@ -16,6 +16,9 @@ from correl8.vocab import LABELS
 
 #: What of a report's ledger rows belongs in the custody of an exhibit it carries.
 _OF_REPORTS = ("REPORT_MADE", "REPORT_DOWNLOADED")
+#: Rows `l` that are about an item without naming it as their object: its file was put back or got a new key, or its picture went to another firm.
+ABOUT = """(l.object_type = 'blob' AND l.object_id IN (SELECT b FROM item h, unnest(ARRAY[h.blob_id, h.sealed_blob_id]) b WHERE h.id = {0})
+            OR l.action = 'SHARE_RELEASED' AND l.detail->'items' ? ({0})::text)"""
 #: Rows shown with an item: the newest, and always the first ones, which say who took it in.
 NEWEST, FIRST = 100, 5
 #: What of a ledger row's detail says something about the exhibit itself, in the order a person reads it.
@@ -32,7 +35,7 @@ def _carriers(conn: Conn, user: User, item_id) -> dict:
 
 
 def _where(item_id, carriers: dict) -> tuple[str, dict]:
-    return ("(l.object_id = %(item)s OR l.object_id = ANY(%(reports)s::uuid[]) AND l.action = ANY(%(of)s))",
+    return (f"(l.object_id = %(item)s OR {ABOUT.format('%(item)s::uuid')} OR l.object_id = ANY(%(reports)s::uuid[]) AND l.action = ANY(%(of)s))",
             {"item": item_id, "reports": list(carriers), "of": list(_OF_REPORTS)})
 
 

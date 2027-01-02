@@ -1,6 +1,6 @@
 # Forums: what was shown, and not who it is
 
-Migration `0029_forums.sql`, modules `forums.py` and `links.py`, routes in `api/forums.py`.
+Migrations `0029_forums.sql` and `0030_review.sql`, modules `forums.py` and `links.py`, routes in `api/forums.py`.
 
 ## For whom, and why
 
@@ -15,7 +15,7 @@ Strangers with the same number on two forums were shown as sharing it. Both are 
 
 - **`forum_account`**: one account on one forum, as far as a person here thinks that it is one.
 - **`forum_sighting`**: what the page showed at one moment: user ID, name, address, status, rank, posts, join date, PGP key. It rests on one item of evidence.
-- **`forum_link`**: why two sightings that differ are still one account, on what basis, how sure, and who says so.
+- **`forum_link`**: why two sightings that differ are still one account: which fields that was said of (`what`), on what basis, on which evidence, how sure, and who says so.
 - **`forum_remark`**: what is known of a forum's own staff. It stands beside every account on that forum, for everybody cleared for its label.
 - **`link_check`**: whether the page behind a saved link was still there, on which day, and who looked.
 
@@ -34,6 +34,14 @@ Sightings, links and checks are **never changed**. A slip is taken back with a r
 **A link that rests only on the right-hand column carries a low grade at most.** The database holds that (`only_what_a_forum_cannot_forge_lifts_a_grade`), whoever writes the row.
 A key shown on a profile page is on the right, because whoever runs the forum can put another one there. A message signed with it is on the left, because they cannot.
 
+**Above low it also rests on accepted evidence** of the same profile. When that item is ruled out or moved, the reason counts as low from then on, and for what it was given once the item is
+accepted again. Nothing is rewritten for it.
+
+**A reason covers the fields, and the values, that its author was shown, and nothing else.** What changed is worked out each time from the sightings that are there. So a sighting that is taken
+back, has no evidence or is labelled higher neither stretches a reason over a change nobody was asked about, nor loses it.
+
+Two sightings on one day have an order only when both have a time. Otherwise the page and the report say that it is not known.
+
 A sighting counts when its evidence is accepted. Otherwise it is marked so on the page, and stays out of versions, reports and STIX.
 
 ## What it never does
@@ -51,10 +59,15 @@ staff on record for selling changes, and that everything rests on what the forum
 What makes the evidence hold is elsewhere: the capture is hashed, sealed, and has a custody log. That shows what was captured and that it was not altered since. It cannot show
 that the forum told the truth. Whether any of it is admitted is for counsel and the court.
 
+## Which forum
+
+Two names are one forum when they are the same but for case, width and spacing. Of an address only the host counts, and its port where that is not the usual one: people paste the address of a
+page. Two boards under one host have to be given names. `identifiers.forum_key` and `forum_key` in the database do the same, for user IDs that are kept as identifiers too.
+
 ## Who may see it
 
 An account is read by whoever may open the profile, and each sighting by whoever is cleared for its label, which is never below its evidence or the profile. An account with no
-sighting a reader may see is absent. A remark cannot be made from a profile that only named people may open, because more people read it than that.
+sighting a reader may see is absent. A note on the account is as closed as the first sighting, which it was written with. A remark cannot be made from a profile that only named people may open, because more people read it than that.
 
 ## Between firms
 

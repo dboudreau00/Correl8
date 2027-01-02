@@ -382,11 +382,14 @@ def test_a_damaged_backup_is_noticed_and_not_restored(made, installs, folder, wh
     assert whole(other) == before and not store.client().bucket_exists(store.bucket(store.SEALED))
 
 
-def test_the_database_of_another_run_does_not_pass(made, folder):
+def test_the_database_of_another_run_does_not_pass(made, folder, monkeypatch):
     backup.run()
     first, second = sorted(folder.glob("*/runs/*"))
     for name in (backup_set.DATABASE, backup_set.CATALOGUE, backup_set.MANIFEST):
         shutil.copy(first / name, second / name)
+    with pytest.raises(Refused, match="another name than it was made under"):
+        backup.verify()
+    monkeypatch.setattr(backup_set, "_renamed", lambda name, said: False)           # as for one that does not hold its name
     assert "not the one the ledger recorded" in " ".join(backup.verify().problems)
 
 

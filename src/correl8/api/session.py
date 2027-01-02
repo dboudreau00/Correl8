@@ -59,7 +59,8 @@ def sign_in(request: Request, body: SignIn):
         raise Refused(503, stopped, code="wrong_key")
     with transaction() as conn:
         stored, worth_it = accounts.before_sign_in(conn, body.email, address, device)
-    checked = (stored, security.check_password(stored, body.password)) if worth_it else None
+    with security.share_of(accounts._network(address)):
+        checked = (stored, security.check_password(stored, body.password)) if worth_it else None
     with transaction() as conn:            # commits either way: failures have to be counted
         opened = accounts.sign_in(conn, body.email, body.password, body.code, address, checked, device)
     if opened is None:
@@ -93,15 +94,18 @@ def who_am_i(ctx: Signed):
 
 def _counted(user, attempt) -> None:
     """A wrong answer is counted in a transaction of its own, because the refusal rolls the first one back."""
-    try:
-        with transaction() as conn:
+    wrong = None
+    with transaction() as conn:
+        try:
             attempt(conn)
-    except Refused as exc:
-        if exc.code == "bad_code":
-            with transaction() as conn:
-                accounts.count_bad_code(conn, user.id)
-                ledger.record(conn, user, "CONFIRM_FAILED", "user", user.id)
-        raise
+        except Refused as exc:
+            if exc.code != "bad_code":
+                raise
+            accounts.count_bad_code(conn, user.id)
+            ledger.record(conn, user, "CONFIRM_FAILED", "user", user.id)
+            wrong = exc
+    if wrong:
+        raise wrong
 
 
 @router.post("/auth/confirm")

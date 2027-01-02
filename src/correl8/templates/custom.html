@@ -142,6 +142,8 @@
   <h3>Picture details</h3>
   <p class="note">Metadata can be forged, or left over from another picture. It proves nothing alone.</p>
   <table class="fixed"><tr><td style="width:50mm">Size and format</td><td>{{ a.details.size }}</td></tr>
+  {% if a.details.frames > 1 %}<tr><td>Frames or pages</td><td>{{ a.details.frames }}. Only the first is printed.</td></tr>{% endif %}
+  {% if a.details.fields > a.details.exif | length %}<tr><td>Metadata</td><td>{{ a.details.fields }} fields. The first {{ a.details.exif | length }} are printed.</td></tr>{% endif %}
   {% for name, said in a.details.exif %}<tr><td>{{ name }}</td><td>{{ said }}</td></tr>{% else %}<tr><td>Metadata</td><td>The file carries none.</td></tr>{% endfor %}</table>
   {% if a.details.ocr %}<h3>Text read from the picture</h3><p class="note">Read by a machine, which makes mistakes.</p>{% for b in a.details.ocr %}<p class="text pre">{{ b }}</p>{% endfor %}
   {% else %}<p>No text was read from it.</p>{% endif %}
@@ -162,7 +164,7 @@
   {% elif a.kind == "DUMP" %}
   <p>The dump holds other people's data, so it stays in Correl8. Its matches can be attached instead.</p>
   {% elif a.rows is not none %}
-  <p class="note">Rows that matched. Secrets and other people's details in them are masked.</p>
+  <p class="note">Rows that matched. What may be a secret in them is masked. Addresses and links in the same row are kept, and some may be other people's.</p>
   {% for r in a.rows %}<p class="row mono pre">{{ r }}</p>{% endfor %}
   {% else %}
   {% for b in a.text %}<p class="text pre">{{ b }}</p>{% else %}<p>No text could be read from it.</p>{% endfor %}

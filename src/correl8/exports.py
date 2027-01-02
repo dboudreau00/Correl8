@@ -26,6 +26,10 @@ _BLANK = "".join(c for c in map(chr, range(0x3001)) if c.isspace() or c < " ")
 _BEGINS = tuple("=+-@\uff1d\uff0b\uff0d\uff20")
 
 
+#: Where a semicolon or a tab parts the cells, as in much of Europe, a cell of ours is cut there, and a formula could stand after the cut.
+_INSIDE = re.compile(f"([;\t\r\n][{re.escape(_BLANK)}]*)(?=[{re.escape(''.join(_BEGINS))}])")
+
+
 def _formula(text: str) -> bool:
     return text.startswith(("\t", "\r", "\n")) or text.lstrip(_BLANK).startswith(_BEGINS)
 
@@ -43,6 +47,7 @@ def cell(v) -> str:
     if isinstance(v, list | tuple | set | frozenset):
         v = "; ".join(str(x) for x in v)
     text = str(v).replace("\x00", "")
+    text = _INSIDE.sub(r"\1'", text)
     return "'" + text if _formula(text) else text
 
 
@@ -221,8 +226,11 @@ def custody(conn: Conn, exhibits: list[dict], *, without=(), limit: int | None =
     from correl8.reports import show
     from correl8.vocab import ACTIONS
     number = {e["id"]: e["number"] for e in exhibits}
-    return [[r["seq"], r["at"], number[str(r["object_id"])], show(r["actor_name"]),
+    from correl8.custody import ABOUT
+    return [[r["seq"], r["at"], number[str(r["exhibit"])], show(r["actor_name"]),
              ACTIONS.get(r["action"], r["action"].replace("_", " ").capitalize()),
              show("; ".join(f"{k}: {_plainly(r['detail'][k])}" for k in _DETAIL if r["detail"].get(k) is not None)), bytes(r["hash"]).hex()]
-            for r in all_rows(conn, """SELECT * FROM ledger WHERE object_type = 'item' AND object_id = ANY(%s::uuid[]) AND action <> ALL(%s)
-                                        ORDER BY seq LIMIT %s""", (list(number), list(without), limit))]
+            for r in all_rows(conn, f"""SELECT x.* FROM unnest(%s::uuid[]) e(id), LATERAL (
+                                            SELECT l.*, e.id AS exhibit FROM ledger l WHERE l.object_type = 'item' AND l.object_id = e.id
+                                            UNION ALL SELECT l.*, e.id FROM ledger l WHERE {ABOUT.format("e.id")}) x
+                                         WHERE x.action <> ALL(%s) ORDER BY x.seq, x.exhibit LIMIT %s""", (list(number), list(without), limit))]

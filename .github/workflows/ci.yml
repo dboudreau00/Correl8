@@ -16,7 +16,8 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The suite takes 15 to 19 minutes here. The limit is for a run that hangs, not for a slow machine.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

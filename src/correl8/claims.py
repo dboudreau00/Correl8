@@ -97,7 +97,7 @@ def ceiling(claim: dict, items: list[dict], caps: dict, person: dict | None = No
             limits.append(("MODERATE", "Naming a person needs a strong identifier or legal process.",
                            "Add a strong identifier to the profile, or evidence from legal process."))
         if person.get("hypotheses", 0) < 2:
-            limits.append(("MODERATE", "Fewer than two explanations were tested.", "Add a competing hypothesis on the Attribution tab."))
+            limits.append(("MODERATE", "Fewer than two explanations were tested.", "Hold evidence against at least two explanations on the Attribution tab."))
         if not person.get("second_review"):
             limits.append(("MODERATE", "Nobody else has reviewed it.", "Ask a second person to review this claim."))
     if not limits:
@@ -117,11 +117,20 @@ _ITEMS = """SELECT ci.claim_id, ci.role, ci.note, i.id, i.title, i.kind, i.state
               FROM claim_item ci JOIN item i ON i.id = ci.item_id WHERE ci.claim_id = ANY(%(ids)s) ORDER BY ci.created_at"""
 
 
+#: Whether an identifier `a` helps to name a person. One read from what was ruled out names nobody, and neither does one that rests only on what a partner told us
+#: and that nobody here has judged yet.
+NAMES = """(a.strong AND NOT EXISTS (SELECT 1 FROM item ai WHERE ai.id = a.item_id AND (ai.state = 'RULED_OUT'
+              OR ai.state = 'POSSIBLE' AND EXISTS (SELECT 1 FROM share_receipt ar WHERE ar.item_id = ai.id))))"""
+#: Whether an explanation `h` was tested: something was held against it. A sentence alone was only thought of.
+TESTED = """(h.removed_at IS NULL AND EXISTS (SELECT 1 FROM hypothesis_item hi JOIN item ti ON ti.id = hi.item_id
+              WHERE hi.hypothesis_id = h.id AND hi.stance <> 'NOT_APPLICABLE' AND ti.state IN ('LINKED', 'SEALED')))"""
+#: What makes two excerpts different: the words and the time. One remark in three captures is one remark.
+REMARK = r"(lower(regexp_replace(btrim(x.quote), '\s+', ' ', 'g')), x.said_at)"
+
+
 def _person_tests(conn: Conn, profile_id, claim: dict) -> dict:
-    # One that rests only on what a partner told us, and that nobody here has judged yet, names nobody.
-    return {"strong_identifier": value(conn, """SELECT 1 FROM account a WHERE a.profile_id = %s AND a.strong AND NOT EXISTS (
-                SELECT 1 FROM share_receipt r JOIN item i ON i.id = r.item_id WHERE r.item_id = a.item_id AND i.state = 'POSSIBLE')""", (profile_id,)) is not None,
-            "hypotheses": value(conn, "SELECT count(*) FROM hypothesis WHERE profile_id = %s AND removed_at IS NULL", (profile_id,)),
+    return {"strong_identifier": value(conn, f"SELECT 1 FROM account a WHERE a.profile_id = %s AND {NAMES}", (profile_id,)) is not None,
+            "hypotheses": value(conn, f"SELECT count(*) FROM hypothesis h WHERE h.profile_id = %s AND {TESTED}", (profile_id,)),
             "second_review": claim["second_review_by"] is not None}
 
 
@@ -131,8 +140,8 @@ def with_ceilings(conn: Conn, rows: list[dict], content: dict, clearance: str = 
     by_claim: dict = {}
     for i in all_rows(conn, _ITEMS, {"ids": [r["id"] for r in rows], "clearance": clearance}):
         by_claim.setdefault(i["claim_id"], []).append(i)
-    excerpts = {r["claim_id"]: r["n"] for r in all_rows(conn, """
-        SELECT d.claim_id, count(*) FILTER (WHERE i.state IN ('LINKED', 'SEALED') AND i.origin <> 'CORREL8_EXPORT') AS n
+    excerpts = {r["claim_id"]: r["n"] for r in all_rows(conn, f"""
+        SELECT d.claim_id, count(DISTINCT {REMARK}) FILTER (WHERE i.state IN ('LINKED', 'SEALED') AND i.origin <> 'CORREL8_EXPORT') AS n
           FROM indicator d JOIN indicator_excerpt x ON x.indicator_id = d.id JOIN item i ON i.id = x.item_id
          WHERE d.claim_id = ANY(%s) AND d.removed_at IS NULL GROUP BY d.claim_id""",
         ([r["id"] for r in rows if r["section"] == "BEHAVIOUR"],))}
@@ -192,7 +201,7 @@ def open_claim(conn: Conn, user: User, claim_id, *, write: bool = True) -> dict:
 
 
 def _readable(conn: Conn, user: User, claim_id) -> dict:
-    row = one(conn, f"SELECT c.* FROM claim c WHERE c.id = %(id)s AND {READABLE}", readable_params(user, id=claim_id))
+    row = one(conn, f"SELECT c.* FROM claim c JOIN profile p ON p.id = c.profile_id WHERE c.id = %(id)s AND {READABLE} AND {access.VISIBLE}", readable_params(user, id=claim_id))
     if row is None:
         raise not_found("That claim")
     return row
@@ -208,7 +217,7 @@ def lock_reach(conn: Conn, *, claim_ids=(), item_ids=(), event_ids=(), profile_i
     items, others = [str(i) for i in item_ids], {str(i) for i in other_ids}
     if items:
         others |= {str(r["payment_id"]) for r in all_rows(conn, "SELECT payment_id FROM payment_item WHERE item_id = ANY(%s::uuid[])", (items,))}
-        others |= {str(r["account_id"]) for r in all_rows(conn, "SELECT account_id FROM forum_sighting WHERE item_id = ANY(%s::uuid[])", (items,))}
+        others |= {str(r["account_id"]) for r in all_rows(conn, "SELECT account_id FROM forum_sighting WHERE item_id = ANY(%s::uuid[]) UNION SELECT account_id FROM forum_link WHERE item_id = ANY(%s::uuid[])", (items, items))}
         claim_ids |= {str(r["claim_id"]) for r in all_rows(conn, "SELECT claim_id FROM claim_item WHERE item_id = ANY(%s::uuid[])", (items,))}
         event_ids |= {str(r["event_id"]) for r in all_rows(conn, "SELECT event_id FROM event_item WHERE item_id = ANY(%s::uuid[])", (items,))}
     conn.execute("""SELECT id FROM profile WHERE id IN (
@@ -239,7 +248,8 @@ def supersede(conn: Conn, actor, *, claim_ids=(), item_ids=(), event_ids=(), oth
 
 #: What a superseded report says of itself when the cause was an exhibit, for everybody who may list it: the cause, and no name.
 _BECAUSE = {**dict.fromkeys(("a forum account was seen again", "a sighting on a forum was taken back", "why a forum account is the same one was said anew",
-                            "the reason that a forum account is the same one was taken back"), "A forum account in this version changed."),
+                            "the reason that a forum account is the same one was taken back", "something was noted of a forum's staff",
+                            "a note on a forum's staff was taken back"), "A forum account in this version changed."),
             "a source was ruled out": "An exhibit this version cites was ruled out.",
             "a source went back to possible": "An exhibit this version cites is no longer accepted as evidence.",
             "a source was moved to another profile": "An exhibit this version cites was moved to another profile.",
@@ -497,6 +507,12 @@ def _clear_review(conn: Conn, claim_id) -> None:
     conn.execute("UPDATE claim SET second_review_by = NULL, second_review_at = NULL WHERE id = %s", (claim_id,))
 
 
+def review_again(conn: Conn, claim_ids: list) -> None:
+    """Claims about who a subject is, now on another page: the reviewer looked at the one they were on."""
+    conn.execute("""UPDATE claim SET second_review_by = NULL, second_review_at = NULL
+                     WHERE id = ANY(%s::uuid[]) AND section = 'IDENTITY' AND second_review_by IS NOT NULL""", ([str(i) for i in claim_ids],))
+
+
 def withdraw(conn: Conn, user: User, claim_id, reason: str) -> None:
     c = open_claim(conn, user, claim_id)
     if not reason.strip():
@@ -525,12 +541,15 @@ def item_changed(conn: Conn, actor, item_id, why: str, *, accepted: bool) -> lis
             # A graded claim may not rest on it any longer, not even beside better material.
             conn.execute("DELETE FROM claim_item WHERE claim_id = %s AND item_id = %s", (c["id"], item_id))
             ledger.record(conn, actor, "CLAIM_ITEM_REMOVED", "claim", c["id"], c["profile_id"], item=str(item_id), reason=why)
-    dropped = recheck(conn, actor, [c["id"] for c in uses], why)
+    named = all_rows(conn, """SELECT DISTINCT c.id FROM claim c JOIN account a ON a.profile_id = c.profile_id
+                               WHERE a.item_id = %s AND a.strong AND c.section = 'IDENTITY' AND c.withdrawn_at IS NULL""", (item_id,))
+    dropped = recheck(conn, actor, list(dict.fromkeys([*(c["id"] for c in uses), *(c["id"] for c in named)])), why)
     # Whether or not a grade dropped: a finished version cites it as evidence, or answers other contradictions than this.
+    from correl8 import forums, payments
     if accepted:
         supersede(conn, actor, claim_ids=against, why="material that contradicts a claim was accepted")
+        supersede(conn, actor, other_ids=forums.supported(conn, item_id), why="a forum account was seen again")
     else:
-        from correl8 import forums, payments
         supersede(conn, actor, item_ids=[item_id], other_ids=[*payments.unsupported(conn, [item_id]), *forums.unsupported(conn, [item_id])], why=why)
     return dropped
 

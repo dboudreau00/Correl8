@@ -179,10 +179,11 @@ def bundle(version: dict, content: dict) -> bytes:
             add(thing("relationship", a["classification"], _id("relationship", p["id"], "indicator", a["id"]), p["created_at"], a["id"],
                       relationship_type="related-to" if whose else "indicates", source_ref=found, target_ref=actor["id"],
                       description=f"Used by the actor, and belongs to {whose}." if whose else None))
+    pages = 0
     for a in content.get("forums") or ():
         for s in a["sightings"]:
             if not (s["uid"] or s["handle"]):
-                spare += 1
+                pages += 1
                 continue
             labels.add(s["classification"])
             about = {"type": "user-account", "spec_version": "2.1", "account_type": "forum", **({"user_id": _clean(s["uid"])} if s["uid"] else {}),
@@ -237,7 +238,8 @@ def bundle(version: dict, content: dict) -> bytes:
               name=f"{name}, version {version['number']}", report_types=["threat-actor"], published=made,
               description=f"Made by Correl8 under policy {content['policy']['version']}." + (
                   f" Ties to {len(unsafe)} profile{'' if len(unsafe) == 1 else 's'} were left out, because others share the name." if unsafe else "") + (
-                  f" Left out, because STIX has no object for them: {spare} of its transaction ids, invoices and payments without both ends." if spare else ""),
+                  f" Left out, because STIX has no object for them: {spare} of its transaction ids, invoices and payments without both ends." if spare else "") + (
+                  f" {'A forum page' if pages == 1 else f'{pages} forum pages'} that showed no user ID and no name {'was' if pages == 1 else 'were'} left out too." if pages else ""),
               object_refs=[o["id"] for o in objects]))
     everything = [tool, *(_marking(label) for label in sorted(labels, key=TLP.index)), *objects]
     return json.dumps({"type": "bundle", "id": _id("bundle", version["id"], *content["sections"]), "objects": everything},

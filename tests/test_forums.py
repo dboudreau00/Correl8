@@ -6,19 +6,27 @@ import uuid
 import psycopg
 import pytest
 from api import Browser, browser, error
-from test_gates_versions import start, stored, submit
+from test_gates_versions import start, stored
+from test_gates_versions import submit as hand_in
 from test_payments import item
 from test_profiles import new, page, table
 from test_reports_exports import fetch, objects, order, text
 
 from correl8 import capture, forums, links
-from correl8.db import value
+from correl8.db import transaction, value
 
 KEY, OTHER_KEY = "A1B2" * 10, "C3D4" * 10
 
 
 def forum() -> str:
     return f"forum-{uuid.uuid4().hex[:10]}"
+
+
+def submit(u, p, **more):
+    """With the accounts looked through again, which a new one on a forum asks for."""
+    with transaction() as conn:
+        conn.execute("UPDATE profile SET accounts_reviewed_at = clock_timestamp(), accounts_reviewed_by = %s WHERE id = %s", (u.id, p["id"]))
+    return hand_in(u, p, **more)
 
 
 def call(b, method, path, status=200, **body):
@@ -111,10 +119,11 @@ def test_only_what_a_forum_cannot_forge_carries_more_than_low(tx):
     low = link(b, a, ["JOINED"], "LOW")
     assert low["changes"][0]["link"]["confidence"] == "LOW" and any("whoever runs it can change it" in d for d in low["doubts"])
     c = low["changes"][0]
-    high = call(b, "post", f"/forums/{a['id']}/links", before=c["before"], after=c["after"], basis=["SIGNED_KEY", "JOINED"], confidence="HIGH", reason="He signed today's date.")
+    high = call(b, "post", f"/forums/{a['id']}/links", before=c["before"], after=c["after"], basis=["SIGNED_KEY", "JOINED"], confidence="HIGH", reason="He signed today's date.",
+                item_id=str(item(tx, pid, b.user)["id"]))
     assert high["changes"][0]["link"]["confidence"] == "HIGH" and high["doubts"] == []
     with tx() as conn, pytest.raises(psycopg.errors.CheckViolation):              # whoever writes the row
-        conn.execute("INSERT INTO forum_link (account_id, before_id, after_id, basis, confidence, reason, created_by) VALUES (%s, %s, %s, '{STAFF}', 'HIGH', 'x', %s)",
+        conn.execute("INSERT INTO forum_link (account_id, before_id, after_id, basis, confidence, reason, created_by) VALUES (%s, %s, %s, '{STAFF}', 'HIGH', 'x', %s)".replace("basis,", "what, basis,").replace("'{STAFF}'", "'[{}]', '{STAFF}'"),
                      (a["id"], c["after"], c["before"], b.user.id))
     gone = b.delete(f"/forums/links/{high['changes'][0]['link']['id']}").json()
     assert gone["changes"][0]["link"] is None
@@ -190,7 +199,7 @@ def test_a_report_says_what_was_shown_and_names_its_weak_points(tx):
     plain = add(b, pid, forum(), uid="777000", handle="")                          # nothing behind it: it stays out
     a = add(b, pid, name, url="https://forum.example.test/u/4242", item_id=real())
     a = see(b, a, uid="9001", item_id=real())
-    a = link(b, a, ["SIGNED_KEY", "JOINED"], "MODERATE")
+    a = link(b, a, ["SIGNED_KEY", "JOINED"], "MODERATE", item_id=real())
     call(b, "post", f"/forums/{a['id']}/remarks", reason="They sell changes.")
     v = submit(u, p)
     said = text(fetch(u, order(u, v, "ACTOR")))

@@ -29,6 +29,8 @@ test('what the forum controls carries a low grade, and a signed message more', a
   await d.getByRole('checkbox', { name: 'A message signed with the same key' }).check()
   await d.getByLabel('How sure').selectOption('HIGH')
   await d.getByLabel('What shows it?').fill('He signed the new ID with the key from May.')
+  await expect(d.getByLabel('Evidence')).toHaveAttribute('required', '')
+  await d.getByLabel('Evidence').selectOption({ index: 1 })
   await btn(d, 'Save').click()
   await expect(x.locator('.forumchange')).toContainText('Outside the forum’s control: A message signed with the same key')
   await expect(x.locator('.forumchange')).toContainText('Within the forum’s control: The same join date')

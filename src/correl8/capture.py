@@ -399,7 +399,9 @@ def _keep(conn: Conn, user: User, item_id, got: Captured) -> None:
     finally:
         for received, *_ in stored:
             os.unlink(received.path)
-    _note(conn, item_id, "Captured. The page and its picture are in Evidence.")
+    _note(conn, item_id, "Captured. The page and its picture are in Evidence." if got.status < 400 else
+          f"The address answered with an error ({got.status}). What it showed is in Evidence, and may not be the page that was meant.")
+    conn.execute("UPDATE item SET derived = derived || %s WHERE id = %s AND sealed_blob_id IS NULL AND purged_at IS NULL", (Jsonb({"page_captured": True}), item_id))
     ledger.record(conn, user, "LINK_CAPTURED", "item", item_id, link["profile_id"], url=link["source_url"],
                   ended_at=got.url, status=got.status, files=made)
 

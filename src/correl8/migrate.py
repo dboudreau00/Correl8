@@ -14,7 +14,8 @@ from correl8.config import ConfigError, owner_database_url, settings
 #: Tables the running application may add to but never alter or empty.
 APPEND_ONLY = ("ledger_anchor", "policy_version", "policy_text", "profile_version", "review", "gate_override",
                "declaration", "style_calibration", "style_fingerprint", "style_comparison",
-               "style_saved", "exported_file", "version_holds", "report_holds", "version_offer", "key_check")
+               "style_saved", "exported_file", "version_holds", "report_holds", "version_offer", "key_check", "link_check",
+               "share_source", "share_receipt")
 #: All of a stored file's record that the running application may change.
 BLOB_CHANGES = ("locked_until", "deleted_at", "removed_at")
 
@@ -65,7 +66,7 @@ def _grant(conn: psycopg.Connection, app_url: str) -> None:
         "GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {}",
         "REVOKE ALL ON ledger, schema_migration FROM {}",
         "GRANT SELECT ON ledger, schema_migration TO {}",
-        "REVOKE DELETE ON blob, item, claim, profile, app_user, report FROM {}",
+        "REVOKE DELETE ON blob, item, claim, profile, app_user, report, event, profile_merge FROM {}",
     ):
         conn.execute(sql.SQL(statement).format(r))
     conn.execute(sql.SQL("REVOKE UPDATE ON blob FROM {}").format(r))
@@ -117,6 +118,10 @@ def rotate_keys(owner_url: str | None = None) -> dict:
             signing.rewrap(conn)            # the key that signs packs and exports, if one was made
             partners.rewrap(conn)           # and what is shared with each firm this one is connected to
             keys.note_active(conn)
+            # A service that still runs with the settings it was started with may have taken a file in meanwhile.
+            known = {f["blob"] for f in files}
+            files += [{"blob": b["id"], "key": b["kek_id"]} | _whose_file(conn, b["id"]) for b in conn.execute(
+                "SELECT id, kek_id FROM blob WHERE kek_id <> %s AND removed_at IS NULL", (active,)).fetchall() if b["id"] not in known]
             ledger.record(conn, ledger.SYSTEM, "KEYS_ROTATED", to_key=active, files_moved=moved, files_left=len(files), secrets_left=len(secrets))
         # The password of a dump that still waits to be read is under the key of the day it was given.
         waiting = {r["kek"]: r["n"] for r in conn.execute("""SELECT payload->>'kek' AS kek, count(*) AS n FROM job

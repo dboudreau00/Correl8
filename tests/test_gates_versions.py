@@ -44,10 +44,10 @@ def assess(conn, p, u, *sections, assessed=False, reason="Nobody has looked at t
                      (p["id"], s, assessed, reason, u.id))
 
 
-def hypotheses(conn, p, u, *statements, **more):
+def hypotheses(conn, p, u, *statements, weighed=True, **more):
+    """Each held against an item of its own, unless it is only to be thought of."""
     for s in statements or ("One person runs both accounts.", "Two people share the accounts."):
-        conn.execute("INSERT INTO hypothesis (profile_id, statement, names_person, created_by) VALUES (%s, %s, %s, %s)",
-                     (p["id"], s, more.get("names_person", False), u.id))
+        make.hypothesis(conn, p, u, s, more.get("names_person", False), weighed)
 
 
 def ready(conn, u, **more) -> tuple[dict, dict]:

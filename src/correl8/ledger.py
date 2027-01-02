@@ -34,7 +34,7 @@ MATTERS = frozenset({
     "ACCOUNT_CREATED", "ACCOUNT_CHANGED", "ACCOUNT_RESET", "ACCOUNT_UNLOCKED", "MASTER_GRANTED", "MASTER_REMOVED", "OWNER_TAKEN",
     "ACCESS_CHANGED", "POLICY_LOADED", "DECLARATION_MADE", "KEYS_ROTATED", "SIGNING_KEY_MADE", "LEDGER_VERIFIED", "LEDGER_EXPORTED",
     "ITEM_SEALED", "ITEM_RULED_OUT", "ITEM_TRASHED", "ITEM_RESTORED", "ITEM_PURGED", "DUMP_ORIGINAL_DELETED", "REPORT_MADE",
-    "PROFILE_MERGED", "PROFILE_SPLIT", "SHARING_ALLOWED", "SHARING_STOPPED", "PARTNER_INVITED", "PARTNER_JOINED", "PARTNER_CONFIRMED", "PARTNER_CHANGED", "PARTNER_SCOPE",
+    "PROFILE_MERGED", "PROFILE_SPLIT", "SHARING_ALLOWED", "SHARING_STOPPED", "PARTNER_INVITED", "PARTNER_JOINED", "PARTNER_CONFIRMED", "PARTNER_SAME_FIRM", "PARTNER_CHANGED", "PARTNER_SCOPE",
     "PARTNER_ENDED", "SHARE_RELEASED"})
 #: Rows that take the words somebody searched for, when the request had any.
 SEARCHES = frozenset({"EVIDENCE_SEARCHED", "PROFILES_LISTED", "PROFILES_EXPORTED", "EVENTS_LISTED", "REPORTS_LISTED", "SEARCHED"})
@@ -91,6 +91,8 @@ class Verdict:
     problems: list[str] = field(default_factory=list)
     anchors: int = 0
     restored: list[str] = field(default_factory=list)      # each recorded restore, in words
+    #: Rows with an earlier time than the row before them. Their order is proved all the same; the clock was set back.
+    clock_back: list[int] = field(default_factory=list)
     #: Rows after the newest locked copy. Nothing outside the database vouches for them yet: cut or rewritten, they pass.
     unanchored: int = 0
     unanchored_since: dt.datetime | None = None
@@ -100,8 +102,15 @@ class Verdict:
         return not self.problems
 
     def public(self) -> dict:
-        return {"rows": self.rows, "anchors": self.anchors, "intact": self.intact, "problems": self.problems,
+        return {"rows": self.rows, "anchors": self.anchors, "intact": self.intact, "problems": self.problems, "clock": self.clock(),
                 "unanchored": self.unanchored, "unanchored_since": self.unanchored_since, "restored": self.restored}
+
+    def clock(self) -> str:
+        if not self.clock_back:
+            return ""
+        which = ", ".join(map(str, self.clock_back[:10])) + (" and others" if len(self.clock_back) > 10 else "")
+        return (f"The server's clock was set back: {'row' if len(self.clock_back) == 1 else 'rows'} {which} "
+                f"{'has' if len(self.clock_back) == 1 else 'have'} an earlier time than the row before. The order of the rows is proved, and those times are not.")
 
     def summary(self) -> dict:
         """For the row that records the check."""
@@ -122,6 +131,7 @@ def verify(conn: Conn, *, check_anchors: bool = True, limit: int = 20) -> Verdic
     altered rows, then compare the chain with the heads kept in locked storage."""
     problems: list[str] = []
     previous, expected, hashes = b"\x00", 1, {}
+    back, at = [], ""
     anchors = all_rows(conn, "SELECT seq, hash, object_key FROM ledger_anchor ORDER BY seq")
     # Listed before the walk, so that every row anchored by now is one the walk will reach.
     locked = {key: _row_of(key) for key in store.list_anchors()} if check_anchors else {}
@@ -143,7 +153,10 @@ def verify(conn: Conn, *, check_anchors: bool = True, limit: int = 20) -> Verdic
                 problems.append(f"Row {row['seq']} does not follow the row before it.")
             if hashlib.sha256(row["prev_hash"] + row["payload"].encode()).digest() != row["hash"]:
                 problems.append(f"Row {row['seq']} was changed after it was written.")
-            previous, expected = row["hash"], row["seq"] + 1
+            stamp = json.loads(row["payload"])[1]
+            if stamp < at and dt.datetime.fromisoformat(at) - dt.datetime.fromisoformat(stamp) > dt.timedelta(seconds=1):
+                back.append(row["seq"])
+            previous, expected, at = row["hash"], row["seq"] + 1, stamp
             if row["seq"] in wanted:
                 hashes[row["seq"]] = row["hash"]
     restored: list[str] = []
@@ -151,7 +164,7 @@ def verify(conn: Conn, *, check_anchors: bool = True, limit: int = 20) -> Verdic
         left, restored, wrong = _left_behind(conn, restores, hashes)
         problems += wrong + _check_anchors(anchors, locked, hashes, left)
     open_ = unprotected(conn)
-    return Verdict(expected - 1, problems, len({a["object_key"] for a in anchors} | locked.keys()), restored=restored,
+    return Verdict(expected - 1, problems, len({a["object_key"] for a in anchors} | locked.keys()), restored=restored, clock_back=back,
                    unanchored=open_["rows"], unanchored_since=open_["since"])
 
 

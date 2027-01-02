@@ -428,10 +428,10 @@ def test_a_flood_of_sign_ins_is_turned_away_and_others_are_served(tx, monkeypatc
     for t in flood:
         t.start()
     for _ in range(200):
-        if len(answers) >= 20 - security.AT_ONCE - security.WAITING:
+        if len(answers) >= 20 - (security.AT_ONCE + security.WAITING) // 2:
             break
         time.sleep(0.05)
-    assert answers == [429] * (20 - security.AT_ONCE - security.WAITING)
+    assert answers == [429] * (20 - (security.AT_ONCE + security.WAITING) // 2), "one address holds half of the places at most"
     assert other.get("/auth/me").status_code == 200, "no connection or lock is held while a password is hashed"
     gate.set()
     for t in flood:

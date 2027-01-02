@@ -19,6 +19,8 @@ The reviewers' tests are `tests/test_review_*.py`.
 
 **Version 0.5.0** added accounts on forums, kept as what was shown and when (`docs/design/forums.md`).
 
+**Version 0.6.0** closes what a full review of 0.5.0 by six reviewers found, in every part of the program. Their tests are `tests/test_full_*.py`.
+
 **Checked:** the test suite, on a real Postgres 16 and a real MinIO with object lock; the "done when" of each phase; the compose stack, driven over HTTP by CI at every change; the portal, in
 Chromium, on its mock and on the real server. Two rounds of review tried to break it, and what they found is closed, each with a test.
 
@@ -27,7 +29,7 @@ Chromium, on its mock and on the real server. Two rounds of review tried to brea
 - **The typing signature on real writing.** Its test writers are generated, so the tests prove the code and not the method. Until an administrator calibrates a language on accounts whose owner is known, every comparison answers "inconclusive".
 - Link capture through a real outside proxy.
 - A STIX import into a real OpenCTI.
-- Migrations from 0012 on, on a database that already holds cases.
+- Migrations on a database that holds real cases. Databases of 0.1.0, 0.2.0 and 0.4.1, each filled by its own demonstration, were updated to 0.5.0 with the ledger intact.
 
 ## Running it
 
@@ -63,7 +65,7 @@ Optional: `CORREL8_KEK_ID`, `CORREL8_KEK_RETIRED`, `CORREL8_S3_SECURE`, `CORREL8
 
 ## Decisions already made
 
-- **Sharing with other firms** (migrations `0027` and `0028`, `docs/design/partners.md`). Off until the master administrator allows it, and then a connection
+- **Sharing with other firms** (migrations `0027`, `0028` and `0030`, `docs/design/partners.md`). Off until the master administrator allows it, and then a connection
   carries only the actors and groups that were chosen for it, up to a label. What a partner sends never changes a profile: every transaction that serves one runs with `correl8.partner` set, and
   triggers refuse. Firms connect in pairs, with no server in the middle. `/api/partner/v1/` is the one address without a session, and `capture.post` the one way out.
 

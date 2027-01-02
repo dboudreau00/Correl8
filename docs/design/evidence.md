@@ -27,7 +27,8 @@ recorded in the ledger and known again if uploaded.
 
 - **"Rests on".** An item is held while any of these exists: a report or a version that is not rejected names it (`report_holds`, `version_holds`), a claim
   that is not withdrawn lists it, an event, an explanation or a behaviour indicator uses it, an identifier on the profile was read from it, a group map read
-  from it is under review, or it is the profile's picture. The refusal names what holds it, as far as the reader may see. A report is permanent, so an exhibit
+  from it is under review, it is the profile's picture, or something taken from it, such as a match in a dump, is evidence here. The last holds a person and not the clock: the
+  original of a dump still goes when its time is up, which a written rule decides and nobody chooses. The refusal names what holds it, as far as the reader may see. A report is permanent, so an exhibit
   it cites is kept for good: there is no override, for administrators either. Sealed evidence was never deletable and stays so.
 - **The trash is a rule in the database.** `item` has row level security: a row with `trashed_at` set and not yet purged is invisible to the application's
   role unless the transaction says `SET LOCAL correl8.trash = 'on'`, which only the trash functions in `items.py` do. So lists, search, counts, completeness,

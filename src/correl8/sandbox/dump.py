@@ -6,6 +6,7 @@ go. Rows that match the actor's identifiers are returned with secrets masked. Ev
 from __future__ import annotations
 
 import bz2
+import errno
 import gzip
 import hashlib
 import io
@@ -13,10 +14,11 @@ import lzma
 import re
 import tarfile
 import tempfile
+import time
 import zipfile
 from collections.abc import Iterator
 
-from correl8.sandbox.common import Unreadable, clean_name, decode
+from correl8.sandbox.common import Unreadable, clean_name, decode, wide
 from correl8.sandbox.masking import label, mask
 
 MAX_FILES, MAX_BYTES, MAX_RATIO, MAX_DEPTH = 50_000, 8 * 1024 ** 3, 300, 3
@@ -39,10 +41,17 @@ class Bomb(Unreadable):
 
 
 class Limits:
-    def __init__(self):
+    def __init__(self, seconds: float = 600):
         self.files = self.bytes = 0
+        # Short of the time the reader is given, so that what was found is handed over and not lost with the reader.
+        self.until = time.monotonic() + seconds - min(30, seconds / 4)
+
+    def time(self) -> None:
+        if time.monotonic() > self.until:
+            raise Unreadable("Reading it took too long and stopped. What was found until then is kept.")
 
     def add(self, size: int) -> None:
+        self.time()
         self.bytes += size
         if self.bytes > MAX_BYTES:
             raise Unreadable("The archive unpacks to more than 8 GB, so reading stopped.")
@@ -78,7 +87,7 @@ def read(path: str, params: dict) -> dict:
                          "The dump is searched for those and nothing else is kept.")
     pattern = re.compile("|".join(f"(?P<n{i}>{_bounded(n)})" for i, (n, _) in enumerate(needles)), re.I)
     listing, files, lines, matches, kept, truncated, stopped = [], {}, 0, 0, 0, False, None
-    limits, size = Limits(), _size(path)
+    limits, size = Limits(params.get("seconds") or 600), _size(path)
     near = _near([n.lower() for n, _ in needles])
     with open(path, "rb") as f:
         try:
@@ -88,25 +97,30 @@ def read(path: str, params: dict) -> dict:
                 if stream is None:
                     continue
                 found, count, total = [], 0, 0
-                for number, row, context, shared in _rows(stream, pattern, near, entry):
-                    count = number
-                    if row is None:
-                        continue
-                    total += 1
-                    if matches < MAX_MATCHES and kept < MAX_KEPT:
-                        hit = next(k for k, v in pattern.search(row).groupdict().items() if v)
-                        found.append({"line": number, "text": mask(context or row, pattern), "needle": needles[int(hit[1:])][1],
-                                      "shared": shared})
-                        matches += 1
-                        kept += len(found[-1]["text"])
-                    else:
-                        truncated = True
+                try:
+                    for number, row, context, shared in _rows(stream, pattern, near, entry, limits):
+                        count = number
+                        if row is None:
+                            continue
+                        total += 1
+                        if matches < MAX_MATCHES and kept < MAX_KEPT:
+                            hit = next(k for k, v in pattern.search(row).groupdict().items() if v)
+                            found.append({"line": number, "text": mask(context or row, pattern), "needle": needles[int(hit[1:])][1],
+                                          "shared": shared})
+                            matches += 1
+                            kept += len(found[-1]["text"])
+                        else:
+                            truncated = True
+                except Unreadable as exc:
+                    stopped, entry["note"] = exc, "not read to its end"
                 entry.update(lines=count, matches=total)
                 lines += count
                 if found:
                     stream.seek(0)          # the file itself, so that one of our own exports is known inside any archive
                     entry["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
                     files.setdefault(entry["path"], []).extend(found)       # an archive may hold two files of one name
+                if stopped:
+                    break
         except Unreadable as exc:
             stopped = exc
     bomb = next((e["note"] for e in listing if e["note"] == BOMB), None)
@@ -168,7 +182,7 @@ def _walk(name, source, packed, limits, depth, password) -> Iterator[tuple[str, 
             yield name, None, "damaged archive"
             return
         for info in z.infolist():
-            if info.is_dir():
+            if info.is_dir() and not info.file_size:        # a name that ends in a slash can hold something all the same
                 continue
             path = f"{name}/{info.filename}"
             try:
@@ -224,8 +238,14 @@ def _inner(path, raw, packed, limits, depth, password):
     """A file from inside an archive. Spooled first, because reading an archive needs to seek."""
     with tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024) as spool:
         bounded = Bounded(raw, packed, limits)
-        while chunk := bounded.read(1024 * 1024):
-            spool.write(chunk)
+        try:
+            while chunk := bounded.read(1024 * 1024):
+                spool.write(chunk)
+        except OSError as exc:
+            if exc.errno not in (errno.EFBIG, errno.ENOSPC):
+                raise
+            yield path, None, "too large to be read"        # this one only: the files after it are read
+            return
         spool.seek(0)
         yield from _walk(path, spool, packed, limits, depth + 1, password)
 
@@ -237,20 +257,22 @@ def _is_tar(source) -> bool:
     return magic == b"ustar"
 
 
-def _rows(stream, pattern, near, entry) -> Iterator[tuple[int, str | None, str | None, bool]]:
+def _rows(stream, pattern, near, entry, limits) -> Iterator[tuple[int, str | None, str | None, bool]]:
     """(line number, matching line or None, the entry around it, whether other rows stand on the same line). An entry is lines that read "Label: value" up to the one
     where a label comes back, which is how one victim or one account is written out."""
     head = stream.read(4096)
     stream.seek(0)
-    wide = head[:2] in (b"\xff\xfe", b"\xfe\xff")
-    if b"\x00" in head and not wide:
+    code = wide(head[:4])
+    if b"\x00" in head and not code:
         entry["note"] = "not text, not searched"
         return
     block: list[str] = []
     names: set[str] = set()
     hits: list[tuple[int, str]] = []
     number = 0
-    for number, text, start, goes_on in _pieces(stream, wide):
+    for number, text, start, goes_on in _pieces(stream, code):
+        if not number % 4096:
+            limits.time()
         line = text if goes_on else text.rstrip("\r\n")
         whole = not start and not goes_on
         hit = near(line) and any(True for _ in _matches(line, pattern, start, goes_on))
@@ -306,15 +328,15 @@ def _around(text: str, m: re.Match, before: bool, after: bool) -> tuple[str, int
     return ("…" if cut_before else "") + text[begin:end].strip() + ("…" if cut_after else ""), end
 
 
-def _pieces(stream, wide: bool) -> Iterator[tuple[int, str, int, bool]]:
+def _pieces(stream, code: str | None) -> Iterator[tuple[int, str, int, bool]]:
     """(line number, text, where in its line the text starts, whether the line goes on after it)."""
-    feed = io.TextIOWrapper(stream, "utf-16", errors="replace", newline="\n") if wide else stream
+    feed = io.TextIOWrapper(stream, code, errors="replace", newline="\n") if code else stream
     number, before, start, left = 1, "", 0, b""
     try:
         while True:
             data = feed.readline(PIECE)
             goes_on = len(data) >= PIECE and data[-1:] not in ("\n", b"\n")
-            if not wide:
+            if not code:
                 data = left + data
                 data, left = _whole(data) if goes_on else (data, b"")
                 data = decode(data)
@@ -328,7 +350,7 @@ def _pieces(stream, wide: bool) -> Iterator[tuple[int, str, int, bool]]:
             else:
                 number, before, start = number + 1, "", 0
     finally:
-        if wide:
+        if code:
             feed.detach()
 
 

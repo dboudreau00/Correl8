@@ -99,6 +99,7 @@ def _evidence(conn: Conn, item: dict) -> dict:
 
 
 #: On a link whose page was not fetched. The record of the address is all there is.
+_CUT = "It is longer than is read here, so its end was not searched. The original holds all of it."
 NOT_CAPTURED = "Only the address and the time were recorded. The page itself was not captured."
 
 
@@ -356,7 +357,7 @@ def add_link(conn: Conn, user: User, profile_id, *, url: str, title: str | None 
                     address=None if force else url)
     from correl8 import capture
     # Said on the item and in every register: a sealed address is not a sealed page.
-    _keep_reading(conn, row, _digest(f"{url}\n{note}".strip(), prose=False), None if capture.enabled() else {"note": NOT_CAPTURED, "page_captured": False})
+    _keep_reading(conn, row, _digest(f"{url}\n{note}".strip(), prose=False), {"page_captured": False} | ({} if capture.enabled() else {"note": NOT_CAPTURED}))
     _join_page(conn, user, row["id"])
     if capture.enabled():
         jobs.enqueue(conn, "capture_link", {"item_id": str(row["id"])}, user=user, profile_id=row["profile_id"])
@@ -403,13 +404,17 @@ class Digest:
     simhash: int | None
     key: bytes | None
     found: list
+    notes: tuple = ()           # what was not read or not kept, in words
 
 
 def _digest(text: str, *, prose: bool = True) -> Digest:
+    notes = [_CUT] if len(text) > MAX_TEXT else []
     text = text[:MAX_TEXT]
     # An index entry has a size limit, and nothing that long is an identifier.
-    found = [f for f in identifiers.extract(text) if len(f.norm.encode()) <= 1000]
-    return Digest(text, simhash(text) if prose else None, text_key(text) if prose else None, found)
+    found, more = identifiers.extract_all(text)
+    if more:
+        notes.append(f"It holds more identifiers than are listed here, of this kind: {', '.join(more)}.")
+    return Digest(text, simhash(text) if prose else None, text_key(text) if prose else None, [f for f in found if len(f.norm.encode()) <= 1000], tuple(notes))
 
 
 def _copied_from(conn: Conn, item: dict, found: Digest) -> object | None:
@@ -602,10 +607,17 @@ def _save(conn: Conn, payload: dict, item: dict, result: dict, shown: bytes | No
         more = {"chat": {"kind": result["kind"], "notes": result["notes"]}}
     elif item["kind"] == "IMAGE":
         text = result["ocr"]
-        more = {"image": {k: result[k] for k in ("width", "height", "format", "exif", "ocr_state")}, "dhash": result["dhash"]}
+        more = {"image": {k: result[k] for k in ("width", "height", "format", "exif", "ocr_state")} | {k: result[k] for k in ("frames", "ground", "exif_fields") if k in result},
+                "dhash": result["dhash"]}
+        said = [f"It has {result['frames']:,} frames or pages. Only the first is shown here. The original holds them all."] if result.get("frames", 1) > 1 else []
+        if result.get("exif_fields", 0) > len(result["exif"]):
+            said.append(f"It has {result['exif_fields']:,} fields of metadata. The first {len(result['exif']):,} are shown.")
+        more |= {"note": " ".join(said)} if said else {}
     else:
         text = result["text"]
         note = _OTHER_KIND.get(result.get("looks_like")) or ("" if text.strip() else "No text could be read from it. The file itself is kept.")
+        if result.get("cut") is True:
+            note = f"{note} {_CUT}".strip()
         more = {"format": result["kind"], "looks_like": result.get("looks_like")} | ({"note": note} if note else {})
     found = _digest(text)
     item = _pending(conn, item["id"])
@@ -861,6 +873,7 @@ RESTED_ON = f"""({CITED}
     OR EXISTS (SELECT 1 FROM payment_item x JOIN payment y ON y.id = x.payment_id WHERE x.item_id = i.id AND y.removed_at IS NULL)
     OR EXISTS (SELECT 1 FROM account a WHERE a.item_id = i.id)
     OR EXISTS (SELECT 1 FROM forum_sighting s WHERE s.item_id = i.id AND s.removed_at IS NULL)
+    OR EXISTS (SELECT 1 FROM forum_link s WHERE s.item_id = i.id AND s.removed_at IS NULL)
     OR {_ADDED_FROM} i.id)
     OR EXISTS (SELECT 1 FROM import_batch b WHERE b.item_id = i.id AND b.state = 'REVIEW')
     OR EXISTS (SELECT 1 FROM profile p WHERE p.avatar_item_id = i.id))"""
@@ -1161,7 +1174,8 @@ def edit(conn: Conn, user: User, item_id, fields: dict) -> dict:
             jobs.enqueue(conn, "remove_files", {}, user=user)
     told = changed | {k: v for k, v in columns.items() if k == "retention_until" and v != item[k]}
     ledger.record(conn, user, "ITEM_CHANGED", "item", item["id"], item["profile_id"], fields=sorted(changed),
-                  was=_told(item, told), now=_told(told, told), **({"avatar_cleared": True} if cleared.get("avatar") else {}))
+                  was=_told(item, told), now=_told(told, told),
+                  then={"classification": access.strictest(item["classification"], changed.get("classification") or "CLEAR"), "closed": False}, **({"avatar_cleared": True} if cleared.get("avatar") else {}))
     for m in cleared["matches"]:
         ledger.record(conn, user, "ITEM_PURGED", "item", m["id"], m["profile_id"], reason="The dump it was taken from is read as something else now.")
     if "kind" in changed:
@@ -1216,6 +1230,7 @@ def _need_rereadable(conn: Conn, user: User, item: dict) -> None:
             "speaker": "Somebody has said who “{}” is, or set those words aside. Take that back first.",
             "match": "The match “{}” was judged. Return it to possible first.",
             "cited": "A version or a report cites the match “{}”, so it is kept, and the file is read as the dump it was.",
+            "account": "The identifier “{}” was read from a match in it. Remove the identifier first.",
             "import": "The group map read from it is still under review. Apply or discard it first."}
     rests = all_rows(conn, f"""WITH t AS (SELECT * FROM item WHERE %(item)s IN (id, parent_id))
         SELECT 'claim' AS what, c.label AS name, t.classification <= %(clearance)s::tlp AND {claims.READABLE} AS seen
@@ -1229,8 +1244,12 @@ def _need_rereadable(conn: Conn, user: User, item: dict) -> None:
           FROM t JOIN payment_item pi ON pi.item_id = t.id JOIN payment x ON x.id = pi.payment_id WHERE x.removed_at IS NULL
         UNION SELECT 'forum', a.forum, s.classification <= %(clearance)s::tlp
           FROM t JOIN forum_sighting s ON s.item_id = t.id JOIN forum_account a ON a.id = s.account_id WHERE s.removed_at IS NULL
+        UNION SELECT 'forum', a.forum, t.classification <= %(clearance)s::tlp
+          FROM t JOIN forum_link s ON s.item_id = t.id JOIN forum_account a ON a.id = s.account_id WHERE s.removed_at IS NULL
         UNION SELECT 'speaker', s.speaker, s.profile_id IS NULL OR EXISTS (SELECT 1 FROM profile p WHERE p.id = s.profile_id AND {access.VISIBLE})
           FROM chat_speaker s WHERE s.item_id = %(item)s AND (s.profile_id IS NOT NULL OR s.incidental)
+        UNION SELECT 'account', a.value, t.classification <= %(clearance)s::tlp AND {access.VISIBLE}
+          FROM t JOIN account a ON a.item_id = t.id JOIN profile p ON p.id = a.profile_id WHERE t.id <> %(item)s
         UNION SELECT 'match', t.title, t.classification <= %(clearance)s::tlp
           FROM t WHERE t.id <> %(item)s AND (t.state <> 'POSSIBLE' OR t.classification > %(clearance)s::tlp) AND t.purged_at IS NULL
         UNION SELECT 'cited', i.title, i.classification <= %(clearance)s::tlp
@@ -1319,8 +1338,8 @@ def move(conn: Conn, user: User, item_id, profile_id, reason: str) -> dict:
 
     ids, live = [m["id"] for m in moving], [m for m in moving if not m["purged_at"]]
     conn.execute("""UPDATE item SET profile_id = %(to)s, classification = greatest(classification, %(label)s::tlp), written_by_subject = false
-                     WHERE id = ANY(%(ids)s)""", {"to": to["id"], "label": to["classification"], "ids": ids})
-    conn.execute("""UPDATE item SET state = 'POSSIBLE', relevance = NULL, relevance_reason = '', retention_until = coalesce(retention_until, %s)
+                     WHERE id = ANY(%(ids)s)""", {"to": to["id"], "label": access.strictest(to["classification"], home["classification"]), "ids": ids})
+    conn.execute("""UPDATE item SET state = 'POSSIBLE', relevance = NULL, relevance_reason = '', retention_warned_at = NULL, retention_until = coalesce(retention_until, %s)
                      WHERE id = ANY(%s)""", (_on_the_clock(conn), [m["id"] for m in live]))
     conn.execute("UPDATE import_batch SET profile_id = %s WHERE item_id = ANY(%s)", (to["id"], ids))
     avatar = value(conn, "UPDATE profile SET avatar_item_id = NULL WHERE id = %s AND avatar_item_id = ANY(%s) RETURNING 1", (home["id"], ids))
@@ -1407,7 +1426,9 @@ def _label_what_rests_on(conn: Conn, item_id, label: str) -> None:
                 """UPDATE payment SET classification = %(l)s::tlp WHERE classification < %(l)s::tlp AND id IN (
                           SELECT pi.payment_id FROM payment_item pi JOIN item i ON i.id = pi.item_id WHERE %(id)s IN (i.id, i.parent_id))""",
                 """UPDATE forum_sighting SET classification = %(l)s::tlp WHERE classification < %(l)s::tlp AND item_id IN (
-                          SELECT i.id FROM item i WHERE %(id)s IN (i.id, i.parent_id))"""):
+                          SELECT i.id FROM item i WHERE %(id)s IN (i.id, i.parent_id))""",
+                """UPDATE relationship SET classification = %(l)s::tlp WHERE classification < %(l)s::tlp AND import_id IN (
+                          SELECT b.id FROM import_batch b JOIN item i ON i.id = b.item_id WHERE %(id)s IN (i.id, i.parent_id))"""):
         conn.execute(sql, {"l": label, "id": item_id})
 
 
@@ -1456,7 +1477,7 @@ def trash_days(conn: Conn) -> int:
     return policy.current(conn)["content"]["retention"].get("trash_days", policy.TRASH_DAYS)
 
 
-_HELD_BY = {"report": "{} cites it.",
+_HELD_BY = {"taken": "“{}” was taken from it and is evidence here. Return that to possible first.", "report": "{} cites it.",
             "version": "Version {} of this profile cites it.",
             "claim": "The claim “{}” lists it. Take it off the claim first.",
             "indicator": "The behaviour indicator “{}” quotes it. Remove the indicator first.",
@@ -1489,12 +1510,16 @@ def held(conn: Conn, user: User, item: dict) -> list[dict]:
         UNION SELECT 'hypothesis', h.statement, NOT h.names_person OR 'IDENTITY' = ANY(%(sections)s)
           FROM t JOIN hypothesis_item x ON x.item_id = t.id JOIN hypothesis h ON h.id = x.hypothesis_id WHERE h.removed_at IS NULL
         UNION SELECT 'shared', '', true FROM t WHERE {_ADDED_FROM} t.id)
-        UNION SELECT 'account', a.value, true FROM t JOIN account a ON a.item_id = t.id
+        UNION SELECT 'account', a.value, {access.VISIBLE} FROM t JOIN account a ON a.item_id = t.id JOIN profile p ON p.id = a.profile_id
         UNION SELECT 'payment', coalesce(x.amount::text || ' ' || x.asset, 'an amount not known'), x.classification <= %(clearance)s::tlp
           FROM t JOIN payment_item pi ON pi.item_id = t.id JOIN payment x ON x.id = pi.payment_id WHERE x.removed_at IS NULL
         UNION SELECT 'forum', a.forum, s.classification <= %(clearance)s::tlp
           FROM t JOIN forum_sighting s ON s.item_id = t.id JOIN forum_account a ON a.id = s.account_id WHERE s.removed_at IS NULL
+        UNION SELECT 'forum', a.forum, t.classification <= %(clearance)s::tlp
+          FROM t JOIN forum_link s ON s.item_id = t.id JOIN forum_account a ON a.id = s.account_id WHERE s.removed_at IS NULL
         UNION {_UNDER_REVIEW}
+        UNION SELECT 'taken', m.title, m.classification <= %(clearance)s::tlp FROM item m
+               WHERE m.parent_id = %(item)s AND m.purged_at IS NULL AND m.state IN ('LINKED', 'SEALED')
         UNION SELECT 'avatar', '', true FROM profile p WHERE p.avatar_item_id = %(item)s
         ORDER BY what, name""", reports._params(user) | claims.readable_params(user, item=item["id"]))
     for r in rows:
@@ -1564,7 +1589,7 @@ def trash(conn: Conn, user: User, item_ids: list, reason: str) -> dict:
         ledger.record(conn, user, "ITEM_TRASHED", "item", item["id"], item["profile_id"], reason=reason.strip(),
                       purge_after=item["purge_after"].isoformat())
     _note_refused(conn, user, refused, "delete")
-    return {"trashed": len(going), "refused": refused, "purge_after": after if going else None}
+    return {"trashed": len(going), "refused": refused, "purge_after": min(i["purge_after"] for i, _ in going) if going else None}
 
 
 def _note_refused(conn: Conn, user: User, refused: list[dict], asked: str) -> None:
@@ -1633,6 +1658,11 @@ def _tell(conn: Conn, user_id, profile_id, kind: str, message: str, dedupe: str)
                     ON CONFLICT (user_id, dedupe) WHERE read_at IS NULL DO NOTHING""", (user_id, profile_id, kind, message, f"{kind}:{dedupe}"))
 
 
+def _in_the_trash(since: dt.datetime) -> str:
+    days = (dt.datetime.now(dt.UTC) - since).days
+    return f"{days} {'day' if days == 1 else 'days'} in the trash"
+
+
 def purge_trash(limit: int = 500) -> int:
     """For the daily job. What has been in the trash for its time is purged, a day after the person who deleted it and the
     owner of its profile were told. The alert names nothing: the trash list does, for whoever may open it."""
@@ -1661,7 +1691,7 @@ def purge_trash(limit: int = 500) -> int:
                 alerts.tell_admins(conn, "TRASH_PURGE", f"Item {item_id} stayed in the trash after its date: {exc.message}", item["profile_id"])
                 continue
             by = value(conn, "SELECT name FROM app_user WHERE id = %s", (item["trashed_by"],))
-            _purge(conn, ledger.SYSTEM, item, blobs, reason=item["trash_reason"], cause=f"{trash_days(conn)} days in the trash", deleted_by=by,
+            _purge(conn, ledger.SYSTEM, item, blobs, reason=item["trash_reason"], cause=_in_the_trash(item["trashed_at"]), deleted_by=by,
                    trashed=item["trashed_at"].isoformat())
             done += 1
     store.remove_deleted()
@@ -1836,7 +1866,7 @@ def image(conn: Conn, user: User, item_id) -> bytes:
         data = f.read()
     # Once per person in ten minutes, as opening a profile is: a list draws the same avatar again and again.
     if value(conn, """SELECT 1 FROM ledger WHERE object_id = %s AND action = 'ITEM_IMAGE_SHOWN' AND actor_id = %s
-                         AND at > now() - interval '10 minutes' LIMIT 1""", (item["id"], user.id)) is None:
+                         AND at BETWEEN now() - interval '10 minutes' AND clock_timestamp() LIMIT 1""", (item["id"], user.id)) is None:
         ledger.record(conn, user, "ITEM_IMAGE_SHOWN", "item", item["id"], item["profile_id"])
     return data
 
@@ -1925,7 +1955,7 @@ def detail(conn: Conn, user: User, item_id) -> dict:
                     claims.readable_params(user, item=item["id"]))
     card, found = views.item_cards(conn, [item], user)[0], _found(conn, user, item)
     if item["processing"] != "PENDING" or value(conn, """SELECT 1 FROM ledger WHERE object_id = %s AND action = 'ITEM_OPENED' AND actor_id = %s
-                                                            AND at > now() - interval '15 minutes' LIMIT 1""", (item["id"], user.id)) is None:
+                                                            AND at BETWEEN now() - interval '15 minutes' AND clock_timestamp() LIMIT 1""", (item["id"], user.id)) is None:
         ledger.record(conn, user, "ITEM_OPENED", "item", item["id"], item["profile_id"])
     taken_in = custody.intake(conn, item["id"])
     received_as = taken_in and taken_in["detail"].get("name_received")
@@ -1974,7 +2004,7 @@ def set_speaker(conn: Conn, user: User, item_id, *, key: str, profile_id, incide
         raise not_found("That speaker")
     conn.execute("UPDATE chat_speaker SET profile_id = %s, incidental = %s WHERE item_id = %s AND speaker_key = %s",
                  (profile_id, incidental, item["id"], key))
-    ledger.record(conn, user, "CHAT_SPEAKER_SET", "item", item["id"], item["profile_id"], speaker=key,
+    ledger.record(conn, user, "CHAT_SPEAKER_SET", "item", item["id"], item["profile_id"], speaker=key, was_profile=str(was["profile_id"]) if was["profile_id"] else None,
                   is_profile=str(profile_id) if profile_id else None, incidental=incidental)
     if was["profile_id"] and not was["incidental"] and (incidental or str(was["profile_id"]) != str(profile_id or "")):
         _end_comparisons(conn, user, item["id"], "a speaker it read is no longer taken for this actor", who=was["profile_id"],

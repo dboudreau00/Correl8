@@ -96,14 +96,14 @@ def test_the_ledger_is_for_auditors_and_keeps_its_words_from_the_uncleared(tx):
     assert {r["detail"].get("note") for r in rows} == {"readable words", None}
     assert [r["profile"] for r in rows if not r["detail"]] == [None]
     added = reviewer.get("/ledger", params={"profile_id": str(open_one["id"]), "action": "CLAIM_ADDED"}).json()["rows"]
-    assert added[0]["object_id"] == str(claim["id"]) and added[0]["detail"] == {} and added[0]["label"]
+    assert added[0]["object_id"] is None and str(claim["id"]) not in str(added) and added[0]["detail"] == {} and added[0]["label"]
     error(reviewer.get("/ledger", params={"profile_id": str(closed["id"])}), 404, "not_found")
     assert reviewer.get("/ledger", params={"to": "2000-01-01"}).json()["total"] == 0
     assert reviewer.get("/ledger", params={"from": "2000-01-01", "actor": analyst.user.name[-6:]}).json()["total"] >= 2
     error(reviewer.get("/ledger", params={"from": "yesterday"}), 400, "invalid")
     verdict = reviewer.post("/ledger/verify").json()
     assert verdict["intact"] and verdict["rows"] > 0
-    assert set(verdict) == {"rows", "anchors", "intact", "problems", "checked_at", "unanchored", "unanchored_since", "restored"}
+    assert set(verdict) == {"rows", "anchors", "intact", "problems", "checked_at", "unanchored", "unanchored_since", "restored", "clock"}
     assert reviewer.get("/ledger", params={"action": "LEDGER_VERIFIED"}).json()["total"] >= 1
 
 

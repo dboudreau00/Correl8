@@ -179,7 +179,7 @@ def test_names_and_identifiers(tx):
     claim = graded(tx, pid, b.user, *sources, section="IDENTITY", label="Real name")
     with tx() as conn:
         for statement in ("One person runs both accounts.", "Two people share them."):
-            conn.execute("INSERT INTO hypothesis (profile_id, statement, created_by) VALUES (%s, %s, %s)", (pid, statement, b.user.id))
+            make.hypothesis(conn, {"id": pid}, b.user, statement)
         claims.second_review(conn, make.user(conn, "REVIEWER"), claim["id"])
         assert make.grade(conn, b.user, claim, "HIGH")["confidence"] == "HIGH"
     assert b.delete(f"/accounts/{a['id']}").status_code == 204

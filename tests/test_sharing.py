@@ -490,12 +490,15 @@ def test_what_began_with_one_firm_is_one_source_whoever_passed_it_on(three):
         ash = value(conn, "SELECT encode(sha256(public_key), 'hex') FROM partner WHERE name LIKE 'Ash%%'")
         assert sharing._source(conn, (ash,)) == value(conn, "SELECT i.origin_group FROM share_receipt r JOIN item i ON i.id = r.item_id")
     # Told a second time, by Birch, it is the same source and not a second one.
+    _decide(c, t_bc, "take", {"keys": [key]}, ask="ask")
+    groups = c.rows("SELECT i.origin_group, r.origin FROM share_receipt r JOIN item i ON i.id = r.item_id")
+    assert len({g["origin_group"] for g in groups}) == 1 and all(g["origin"] == [ash] for g in groups)
+    # Put to somebody else it is the word of Birch alone: Ash said nothing of that one.
     other = firms.profile(c, "four_name__", classification="GREEN")
     with c.tx() as conn:
         conn.execute("UPDATE share_thread SET profile_id = %s WHERE id = %s", (other, t_bc))
-    _decide(c, t_bc, "take", {"keys": [key]})
-    groups = c.rows("SELECT i.origin_group, r.origin FROM share_receipt r JOIN item i ON i.id = r.item_id")
-    assert len(groups) == 2 and len({g["origin_group"] for g in groups}) == 1 and all(g["origin"] == [ash] for g in groups)
+    [row] = [r for r in c.good("GET", f"/sharing/{t_bc}")["rows"] if r["key"] == key]
+    assert [x["entry"]["origin"] for x in row["cells"] if x["entry"]] == [["Birch Research"]]
     # And it does not go back to A, which said it first.
     said = error(b.ask("POST", f"/sharing/{t_ab}/offer", json={"add": [key]}), 409)
     assert "came from this firm" in str(said["reasons"])

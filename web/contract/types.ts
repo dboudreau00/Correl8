@@ -145,13 +145,17 @@ export interface ForumSighting {
 }
 /** What differs between two sightings, and why somebody holds that it is still one account. */
 export interface ForumChange {
-  before: string; after: string; from: string; to: string; what: { name: string; was: string; now: string }[];
-  link: { id: string; basis: string[]; confidence: Confidence; reason: string; by: PersonRef; at: string } | null;
+  before: string; after: string; from: string; to: string; ordered: boolean;       // ordered: it is known which of the two came first
+  what: { name: string; was: string; now: string }[];
+  /** Why it is the same account, for these fields and no others. `given` is the grade its author gave, and `confidence` what it counts as: LOW without accepted evidence. */
+  link: { id: string; basis: string[]; confidence: Confidence; given: Confidence; reason: string; by: PersonRef; at: string;
+    item: { id: string; title: string; kind: ItemKind; state: ItemState } | null } | null;
 }
 /** One account on one forum, as far as a person here thinks that it is one. None of it says by itself whose it is. */
 export interface ForumAccount {
   id: string; forum: string; note: string; created_at: string;
   sightings: ForumSighting[]; changes: ForumChange[];       // newest first
+  earlier: number;                    // sightings there are beyond the newest 2,000
   doubts: string[];                   // its weak points, in words. A report prints them too
   remarks: { id: string; reason: string; classification: Tlp; by: PersonRef; at: string }[];       // what is known of this forum's staff
   possible: { profile: ProfileRef; what: string[]; seen_at: string }[];       // seen on the same forum with the same ID or name. A possible, and no more
@@ -529,6 +533,8 @@ export interface Partner {
   fingerprint: string | null;             // of the key their statements are signed with. WAITING: compare it with them, then confirm
   offered_fingerprint: string | null;     // they sign with a new key. Nothing is accepted until somebody has compared and confirmed it
   token_hint: string | null; threads: number;
+  mark: string;                           // of what this shows. Sent back with a change, which is refused if somebody changed it since
+  follows: string | null;                 // the connection that ended and was the same firm, as an administrator said
 }
 export interface Partners { self: PartnerSelf; partners: Partner[] }
 /** Shown once. The two go to the other firm by two different ways. */
@@ -612,7 +618,7 @@ export interface LedgerRow {
   session: string | null;             // the sign-in session that wrote it, for administrators and reviewers
 }
 /** `unanchored` rows lie after the newest copy in locked storage: cut or rewritten, they would pass the check. */
-export interface LedgerVerdict { rows: number; anchors: number; intact: boolean; problems: string[]; checked_at: string; unanchored: number; unanchored_since: string | null; restored: string[] }
+export interface LedgerVerdict { rows: number; anchors: number; intact: boolean; problems: string[]; checked_at: string; unanchored: number; unanchored_since: string | null; restored: string[]; /** That the server's clock was set back, in words, or "". */ clock: string }
 /** GET /ledger/state. `intact` is what the last check said, null when there was none. */
 export interface LedgerState { rows: number; unanchored: number; unanchored_since: string | null; anchor: number | null; anchored_at: string | null; checked_at: string | null; intact: boolean | null }
 /** A ledger export that was made. The file is not kept: compare the one somebody holds by its SHA-256. */

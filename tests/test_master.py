@@ -122,9 +122,10 @@ def test_a_second_administrator_cannot_demote_switch_off_or_reset_the_master_or_
     assert {(r["detail"]["route"], r["detail"]["asked_for"]) for r in refused} >= {("/users/{id}", str(chief.user.id)), ("/users/{id}/reset", str(chief.user.id))}, \
         "each try is in the log"
 
-    # Another administrator may raise a colleague, and everybody hears of it.
-    assert second.patch(f"/users/{third.user.id}", json={"clearance": "RED"}).json()["clearance"] == "RED"
-    assert any(third.user.name in m and "clearance TLP:AMBER to TLP:RED" in m for m in alerts_for(tx, chief.user, "ADMIN_CHANGED"))
+    # Nobody hands out more than they hold, or a second account would get round that. The master can, and everybody hears of it.
+    assert "than you hold" in error(second.patch(f"/users/{third.user.id}", json={"clearance": "RED"}), 403)["message"]
+    assert chief.patch(f"/users/{third.user.id}", json={"clearance": "RED"}).json()["clearance"] == "RED"
+    assert any(third.user.name in m and "clearance TLP:AMBER to TLP:RED" in m for m in alerts_for(tx, second.user, "ADMIN_CHANGED"))
     # The master can do all of it, and cannot stop being an administrator from the portal.
     assert "correl8 master" in error(chief.patch(f"/users/{chief.user.id}", json={"role": "ANALYST"}), 409)["message"]
     assert chief.patch(f"/users/{third.user.id}", json={"role": "ANALYST", "is_active": False}).json()["role"] == "ANALYST"

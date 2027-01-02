@@ -7,18 +7,17 @@ was seen with is a possible, and no alert, no tie and no grade comes of it.
 from __future__ import annotations
 
 import datetime as dt
-import re
 import unicodedata
 from urllib.parse import urlsplit
 
 from correl8 import access, claims, ledger, views
 from correl8 import identifiers as ids
 from correl8.accounts import TLP, User
-from correl8.db import Conn, all_rows, one, value
+from correl8.db import Conn, Jsonb, all_rows, one, value
 from correl8.errors import Refused, conflict, invalid, not_found
 from correl8.vocab import LABELS
 
-MOST = 2000
+MOST = 2000          # sightings of one account on a page or in a version, the newest. How many more there are is said
 #: Reasons that a changed account is still the same one. Nobody who runs the forum can make these up; the rest they can.
 OUTSIDE = ("SIGNED_KEY", "WALLET", "CONTACT", "PROVIDER", "SEIZED")
 INSIDE = ("CAPTURES", "JOINED", "POSTS", "KEY_SHOWN", "STYLE", "STAFF")
@@ -32,22 +31,13 @@ COUNTS = """EXISTS (SELECT 1 FROM item ci WHERE ci.id = s.item_id AND ci.profile
 _ROW = f"""SELECT s.*, {COUNTS} AS counts, x.profile_id, x.forum, x.forum_norm, u.name AS created_by_name, i.title AS item_title, i.kind AS item_kind,
                   i.state AS item_state, i.classification AS item_label
              FROM forum_sighting s JOIN forum_account x ON x.id = s.account_id JOIN profile p ON p.id = x.profile_id
-             JOIN app_user u ON u.id = s.created_by LEFT JOIN item i ON i.id = s.item_id"""
+             JOIN app_user u ON u.id = s.created_by LEFT JOIN item i ON i.id = s.item_id AND i.profile_id = x.profile_id"""
 FACTS = ("seen_at", "precision", "uid", "uid_norm", "handle", "handle_norm", "url", "status", "rank", "posts", "joined_on", "key_fpr", "note")
 
 
 # -- as compared ------------------------------------------------------------------------------------------------
 
-def key(name: str) -> str:
-    """A forum's name as compared: case, width and spacing folded. An address is its host."""
-    text = unicodedata.normalize("NFKC", name or "").strip()
-    if "://" in text or re.fullmatch(r"[\w-]+(\.[\w-]+)+(/\S*)?", text):
-        try:
-            host = urlsplit(text if "://" in text else "//" + text).hostname or text
-        except ValueError:
-            host = text
-        text = host.removeprefix("www.")
-    return " ".join(text.split()).lower()
+key = ids.forum_key
 
 
 def user_id(text: str) -> str:
@@ -59,44 +49,73 @@ def user_id(text: str) -> str:
 def _sighting(r: dict) -> dict:
     return {**{k: r[k] for k in ("id", "seen_at", "precision", "uid", "handle", "url", "status", "rank", "posts", "joined_on", "key_fpr", "note", "classification",
                                  "counts", "created_at")},
-            "item": r["item_id"] and {"id": r["item_id"], "title": r["item_title"], "kind": r["item_kind"], "state": r["item_state"]},
+            "item": r["item_title"] is not None and {"id": r["item_id"], "title": r["item_title"], "kind": r["item_kind"], "state": r["item_state"]} or None,
             "created_by": views.person(r["created_by"], r["created_by_name"])}
 
 
 def changes(rows: list[dict], links: list[dict]) -> list[dict]:
-    """What differs from one sighting to the next, oldest first, each with the reason somebody gave, if any. What a page did not show is not a change."""
+    """What differs from one sighting to the next, oldest first, each with the row of `links` that gives a reason, if any. What a page did not show is not
+    a change. A reason covers what its author was shown and nothing else: the same field, from the same value to the same one, between its two sightings.
+    So one that is taken back, or turns up late, neither widens a reason nor loses it."""
     out, last = [], {}
-    by = {(str(x["before_id"]), str(x["after_id"])): x for x in links}
-    for r in rows:
+    place = {str(r["id"]): n for n, r in enumerate(rows)}
+    spans = [(place[str(x["before_id"])], place[str(x["after_id"])], x) for x in links if str(x["before_id"]) in place and str(x["after_id"]) in place]
+    for n, r in enumerate(rows):
         told: dict = {}
         for k, name in _TELLING:
             if r[k] and k in last and _same(k, last[k][k]) != _same(k, r[k]):
-                told.setdefault(last[k]["id"], (last[k], []))[1].append({"name": name, "was": str(last[k][k]), "now": str(r[k])})
-        for before, what in told.values():
-            link = by.get((str(before["id"]), str(r["id"])))
-            out.append({"before": before["id"], "after": r["id"], "from": before["seen_at"], "to": r["seen_at"], "what": what,
-                        "link": link and {"id": link["id"], "basis": link["basis"], "confidence": link["confidence"], "reason": link["reason"],
-                                          "by": views.person(link["created_by"], link["created_by_name"]), "at": link["created_at"]}})
+                was = last[k]
+                why = next((x for a, b, x in spans if a <= place[str(was["id"])] and n <= b and any(
+                    w["name"] == name and _same(k, w["was"]) == _same(k, was[k]) and _same(k, w["now"]) == _same(k, r[k]) for w in x["what"])), None)
+                told.setdefault((was["id"], why and why["id"]), (was, why, []))[2].append({"name": name, "was": str(was[k]), "now": str(r[k])})
+        for was, why, what in told.values():
+            out.append({"before": was["id"], "after": r["id"], "from": was["seen_at"], "to": r["seen_at"], "ordered": _ordered(was, r), "what": what, "link": why})
         last |= {k: r for k, _ in _TELLING if r[k]}
     return out
+
+
+def _ordered(a: dict, b: dict) -> bool:
+    """Whether it is known which of two sightings came first. Of two on one day it is only when both have a time."""
+    return str(a["seen_at"])[:10] != str(b["seen_at"])[:10] or a["precision"] == b["precision"] == "TIME" and a["seen_at"] != b["seen_at"]
 
 
 def _same(k: str, v) -> str:
     return user_id(v) if k == "uid" else ids.handle(v) if k == "handle" else str(v)
 
 
+def _firm(c: dict) -> bool:
+    """Whether somebody outside the forum vouches for this change, on evidence."""
+    return bool(c["link"]) and c["link"]["confidence"] != "LOW" and bool(set(c["link"]["basis"]) & set(OUTSIDE))
+
+
 def doubts(rows: list[dict], moved: list[dict], remarks: int) -> list[str]:
     """What the other side would say, in words, so that nobody hears it there first."""
     out = []
-    bare = [c for c in moved if c["link"] is None and any(w["name"] in ("user ID", "name") for w in c["what"])]
-    if bare:
-        out.append("The user ID or name changed, and nothing on record says why this is still the same account.")
-    if any(any(w["name"] == "PGP key" for w in c["what"]) and not (c["link"] and set(c["link"]["basis"]) & set(OUTSIDE)) for c in moved):
+    if bare := [name for _, name in _TELLING if name != "PGP key" and any(c["link"] is None and any(w["name"] == name for w in c["what"]) for c in moved)]:
+        out.append(f"The {' and the '.join([', the '.join(bare[:-1]), bare[-1]] if bare[1:] else bare)} changed, and nothing on record says why this is still the same account.")
+    if any(any(w["name"] == "PGP key" for w in c["what"]) and not _firm(c) for c in moved):
         out.append("The PGP key changed. The account may have been sold or taken over.")
+    if not all(c["ordered"] for c in moved):
+        out.append("What was seen on one day differs, and the order is not known.")
     if remarks:
         out.append("Staff of this forum are on record for changing or selling accounts.")
-    if not any(c["link"] and set(c["link"]["basis"]) & set(OUTSIDE) for c in moved) and rows:
+    if rows and not (moved and all(map(_firm, moved))):
         out.append("All of this is what the forum showed, and whoever runs it can change it.")
+    return out
+
+
+def _links(conn: Conn, account_ids: list, top: str) -> dict:
+    """{account: reasons}, the newest first. One that rests on evidence above `top` is absent. Without accepted evidence on the account's own page a reason
+    carries a low grade, whatever its author gave it: nothing is rewritten for that, and it counts again when the evidence does."""
+    out: dict = {}
+    for r in all_rows(conn, """SELECT k.*, u.name AS created_by_name, i.title AS item_title, i.kind AS item_kind, i.state AS item_state,
+                                      greatest(b.classification, a.classification, i.classification) AS label,
+                                      coalesce(i.state IN ('LINKED', 'SEALED') AND i.origin <> 'CORREL8_EXPORT' AND i.profile_id = x.profile_id, false) AS held
+                                 FROM forum_link k JOIN app_user u ON u.id = k.created_by JOIN forum_account x ON x.id = k.account_id
+                                 JOIN forum_sighting b ON b.id = k.before_id JOIN forum_sighting a ON a.id = k.after_id LEFT JOIN item i ON i.id = k.item_id
+                                WHERE k.account_id = ANY(%s) AND k.removed_at IS NULL AND (i.id IS NULL OR i.classification <= %s::tlp)
+                                ORDER BY k.created_at DESC, k.id""", (account_ids, top)):
+        out.setdefault(r["account_id"], []).append(r | {"given": r["confidence"], "confidence": r["confidence"] if r["held"] else "LOW"})
     return out
 
 
@@ -124,28 +143,46 @@ def _elsewhere(conn: Conn, user: User, account_ids: list) -> dict:
                                  GROUP BY 1, p.id ORDER BY p.display_name, p.id LIMIT 500""", access.params(user, ids=account_ids)) if account_ids else []:
         what = [w for w, hit in (("user ID", r["by_id"]), ("name", r["by_name"])) if hit]
         out.setdefault(r["mine"], []).append({"profile": views.profile_ref(r), "what": what, "seen_at": r["seen_at"]})
+    # And those that have the ID as an identifier with this forum, which is compared alike.
+    for r in all_rows(conn, f"""SELECT m.account_id AS mine, p.id, p.kind, p.display_name, p.classification, max(coalesce(a.last_seen::timestamptz, a.created_at)) AS seen_at
+                                  FROM forum_sighting m JOIN forum_account x ON x.id = m.account_id
+                                  JOIN account a ON a.type = 'FORUM_UID' AND a.norm = x.forum_norm || ' ' || m.uid_norm AND a.held_by = 'ACTOR' AND a.profile_id <> x.profile_id
+                                  JOIN profile p ON p.id = a.profile_id LEFT JOIN item i ON i.id = a.item_id
+                                 WHERE m.account_id = ANY(%(ids)s) AND m.uid_norm <> '' AND m.removed_at IS NULL AND m.classification <= %(clearance)s::tlp
+                                   AND (i.id IS NULL OR i.classification <= %(clearance)s::tlp) AND p.merged_into_id IS NULL AND {access.VISIBLE}
+                                 GROUP BY 1, p.id ORDER BY p.display_name, p.id LIMIT 500""", access.params(user, ids=account_ids)) if account_ids else []:
+        known = out.setdefault(r["mine"], [])
+        if not any(str(o["profile"]["id"]) == str(r["id"]) and "user ID" in o["what"] for o in known):
+            known.append({"profile": views.profile_ref(r), "what": ["user ID"], "seen_at": r["seen_at"]})
     return out
 
 
 def _accounts(conn: Conn, user: User, where: str, **more) -> list[dict]:
     """ForumAccount[]. One whose sightings are all closed to this reader is absent: nothing says that it is there."""
-    rows = all_rows(conn, f"{_ROW} WHERE {where} AND {SEEN} ORDER BY s.seen_at, s.created_at, s.id LIMIT {MOST}", access.params(user, **more))
+    rows = all_rows(conn, f"""SELECT * FROM ({_ROW.replace("SELECT s.*,", "SELECT s.*, row_number() OVER w AS nth, count(*) OVER (PARTITION BY x.id) AS of_all,", 1)}
+                               WHERE {where} AND {SEEN} WINDOW w AS (PARTITION BY x.id ORDER BY s.seen_at DESC, s.created_at DESC, s.id DESC)) y
+                               WHERE nth <= {MOST} ORDER BY seen_at, created_at, id""", access.params(user, **more))
     by: dict = {}
     for r in rows:
         by.setdefault(r["account_id"], []).append(r)
     heads = {r["id"]: r for r in all_rows(conn, "SELECT * FROM forum_account WHERE id = ANY(%s)", (list(by),))}
-    links: dict = {}
-    for r in all_rows(conn, """SELECT k.*, u.name AS created_by_name FROM forum_link k JOIN app_user u ON u.id = k.created_by
-                                WHERE k.account_id = ANY(%s) AND k.removed_at IS NULL""", (list(by),)):
-        links.setdefault(r["account_id"], []).append(r)
+    # A note on the account was written with its first sighting, and is as closed as that.
+    noted = {r["account_id"] for r in all_rows(conn, """SELECT DISTINCT ON (account_id) account_id, classification <= %s::tlp AS open FROM forum_sighting
+                                                         WHERE account_id = ANY(%s) ORDER BY account_id, created_at, id""", (user.clearance, list(by))) if r["open"]}
+    links = _links(conn, list(by), user.clearance)
     remarks, others = _remarks(conn, user, {h["forum_norm"] for h in heads.values()}), _elsewhere(conn, user, list(by))
     out = []
     for id_, seen in by.items():
         h, said = heads[id_], remarks.get(heads[id_]["forum_norm"], [])
-        moved = changes(seen, links.get(id_, []))
-        out.append({"id": id_, "forum": h["forum"], "note": h["note"], "created_at": h["created_at"], "sightings": [_sighting(r) for r in reversed(seen)], "changes": moved[::-1],
+        moved = [c | {"link": _reason(c["link"])} for c in changes(seen, links.get(id_, []))]
+        out.append({"id": id_, "forum": h["forum"], "note": h["note"] if id_ in noted else "", "earlier": seen[0]["of_all"] - len(seen), "created_at": h["created_at"], "sightings": [_sighting(r) for r in reversed(seen)], "changes": moved[::-1],
                     "doubts": doubts(seen, moved, len(said)), "remarks": said, "possible": others.get(id_, [])})
     return sorted(out, key=lambda a: (a["forum"].lower(), a["created_at"]))
+
+
+def _reason(x: dict | None) -> dict | None:
+    return x and {**{k: x[k] for k in ("id", "basis", "confidence", "given", "reason")}, "by": views.person(x["created_by"], x["created_by_name"]), "at": x["created_at"],
+                  "item": {"id": x["item_id"], "title": x["item_title"], "kind": x["item_kind"], "state": x["item_state"]} if x["item_id"] else None}
 
 
 def for_profile(conn: Conn, user: User, profile_id) -> list[dict]:
@@ -181,7 +218,7 @@ def _when(at: dt.datetime, precision: str) -> dt.datetime:
 def _facts(given: dict) -> dict:
     out = {k: " ".join((given.get(k) or "").split())[:n] for k, n in (("uid", 200), ("handle", 200), ("rank", 200))}
     out |= {"uid_norm": user_id(out["uid"]), "handle_norm": ids.handle(out["handle"]), "url": (given.get("url") or "").strip(), "note": (given.get("note") or "").strip(),
-            "status": given.get("status") or "ACTIVE", "posts": given.get("posts"), "joined_on": given.get("joined_on"), "precision": given.get("precision") or "DAY"}
+            "status": given.get("status") or "UNKNOWN", "posts": given.get("posts"), "joined_on": given.get("joined_on"), "precision": given.get("precision") or "DAY"}
     if out["handle"] and not out["handle_norm"]:
         raise invalid("That name holds nothing that can be compared.")
     if not (out["uid"] or out["handle"] or out["url"]):
@@ -288,7 +325,8 @@ def see(conn: Conn, user: User, account_id, *, item_id=None, classification: str
     account, home = _open(conn, user, account_id)
     _write(conn, user, home, account, given, item_id, classification)
     conn.execute("UPDATE forum_account SET updated_at = now() WHERE id = %s", (account["id"],))
-    claims.supersede(conn, user, other_ids=[account["id"]], why="a forum account was seen again")
+    if value(conn, "SELECT state IN ('LINKED', 'SEALED') FROM item WHERE id = %s", (item_id,)):      # otherwise it counts for nothing yet
+        claims.supersede(conn, user, other_ids=[account["id"]], why="a forum account was seen again")
     access.touched(conn, home["id"])
     return _one(conn, user, account["id"])
 
@@ -316,8 +354,9 @@ def take_back(conn: Conn, user: User, sighting_id, reason: str) -> dict | None:
         return None
 
 
-def link(conn: Conn, user: User, account_id, *, before, after, basis: list[str], confidence: str, reason: str) -> dict:
-    """Why it is the same account after a change. Only what the forum cannot forge carries more than a low grade: the database holds that too."""
+def link(conn: Conn, user: User, account_id, *, before, after, basis: list[str], confidence: str, reason: str, item_id=None, what: list[str] | None = None) -> dict:
+    """Why it is the same account after a change. Only what the forum cannot forge, shown by accepted evidence, carries more than a low grade: the database
+    holds that too. `what` names the fields that are meant, where some of a change have a reason already."""
     account, home = _open(conn, user, account_id)
     basis = list(dict.fromkeys(basis))
     if not basis or set(basis) - set(OUTSIDE) - set(INSIDE):
@@ -327,13 +366,21 @@ def link(conn: Conn, user: User, account_id, *, before, after, basis: list[str],
     if confidence != "LOW" and not set(basis) & set(OUTSIDE):
         raise conflict("Whoever runs the forum could have made all of that, so it carries a low grade at most.",
                        [f"{LABELS['forum_basis'][b]} would carry more." for b in OUTSIDE])
-    shown = {(str(c["before"]), str(c["after"])) for c in _one(conn, user, account["id"])["changes"]}
-    if (str(before), str(after)) not in shown:
+    _evidence(conn, user, home, item_id)
+    if confidence != "LOW" and value(conn, "SELECT state IN ('LINKED', 'SEALED') FROM item WHERE id = %s", (item_id,)) is not True:
+        raise conflict("Above low, it has to rest on accepted evidence. Choose the item that shows it, or keep the grade low.")
+    shown = [c for c in _one(conn, user, account["id"])["changes"] if (str(c["before"]), str(c["after"])) == (str(before), str(after))
+             and (what is None or {w["name"] for w in c["what"]} == set(what))]
+    if not shown:
         raise conflict("Nothing changed between those two sightings now. Look at the account again.")
-    conn.execute("UPDATE forum_link SET removed_at = now() WHERE before_id = %s AND after_id = %s AND removed_at IS NULL", (before, after))
-    row = one(conn, "INSERT INTO forum_link (account_id, before_id, after_id, basis, confidence, reason, created_by) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
-              (account["id"], before, after, basis, confidence, reason.strip()[:4000], user.id))
-    ledger.record(conn, user, "FORUM_LINKED", "forum_link", row["id"], home["id"], forum=account["forum"], basis=basis, confidence=confidence, reason=reason.strip()[:2000])
+    meant = min(shown, key=lambda c: c["link"] is not None)
+    if meant["link"]:
+        conn.execute("UPDATE forum_link SET removed_at = now() WHERE id = %s AND removed_at IS NULL", (meant["link"]["id"],))
+    row = one(conn, """INSERT INTO forum_link (account_id, before_id, after_id, what, item_id, basis, confidence, reason, created_by)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+              (account["id"], before, after, Jsonb(meant["what"]), item_id, basis, confidence, reason.strip()[:4000], user.id))
+    ledger.record(conn, user, "FORUM_LINKED", "forum_link", row["id"], home["id"], forum=account["forum"], what=[w["name"] for w in meant["what"]], basis=basis,
+                  confidence=confidence, reason=reason.strip()[:2000], **({"item": str(item_id)} if item_id else {}))
     claims.supersede(conn, user, other_ids=[account["id"]], why="why a forum account is the same one was said anew")
     access.touched(conn, home["id"])
     return _one(conn, user, account["id"])
@@ -341,7 +388,8 @@ def link(conn: Conn, user: User, account_id, *, before, after, basis: list[str],
 
 def unlink(conn: Conn, user: User, link_id) -> dict:
     account_id = value(conn, "SELECT account_id FROM forum_link WHERE id = %s AND removed_at IS NULL", (link_id,))
-    if account_id is None:
+    seen = _accounts(conn, user, "x.id = %(id)s", id=account_id) if account_id else []
+    if not any(c["link"] and str(c["link"]["id"]) == str(link_id) for a in seen for c in a["changes"]):
         raise not_found("That reason")
     account, home = _open(conn, user, account_id)
     conn.execute("UPDATE forum_link SET removed_at = now() WHERE id = %s AND removed_at IS NULL", (link_id,))
@@ -353,6 +401,9 @@ def unlink(conn: Conn, user: User, link_id) -> dict:
 
 def remark(conn: Conn, user: User, account_id, reason: str, classification: str | None = None) -> dict:
     """That a forum's staff change or sell accounts. Everybody cleared for the label reads it beside every account on that forum."""
+    _one(conn, user, account_id)
+    beside = _beside(conn, value(conn, "SELECT forum_norm FROM forum_account WHERE id = %s", (account_id,)))
+    claims.lock_reach(conn, other_ids=[account_id, *beside])          # every finished version that will have to say it, before any page is held
     account, home = _open(conn, user, account_id)
     if not reason.strip():
         raise invalid("Say what is known, and from where.")
@@ -363,7 +414,14 @@ def remark(conn: Conn, user: User, account_id, reason: str, classification: str 
     id_ = value(conn, "INSERT INTO forum_remark (forum, forum_norm, reason, classification, created_by) VALUES (%s, %s, %s, %s, %s) RETURNING id",
                 (account["forum"], account["forum_norm"], reason.strip()[:4000], label, user.id))
     ledger.record(conn, user, "FORUM_REMARKED", "forum_remark", id_, home["id"], forum=account["forum"], reason=reason.strip()[:2000])
+    claims.supersede(conn, user, other_ids=_beside(conn, account["forum_norm"], label), why="something was noted of a forum's staff")
     return _one(conn, user, account["id"])
+
+
+def _beside(conn: Conn, norm: str, label: str = "CLEAR") -> list:
+    """Accounts on this forum whose reports say what is known of its staff under that label."""
+    return [r["id"] for r in all_rows(conn, """SELECT x.id FROM forum_account x JOIN profile p ON p.id = x.profile_id
+                                                WHERE x.forum_norm = %s AND x.removed_at IS NULL AND p.classification >= %s::tlp""", (norm, label))]
 
 
 def unremark(conn: Conn, user: User, remark_id) -> None:
@@ -376,15 +434,25 @@ def unremark(conn: Conn, user: User, remark_id) -> None:
         raise Refused(403, "Only the person who made that remark, or an administrator, can take it back.")
     conn.execute("UPDATE forum_remark SET removed_at = now(), removed_by = %s WHERE id = %s", (user.id, row["id"]))
     ledger.record(conn, user, "FORUM_UNREMARKED", "forum_remark", row["id"], forum=row["forum"])
+    beside = _beside(conn, row["forum_norm"], row["classification"])
+    claims.lock_reach(conn, other_ids=beside)
+    claims.supersede(conn, user, other_ids=beside, why="a note on a forum's staff was taken back")
 
 
 # -- when what it rests on goes ---------------------------------------------------------------------------------
 
 def unsupported(conn: Conn, item_ids) -> list:
-    """Accounts with a sighting on these items that no longer counts."""
-    return [r["id"] for r in all_rows(conn, f"""SELECT DISTINCT x.id FROM forum_sighting s JOIN forum_account x ON x.id = s.account_id
-                                                  WHERE x.removed_at IS NULL AND s.removed_at IS NULL AND s.item_id = ANY(%s::uuid[]) AND NOT {COUNTS}""",
-                                      ([str(i) for i in item_ids],))]
+    """Accounts with a sighting on these items that no longer counts, or a reason that rests on one."""
+    these = [str(i) for i in item_ids]
+    return [r["id"] for r in all_rows(conn, f"""SELECT x.id FROM forum_sighting s JOIN forum_account x ON x.id = s.account_id
+                                                  WHERE x.removed_at IS NULL AND s.removed_at IS NULL AND s.item_id = ANY(%s::uuid[]) AND NOT {COUNTS}
+                                                 UNION SELECT k.account_id FROM forum_link k WHERE k.removed_at IS NULL AND k.item_id = ANY(%s::uuid[])""", (these, these))]
+
+
+def supported(conn: Conn, item_id) -> list:
+    """Accounts that read otherwise now that this item is accepted."""
+    return [r["account_id"] for r in all_rows(conn, """SELECT account_id FROM forum_sighting WHERE item_id = %(i)s AND removed_at IS NULL
+                                                        UNION SELECT account_id FROM forum_link WHERE item_id = %(i)s AND removed_at IS NULL""", {"i": item_id})]
 
 
 def follow(conn: Conn, actor, source, new, item_ids, why: str) -> None:
@@ -396,7 +464,10 @@ def follow(conn: Conn, actor, source, new, item_ids, why: str) -> None:
                       {"new": new, "source": source, "items": [str(i) for i in item_ids]}):
         for page in (source, new):
             ledger.record(conn, actor, "FORUM_ACCOUNT_MOVED", "forum_account", r["id"], page, forum=r["forum"], reason=why)
-    let_go(conn, actor, item_ids, why)
+    # And what was seen since in an item of the page it has left now.
+    parted = all_rows(conn, """SELECT s.item_id FROM forum_sighting s JOIN forum_account x ON x.id = s.account_id JOIN item i ON i.id = s.item_id
+                                WHERE x.profile_id IN (%s, %s) AND i.profile_id <> x.profile_id AND s.removed_at IS NULL""", (source, new))
+    let_go(conn, actor, [*item_ids, *(r["item_id"] for r in parted)], why)
 
 
 def let_go(conn: Conn, actor, item_ids, why: str) -> None:
@@ -411,38 +482,42 @@ def let_go(conn: Conn, actor, item_ids, why: str) -> None:
 
 def frozen(conn: Conn, page: dict, top: str) -> tuple[list[dict], set]:
     """(accounts, ids of the items they rest on) for a version: what was seen on accepted evidence, and what changed between those sightings."""
-    rows = all_rows(conn, f"""SELECT s.*, greatest(s.classification, i.classification, %(c)s::tlp) AS label, x.forum, x.forum_norm FROM forum_sighting s
+    rows = all_rows(conn, f"""SELECT * FROM (SELECT s.*, greatest(s.classification, i.classification, %(c)s::tlp) AS label, x.forum, x.forum_norm, x.created_at AS begun,
+                                                    row_number() OVER (PARTITION BY x.id ORDER BY s.seen_at DESC, s.created_at DESC, s.id DESC) AS nth,
+                                                    count(*) OVER (PARTITION BY x.id) AS of_all FROM forum_sighting s
                                 JOIN forum_account x ON x.id = s.account_id JOIN item i ON i.id = s.item_id
                                WHERE x.profile_id = %(id)s AND x.removed_at IS NULL AND s.removed_at IS NULL AND {COUNTS}
-                                 AND greatest(s.classification, i.classification, %(c)s::tlp) <= %(top)s::tlp
-                               ORDER BY lower(x.forum), x.created_at, x.id, s.seen_at, s.created_at, s.id LIMIT {MOST}""",
+                                 AND greatest(s.classification, i.classification, %(c)s::tlp) <= %(top)s::tlp) y
+                               WHERE nth <= {MOST} ORDER BY lower(forum), begun, account_id, seen_at, created_at, id""",
                     {"id": page["id"], "c": page["classification"], "top": top})
     by: dict = {}
     for r in rows:
         by.setdefault(r["account_id"], []).append(r)
-    links: dict = {}
-    for r in all_rows(conn, """SELECT k.*, u.name AS created_by_name FROM forum_link k JOIN app_user u ON u.id = k.created_by
-                                WHERE k.account_id = ANY(%s) AND k.removed_at IS NULL""", (list(by),)):
-        links.setdefault(r["account_id"], []).append(r)
+    links, rests = _links(conn, list(by), top), {r["item_id"] for r in rows}
     said = {r["forum_norm"] for r in all_rows(conn, "SELECT DISTINCT forum_norm FROM forum_remark WHERE removed_at IS NULL AND classification <= %s::tlp",
                                               (page["classification"],))}
     out = []
     for id_, seen in by.items():
-        moved = [{**{k: c[k] for k in ("before", "after", "from", "to", "what")}, "link": c["link"] and {k: c["link"][k] for k in ("basis", "confidence", "reason")}}
-                 for c in changes(seen, links.get(id_, []))]
+        moved = []
+        for c in changes(seen, links.get(id_, [])):
+            x = c["link"]
+            moved.append(c | {"link": x and {**{k: x[k] for k in ("id", "basis", "confidence", "reason", "what")}, "before": x["before_id"], "after": x["after_id"],
+                                             "by": x["created_by_name"], "item_id": x["item_id"] if x["held"] else None, "classification": access.strictest(x["label"], page["classification"])}})
+            rests |= {x["item_id"]} if x and x["held"] else set()
         remarked = seen[0]["forum_norm"] in said
         out.append({"id": id_, "forum": seen[0]["forum"], "classification": access.strictest(*(r["label"] for r in seen)), "remarked": remarked,
-                    "doubts": doubts(seen, moved, remarked), "changes": moved,
+                    "earlier": seen[0]["of_all"] - len(seen), "doubts": doubts(seen, moved, remarked), "changes": moved,
                     "sightings": [{**{k: r[k] for k in ("id", "seen_at", "precision", "uid", "handle", "url", "status", "rank", "posts", "joined_on", "key_fpr", "note",
                                                         "item_id", "created_at")}, "classification": r["label"]} for r in seen]})
-    return out, {r["item_id"] for r in rows}
+    return out, rests
 
 
-def moved(conn: Conn, page: dict, then: list[dict]) -> int:
-    """How many of a version's accounts no longer read as they did in it."""
+def moved(conn: Conn, page: dict, then: list[dict], top: str = "RED") -> int:
+    """How many of a version's accounts no longer read as they did in it, as far as somebody cleared for `top` can tell."""
     from correl8.jsonutil import plain
-    now = {a["id"]: a for a in plain(frozen(conn, page, "RED")[0])}
-    told = lambda a: (a["forum"], [{k: s[k] for k in s if k != "classification"} for s in a["sightings"]], a["changes"])  # noqa: E731
+    now = {a["id"]: a for a in plain(frozen(conn, page, top)[0])} if then else {}
+    told = lambda a: (a["forum"], a["remarked"], [{k: s[k] for k in s if k != "classification"} for s in a["sightings"]], sorted(  # noqa: E731
+        (c["before"], c["after"], [(w["name"], w["was"], w["now"]) for w in c["what"]], c["link"] and [c["link"][k] for k in ("basis", "confidence", "reason")] or []) for c in a["changes"]))
     return sum(a["id"] not in now or told(now[a["id"]]) != told(a) for a in then)
 
 
@@ -452,9 +527,16 @@ def low(accounts: list[dict], top: str) -> list[dict]:
     for a in accounts:
         seen = [s for s in a["sightings"] if TLP.index(s["classification"]) <= TLP.index(top)]
         if seen:
-            there = {s["id"] for s in seen}
-            moved_ = [c for c in a["changes"] if {c["before"], c["after"]} <= there]
-            whole = len(seen) == len(a["sightings"])
+            # Worked out again between the sightings that are left: one in the middle must not take the change with it. A version from before 0.6.0
+            # holds no more of a reason than the pair it stands between.
+            links = {}
+            for c in a["changes"]:
+                if x := c["link"]:
+                    links[x.get("id", c["before"] + c["after"])] = {"id": x.get("id", c["before"] + c["after"]), "before_id": x.get("before", c["before"]),
+                                                                    "after_id": x.get("after", c["after"]), "what": x.get("what", c["what"]), "said": x}
+            fits = [x for x in links.values() if TLP.index(x["said"].get("classification", "CLEAR")) <= TLP.index(top)]
+            whole = len(seen) == len(a["sightings"]) and len(fits) == len(links)
+            moved_ = a["changes"] if whole else [c | {"link": c["link"] and c["link"]["said"]} for c in changes(seen, fits)]
             out.append(a | {"sightings": seen, "changes": moved_, "classification": access.strictest(*(s["classification"] for s in seen)),
                             "doubts": a["doubts"] if whole else doubts(seen, moved_, a["remarked"])})
     return out
@@ -475,13 +557,17 @@ def timeline(conn: Conn, user: User, profile_id) -> list[tuple]:
     """(when, title, detail, account id, whether it counts) for each first sighting, and for each later one that read otherwise."""
     out = []
     for a in for_profile(conn, user, profile_id):
-        told = {c["after"]: c for c in a["changes"]}
+        told: dict = {}
+        for c in reversed(a["changes"]):
+            told.setdefault(c["after"], []).extend(c["what"])
+        status = None
         for n, s in enumerate(reversed(a["sightings"])):
-            c = told.get(s["id"])
+            what, turned = told.get(s["id"]), s["status"] not in ("UNKNOWN", status)
+            status = s["status"] if s["status"] != "UNKNOWN" else status
             if n == 0:
                 out.append((day(s), f"{a['forum']} showed {who(s)}", LABELS["forum_status"][s["status"]], a["id"], s["counts"]))
-            elif c:
-                words = ". ".join(f"The {w['name']} was {w['was']} and is {w['now']}" for w in c["what"])
+            elif what or turned:
+                words = ". ".join([*([LABELS["forum_status"][s["status"]]] if turned else []), *(f"The {w['name']} was {w['was']} and is {w['now']}" for w in what or ())])
                 out.append((day(s), f"{a['forum']} showed something else for {who(s)}", words, a["id"], s["counts"]))
     return out
 

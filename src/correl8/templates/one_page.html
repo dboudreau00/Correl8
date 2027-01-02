@@ -17,7 +17,7 @@
 <h2>Identifiers</h2>
 {% if c.aliases %}<p>Also known as {{ c.aliases[:8] | join(", ") }}{% if c.aliases | length > 8 %} and {{ c.aliases | length - 8 }} more{% endif %}.</p>{% endif %}
 {% set own = c.accounts | rejectattr("held_by", "defined") | list + c.accounts | selectattr("held_by", "defined") | selectattr("held_by", "equalto", "ACTOR") | list %}
-<table>{% for a in own[:8] %}<tr><td style="width:34mm">{{ a.type_label }}</td><td class="mono">{{ a.value }}</td><td style="width:16mm">{{ "Strong" if a.strong else "Weak" }}</td></tr>{% endfor %}</table>
+<table>{% for a in own[:8] %}<tr><td style="width:34mm">{{ a.type_label }}</td><td><span class="mono">{{ a.value }}</span>{% if a.get("platform") %} on {{ a.platform }}{% endif %}</td><td style="width:16mm">{{ "Strong" if a.strong else "Weak" }}</td></tr>{% endfor %}</table>
 {% if own | length > 8 %}<p class="small">{{ own | length - 8 }} more are in the full report.</p>{% endif %}
 {% if c.accounts | length > own | length %}<p class="small">{{ c.accounts | length - own | length }} that belong to others, such as an exchange, are in the full report.</p>{% endif %}
 <h2>What is not known</h2>

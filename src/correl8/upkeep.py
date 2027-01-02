@@ -134,6 +134,20 @@ def _due_for_deletion() -> None:
                               "the listing and the hash stay. To keep the file longer, open Evidence and give a reason.", "dump originals")
 
 
+def _locks_ending() -> None:
+    """A lock is what keeps sealed evidence from being deleted. Said a month before it ends, and once more when it has."""
+    with transaction() as conn:
+        for r in all_rows(conn, """SELECT i.id, i.profile_id, b.locked_until, b.locked_until <= now() AS ended FROM item i JOIN blob b ON b.id = i.sealed_blob_id
+                                    WHERE i.state = 'SEALED' AND i.purged_at IS NULL AND b.deleted_at IS NULL AND b.locked_until <= now() + interval '30 days'
+                                      AND NOT EXISTS (SELECT 1 FROM alert a WHERE a.item_id = i.id AND a.kind = 'SEAL_ENDS' AND a.dedupe LIKE
+                                                      '%%' || to_char(b.locked_until AT TIME ZONE 'UTC', 'YYYY-MM-DD') || CASE WHEN b.locked_until <= now() THEN ' over' ELSE '' END)
+                                    ORDER BY b.locked_until, i.id LIMIT 500"""):
+            day = f"{r['locked_until'].astimezone(dt.UTC):%Y-%m-%d}"
+            alerts.tell_owner(conn, r["profile_id"], "SEAL_ENDS", (f"The lock on a piece of sealed evidence ended on {day}, so storage no longer refuses to delete it. "
+                              if r["ended"] else f"The lock on a piece of sealed evidence ends on {day}. ") + "Open it and lengthen the lock if the case goes on.",
+                              f"{r['id']} {day}{' over' if r['ended'] else ''}", item_id=r["id"])
+
+
 def _dump_originals() -> None:
     from correl8 import items
     items.drop_dump_originals()
@@ -210,7 +224,7 @@ def daily(payload: dict) -> None:
     """Safe to run twice: alerts are not repeated while unread. One step failing does not skip the others."""
     broken = []
     # The check comes before the anchor, so the anchor covers the row that records it.
-    for step in (_check_ledger, _anchor, _dump_originals, _trash, _due_for_deletion, _stale_claims, _end_sessions, _rehash):
+    for step in (_check_ledger, _anchor, _dump_originals, _trash, _due_for_deletion, _locks_ending, _stale_claims, _end_sessions, _rehash):
         try:
             step()
         except Exception:  # noqa: BLE001
@@ -279,7 +293,7 @@ def _worker(conn: Conn) -> tuple[bool, str]:
           (SELECT count(*) FROM job WHERE state = 'FAILED' AND finished_at > now() - interval '1 day') AS failed,
           (SELECT count(*) FROM job WHERE state = 'RUNNING' AND started_at < now() - interval '{jobs.LONG}') AS long,
           (SELECT max(finished_at) FROM job WHERE state = 'DONE') AS last,
-          EXISTS (SELECT 1 FROM job WHERE kind = 'daily' AND created_at > now() - interval '26 hours') AS daily""")
+          EXISTS (SELECT 1 FROM job WHERE kind = 'daily' AND created_at BETWEEN now() - interval '26 hours' AND clock_timestamp()) AS daily""")
     failed = f" {row['failed']} jobs failed in the last day: see the worker's log." if row["failed"] else ""
     if row["waiting"]:
         return False, f"{row['waiting']} jobs have waited more than five minutes. Start `correl8 worker`.{failed}"
@@ -308,14 +322,16 @@ def _anchored(conn: Conn) -> tuple[bool, str]:
 
 
 def _verified(conn: Conn) -> tuple[bool, str]:
-    row = one(conn, """SELECT at, detail, at > now() - interval '26 hours' AS recent FROM ledger
+    row = one(conn, """SELECT at, detail, at BETWEEN now() - interval '26 hours' AND clock_timestamp() AS recent FROM ledger
                         WHERE action = 'LEDGER_VERIFIED' ORDER BY seq DESC LIMIT 1""")
     if row is None:
         return False, "The ledger has not been checked yet. Check it on this page or run `correl8 ledger verify`."
     when = f"{row['at']:%Y-%m-%d at %H:%M} UTC"
     if not row["detail"].get("intact"):
         return False, f"The check on {when} found changes to the ledger. Run `correl8 ledger verify` for the rows."
-    return row["recent"], f"Intact when checked on {when}, {row['detail'].get('rows')} rows."
+    back = row["detail"].get("clock_back")
+    return row["recent"], f"Intact when checked on {when}, {row['detail'].get('rows')} rows." + (
+        f" {back} {'row has' if back == 1 else 'rows have'} an earlier time than the row before: this computer's clock was set back." if back else "")
 
 
 def _keys(conn: Conn) -> tuple[bool, str]:

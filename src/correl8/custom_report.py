@@ -299,7 +299,8 @@ def _appendix(conn: Conn, n: int, a: dict, chat: dict | None, details: bool, roo
         if i["kind"] == "IMAGE":
             facts = read["image"] or {}
             out["details"] = {"size": f"{facts['width']} by {facts['height']} pixels, {facts.get('format', '')}" if facts.get("width") else "Not known",
-                              "exif": sorted((facts.get("exif") or {}).items()), "ocr": _blocks(read["text"]) if read["text"].strip() else []}
+                              "exif": sorted((facts.get("exif") or {}).items()), "frames": facts.get("frames") or 1,
+                              "fields": facts.get("exif_fields") or 0, "ocr": _blocks(read["text"]) if read["text"].strip() else []}
         elif i["kind"] == "DUMP_MATCH":
             out["rows"] = read["text"].split("\n\n")
         else:

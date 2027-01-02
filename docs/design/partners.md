@@ -53,6 +53,9 @@ States are also signed with the installation's signing key, the one on its repor
 accepted until an administrator has compared the new fingerprint. That holds for a renewal too: a key that was compared is never replaced by one that was not. Every
 call proves that the caller holds the key it signs with.
 
+A firm that lost its key and connects anew looks like any other. Nobody can read off the keys that it is the one from before, since somebody who only says so looks the same. So an administrator
+says it, with **Was here before**: what was shared goes on, and the two keys count as one source.
+
 **Renew** makes a new token and secret for the same connection. **Pause** stops both directions. **End** destroys the token and the secret here; what was shared stays.
 
 ### Only one side has to be reachable
@@ -82,7 +85,7 @@ Only the owner of a restricted profile can share it. Branding pictures are sent 
 A state is checked before it is kept: signature, number, label, sizes, and every entry against its own shape. Identifiers are read again here, so a partner
 cannot make two things look alike by what it calls them. Text is shown as hostile text, like all text from outside.
 
-What one partner can store here in a day is limited, in new threads and in bytes, because what is kept is never deleted. Pictures go through the confined reader, and
+What one partner can store here in a day is limited, in new threads, in statements and in bytes, because what is kept is never deleted. Pictures go through the confined reader, and
 only the copy it makes is ever shown. Declining a share deletes its pictures.
 
 It then waits on the **Sharing** page. What looks like a profile here (a strong identifier, a name, an alias in common) is **flagged**, and only to people who
@@ -110,8 +113,8 @@ judges it, and it cannot be deleted while the entry that rests on it is there. N
 **One origin counts once.** Each entry carries the firm it began with. Everything that began with one firm shares one source group here, whoever passed it on. So if A tells B,
 and B tells C, and A tells C as well, C has one source and not two. Something that began with us comes back marked as ours and cannot be taken as support.
 
-Where an entry began is believed only when the firm it names told us the same itself. Otherwise it counts as the word of whoever sent it. A firm stays one source after it changes its
-key. What was ever taken from a partner is written down for good (`share_told`), so rewording it, merging the profile or denying a later version does not make it ours to pass on.
+Where an entry began is believed only when the firm it names told us the same itself. Told of another profile it does not count either. Otherwise it counts as the word of whoever sent it. A firm stays one source after it changes its
+key, and only keys it was seen to use are written down for that. What was ever taken from a partner is written down for good (`share_told`), so rewording it, merging the profile or denying a later version does not make it ours to pass on.
 
 ## What could go wrong
 
@@ -124,8 +127,8 @@ key. What was ever taken from a partner is written down for good (`share_told`),
 | A false partner | The secret, then the fingerprint compared by people, then the pinned key |
 | They change what they say while somebody here is deciding | A decision names the statement it was made on, and is refused when there is a newer one |
 | A message is repeated, lost or late | States are numbered and whole. The newest counts, and an old one changes nothing |
-| We restore an older backup | Sharing is off afterwards until the master administrator allows it. Each side says which number it has and its hash, and what was lost is sent again |
-| Something was released, and its label was raised before it was fetched | Label, choice and withdrawal are checked again at the moment of delivery |
+| We restore an older backup | Sharing is off afterwards until the master administrator allows it. Each side says which number it has and its hash, and what was lost is sent again. Without the hash nothing counts as delivered |
+| Something was released, and its label was raised before it was fetched | Label, choice and withdrawal are checked again at the moment of delivery. Nothing goes out under a looser label than it has now, and the share goes back on the list |
 | A partner answers slowly, or without end | Each call has one time limit in all, a partner gets about a minute of the worker, and nothing large is read before the caller is known |
 | Somebody here shares what they should not | The label limit, the sections that never leave, the list of what is sent, the fresh code, a row in the ledger for each state, and the alert for many exports |
 | Withdrawing what was shared | The other side is told and shows it. We cannot make another firm delete anything, and the screen says so before the first release |

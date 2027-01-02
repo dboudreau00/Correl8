@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import zipfile
 
-from correl8.sandbox.common import Unreadable, decode
+from correl8.sandbox.common import Unreadable, decode, wide
 
 LIMIT = 2_000_000
 #: The first bytes of the pictures that sandbox/image.py opens, and the start of a Telegram export: one chat, or all of them.
@@ -13,24 +13,26 @@ _TELEGRAM = re.compile(r'\s*\{(?=.{0,3000}"messages"\s*:\s*\[)(?=.{0,3000}"type"
 
 
 def read(path: str, params: dict) -> dict:
+    more = False
     with open(path, "rb") as f:
         head = f.read(8)
     if head.startswith(b"%PDF"):
-        kind, text = "pdf", _pdf(path)
+        kind, (text, more) = "pdf", _pdf(path)
     elif head.startswith(b"PK\x03\x04"):
         kind, text = ("docx", _docx(path)) if _office(path) else ("zip", "")
     else:
         with open(path, "rb") as f:
             data = f.read(LIMIT * 4)
+            more = bool(f.read(1))
         if _PICTURE(data):
             return {"kind": "binary", "text": "", "looks_like": "IMAGE"}
-        if b"\x00" in data[:4096] and data[:2] not in (b"\xff\xfe", b"\xfe\xff"):
+        if b"\x00" in data[:4096] and not wide(data[:4]):
             return {"kind": "binary", "text": "", "looks_like": None}
         kind, text = "text", decode(data)
         if text.lstrip()[:200].lower().startswith(("<!doctype html", "<html", "<?xml")) or "</div>" in text[:20000]:
             kind, text = "html", strip_html(text)
     other = "CHAT" if kind == "text" and _TELEGRAM.match(text[:4000]) else "DUMP" if kind == "zip" else None
-    return {"kind": kind, "text": text[:LIMIT].replace("\x00", ""), "looks_like": other}
+    return {"kind": kind, "text": text[:LIMIT].replace("\x00", ""), "looks_like": other, "cut": more or len(text) > LIMIT}
 
 
 def strip_html(text: str) -> str:
@@ -41,7 +43,7 @@ def strip_html(text: str) -> str:
     return "\n".join(line.strip() for line in soup.get_text("\n").splitlines() if line.strip())
 
 
-def _pdf(path: str) -> str:
+def _pdf(path: str) -> tuple[str, bool]:
     from pypdf import PdfReader
     reader = PdfReader(path)
     if reader.is_encrypted and not reader.decrypt(""):
@@ -52,7 +54,7 @@ def _pdf(path: str) -> str:
         size += len(out[-1])
         if size > LIMIT:
             break
-    return "\n".join(out)
+    return "\n".join(out), len(out) < len(reader.pages)
 
 
 def _office(path: str) -> bool:

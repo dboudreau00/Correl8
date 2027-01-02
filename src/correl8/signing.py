@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 from correl8 import crypto, ledger
 from correl8.db import Conn, all_rows, one
+from correl8.store import Away
 
 log = logging.getLogger("correl8.signing")
 _PURPOSE = b"correl8/signing/v1"
@@ -75,8 +76,22 @@ def _make(conn: Conn, replaces: dict | None) -> dict:
     return made
 
 
+class Locked(Away):
+    """The key that signs is sealed under a key-encryption key that is not here. It is not replaced for that: the people who were told its
+    fingerprint would be left with one that is no longer used. The message is safe to show."""
+
+
+def replace(conn: Conn) -> Key:
+    """A new key, because the one before it is lost for good. Only by a command an operator gives."""
+    return _key(_make(conn, _in_use(conn)))
+
+
 def _usable(conn: Conn) -> tuple[dict, Ed25519PrivateKey]:
+    from correl8.config import settings
     row = _in_use(conn)
+    if row and row["kek_id"] not in settings().keks:
+        raise Locked(f"The key that signs packs and exports is sealed under {row['kek_id']}, which this server was not given, so nothing can be signed. "
+                     f"Put {row['kek_id']} back into CORREL8_KEK_RETIRED. If it is lost for good, run `correl8 new-signing-key`.")
     private = _private(row) if row else None
     if private is None:
         if row:

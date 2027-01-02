@@ -77,7 +77,7 @@ def _open_totp(sealed: bytes) -> bytes:
 
 def _as_read(name: str) -> str:
     """A name as a reader takes it in: case, width and spacing aside."""
-    return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+    return " ".join("".join(c for c in unicodedata.normalize("NFKC", name) if unicodedata.category(c) not in ("Cf", "Cc")).casefold().split())
 
 
 def _name_free(conn: Conn, name: str) -> None:
@@ -108,6 +108,7 @@ def create(conn: Conn, actor, *, email: str, name: str, role: str, clearance: st
         raise invalid("That section is not one Correl8 restricts.")
     if value(conn, "SELECT 1 FROM app_user WHERE lower(email) = lower(%s)", (email,)):
         raise conflict("An account with that email already exists.")
+    _within(actor, clearance, sections or [])
     _name_free(conn, name)
     if master and role != "ADMIN":
         raise invalid("A master administrator is an administrator. Give the role ADMIN.")
@@ -126,7 +127,16 @@ def create(conn: Conn, actor, *, email: str, name: str, role: str, clearance: st
     if role == "ADMIN":
         _tell_admins(conn, "ADMIN_CHANGED", f"{actor.name} made {'a master administrator' if master else 'an administrator'} "
                      f"account for {name.strip()} ({email}), cleared for {clearance.replace('_', '+')}.")
+    elif isinstance(actor, User):           # somebody with two accounts could review their own work
+        _tell_admins(conn, "ACCOUNT_MADE", f"{actor.name} made an account for {name.strip()} ({email}): {_level(role).lower()}, cleared for {_level(clearance)}, "
+                     f"restricted sections {_level(sorted(set(sections or [])))}.")
     return {"id": row["id"], "password": chosen, "otpauth": security.totp_uri(secret, email), "recovery_codes": codes}
+
+
+def _within(actor, clearance: str, sections) -> None:
+    """An administrator hands out no more than they hold. A master, and the command line, may."""
+    if isinstance(actor, User) and not actor.master and (TLP.index(clearance) > TLP.index(actor.clearance) or set(sections) - actor.sections):
+        raise Refused(403, "You can give, or reset, no more clearance and sections than you hold yourself. Ask a master administrator.")
 
 
 def set_master(conn: Conn, actor, email: str, on: bool) -> dict:
@@ -159,6 +169,11 @@ def issue_recovery_codes(conn: Conn, user_id) -> list[str]:
 
 def _whose(email: str) -> bytes:
     return hashlib.sha256(email.strip().lower().encode("utf-8", "replace")).digest()
+
+
+def _account(conn: Conn, email: str) -> bytes:
+    """By the address on record, so that every spelling the database takes for it has one count."""
+    return _whose(value(conn, "SELECT email FROM app_user WHERE lower(email) = lower(%s)", (email.strip(),)) or email)
 
 
 def _network(address: str) -> str:
@@ -201,7 +216,7 @@ def before_sign_in(conn: Conn, email: str, address: str = "", device: str = "") 
     """The stored hash to compare the password with, and whether it is worth comparing. Comparing takes a tenth of a second,
     so it is done between two transactions, while no connection and no lock is held: `security.check_password`."""
     stored = value(conn, "SELECT password_hash FROM app_user WHERE lower(email) = lower(%s)", (email.strip(),))
-    return stored, not _locked(conn, _whose(email), *_place(conn, email, address, device))
+    return stored, not _locked(conn, _account(conn, email), *_place(conn, email, address, device))
 
 
 def remember_device(conn: Conn, user_id, device: str = "") -> str | None:
@@ -225,7 +240,7 @@ def sign_in(conn: Conn, email: str, password: str, code: str, address: str = "",
     """A session token and the account, or None. The caller commits either way, so failures are counted and
     recorded; which part was wrong is written to the ledger and never told to the person. `checked` is the hash from
     `before_sign_in` and whether the password matched it. `device` is the cookie of a browser that signed in before."""
-    whose, network = _whose(email), _network(address)
+    whose, network = _account(conn, email), _network(address)
     place, known = _place(conn, email, address, device)
     # Everybody who tries this account from here waits for each other, so a burst is counted one by one.
     conn.execute("INSERT INTO sign_in_failure (account, address) VALUES (%s, %s) ON CONFLICT (account, address) DO UPDATE SET last_at = now()",
@@ -258,6 +273,13 @@ def sign_in(conn: Conn, email: str, password: str, code: str, address: str = "",
                          f"minutes after {MAX_FAILURES} wrong tries from {network or 'an unknown address'}"
                          f"{', on a browser the account has used before' if known else ''}. If that was not {row['name']}, "
                          "look at Activity for that address. Users has an Unlock button.")
+        if row is None:
+            from correl8 import audit
+            n = audit.count_in(conn, dt.timedelta(minutes=1), "no such account", network)        # rows are for good, and anybody can make these
+            if n > audit.MOST_ANONYMOUS + 1:
+                return None
+            if n == audit.MOST_ANONYMOUS + 1:
+                said = {"address": network, "not_listed": "more sign-ins for no account from this address in this minute"}
         ledger.record(conn, actor, "SIGN_IN_FAILED", *target, reason=reason, **said)
         return None
     # Right tries from a new place also forgive the account as a whole. A known browser only ever had a count of its own.
@@ -411,6 +433,8 @@ def update(conn: Conn, actor, user_id, *, role: str | None = None, clearance: st
         or ("sections" in now and bool(set(now["sections"]) - set(was["sections"])))
     if was["role"] == "ADMIN" and lowers and not _by_master(actor):
         raise Refused(403, _ONLY_MASTER)
+    if raises and not own:
+        _within(actor, now.get("clearance", "CLEAR"), set(now.get("sections", [])) - set(was["sections"]))
     if own and raises:
         raise Refused(403, "Nobody raises their own clearance or opens a restricted section for themselves. Ask another administrator.")
     losing_admin = was["role"] == "ADMIN" and was["is_active"] and ("role" in now or now.get("is_active") is False)
@@ -451,6 +475,7 @@ def reset(conn: Conn, actor, user_id) -> dict:
         raise not_found("That account")
     if row["role"] == "ADMIN" and not _by_master(actor):
         raise Refused(403, _ONLY_MASTER)
+    _within(actor, row["clearance"], row["sections"])
     password, secret = "-".join(secrets.token_hex(2) for _ in range(4)), security.new_totp_secret()
     conn.execute("""UPDATE app_user SET password_hash = %s, must_change_password = true, totp_secret = %s,
                            totp_last_step = 0, failed_logins = 0, locked_until = NULL WHERE id = %s""",
@@ -460,6 +485,11 @@ def reset(conn: Conn, actor, user_id) -> dict:
     conn.execute("DELETE FROM known_device WHERE user_id = %s", (user_id,))
     codes = issue_recovery_codes(conn, user_id)
     ledger.record(conn, actor, "ACCOUNT_RESET", "user", user_id)
+    if row["role"] != "ADMIN":          # whoever holds the new details is that person from here on, so the person and the other administrators hear of it
+        words = f"{actor.name} reset the sign-in details of {row['name']}. The old password, authenticator and recovery codes no longer work."
+        _tell_admins(conn, "ADMIN_CHANGED", words)
+        conn.execute("INSERT INTO alert (user_id, kind, message, dedupe) VALUES (%s, 'ADMIN_CHANGED', %s, %s) ON CONFLICT (user_id, dedupe) WHERE read_at IS NULL DO NOTHING",
+                     (user_id, words, f"RESET:{user_id}:{dt.datetime.now(dt.UTC).isoformat()}"))
     if row["role"] == "ADMIN":
         _tell_admins(conn, "ADMIN_CHANGED", f"{actor.name} reset the sign-in details of the {'master ' if row['is_master'] else ''}"
                      f"administrator {row['name']}. The old password, authenticator and recovery codes no longer work.")

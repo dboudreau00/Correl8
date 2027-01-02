@@ -294,6 +294,17 @@ def stored(place: Path, file_id: str) -> Path:
     return place / "objects" / file_id[:2] / file_id
 
 
+def _renamed(name: str, said: dict) -> bool:
+    """One from before 0.6.0 does not hold its own name. Such a name may not give a later day than the one it was made on."""
+    if "run" in said:
+        return said["run"] != name
+    made_at = said["made_at"]
+    try:
+        return dt.datetime.strptime(name, "%Y-%m-%dT%H%M%SZ").replace(tzinfo=dt.UTC) > dt.datetime.fromisoformat(made_at) + dt.timedelta(days=1)
+    except ValueError:
+        return False
+
+
 def load(folder: Path) -> Run:
     """Raises ValueError for a manifest that cannot be read."""
     try:
@@ -308,6 +319,8 @@ def load(folder: Path) -> Run:
         _ = said["key"]["id"], said["key"]["wrapped"], int(said["ledger"]["row"]), said["ledger"]["hash"], dict(said["migrations"]), said["made_at"]
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("its manifest is not complete") from exc
+    if _renamed(folder.name.removesuffix(PART), said):
+        raise ValueError("its folder has another name than it was made under, so it may be older than it looks")
     return Run(folder, said, hashlib.sha256(raw).digest(), objects)
 
 

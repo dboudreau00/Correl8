@@ -363,6 +363,9 @@ def test_a_partner_that_changed_its_key_is_one_source_with_what_others_passed_on
         conn.execute("UPDATE signing_key SET retired_at = now() WHERE retired_at IS NULL")
     _fp(a)
     firms.connect(a, c)
+    # That the firm with the new key is the one from before is for a person to say. Somebody who only claims it looks the same.
+    ended, now = (str(c.rows(f"SELECT id FROM partner WHERE name LIKE 'Ash%%' AND state {x} 'ENDED'")[0]["id"]) for x in ("=", "<>"))
+    c.good("POST", f"/partners/{now}/same", "boss", json={"partner_id": ended})
     t_bc, t_ac = _share(b, pb, [key], _to(b, "Cedar")), _share(a, pa, [key], _to(a, "Cedar"))
     for t in (t_bc, t_ac):
         _place(c, t, pc)

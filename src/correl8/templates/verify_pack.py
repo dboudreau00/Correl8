@@ -14,6 +14,7 @@ report) and compare. Exit code 0 when everything holds, 1 when anything does not
 # ruff: noqa: UP031
 import hashlib
 import json
+import os
 import pathlib
 import sys
 
@@ -98,8 +99,23 @@ def sha256_of(path):
             digest.update(chunk)
 
 
+def from_this_computer(path):
+    """What the reader's own computer puts into a folder it shows, and the file this is being printed into."""
+    if path.is_symlink():
+        return False
+    if path.name in (".DS_Store", "Thumbs.db", "desktop.ini") or path.name.startswith("._"):
+        return True
+    try:
+        return os.path.samestat(os.fstat(sys.stdout.fileno()), path.stat())
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def present():
-    return {p.relative_to(ROOT).as_posix() for p in ROOT.rglob("*") if p.is_file() and "__pycache__" not in p.parts}
+    """(every file there is, those of them that did not come with the pack and are no reason to doubt it)."""
+    there = [p for p in ROOT.rglob("*") if p.is_file() or p.is_symlink()]
+    own = {p.relative_to(ROOT).as_posix() for p in there if from_this_computer(p)}
+    return {p.relative_to(ROOT).as_posix() for p in there} - own, own
 
 
 def check_listed(listed, what, bad):
@@ -156,9 +172,12 @@ def check_files(manifest, bad, said):
         signed = {}
     else:
         signed = {}
-    for name in sorted(present() - set(sums) - {"SHA256SUMS"}):
+    there, own = present()
+    if own - set(sums):
+        said.append("Passed over   %s (put here by this computer, and no part of the pack)" % ", ".join(sorted(own - set(sums))))
+    for name in sorted(there - set(sums) - {"SHA256SUMS"}):
         bad.append("not listed: %s (SHA256SUMS does not name it)" % name)
-    for name in sorted(present() - set(signed) - UNSIGNED):
+    for name in sorted(there - set(signed) - UNSIGNED):
         if manifest is not None:
             bad.append("not in the signed manifest: %s" % name)
     for entry in (manifest or {}).get("exhibits") or []:
@@ -171,13 +190,17 @@ def check_ledger(manifest, bad, said):
     if not path.is_file():
         return
     rows, first, last, before, breaks, hashes = 0, None, None, None, 0, {}
+    at, back = "", []
     with open(path, encoding="utf-8") as f:
         for number, line in enumerate(f, 1):
             try:
                 row = json.loads(line)
                 seq, payload = row["seq"], row["payload"]
                 previous, stated = bytes.fromhex(row["prev_hash"]), bytes.fromhex(row["hash"])
-                inside = json.loads(payload)[0]
+                inside, stamp = json.loads(payload)[:2]
+                if str(stamp)[:19] < at:                # to the second: a clock that is being set right moves by less
+                    back.append(seq)
+                at = str(stamp)[:19]
             except (ValueError, KeyError, TypeError, IndexError):
                 bad.append("ledger.jsonl line %d cannot be read" % number)
                 continue
@@ -221,6 +244,12 @@ def check_ledger(manifest, bad, said):
         said.append("Ledger        no rows")
         return
     said.append("Ledger        rows %s to %s, %d in all, each hash recomputed; %d match a locked anchor" % (first, last, rows, matched))
+    if back:
+        said.append("              The clock was set back: row %s has an earlier time than the row before it%s. The order of the rows is proved, "
+                    "and those times are not." % (back[0], "" if len(back) == 1 else ", and so have %d others" % (len(back) - 1)))
+    further = max([a.get("seq") or 0 for a in anchors] + [(want.get("ledger_head") or {}).get("seq") or 0])
+    if want.get("complete") and further > last:
+        said.append("              The ledger went on to row %s at least. Rows after %s are not in this file." % (further, last))
     if breaks or not want.get("complete"):
         said.append("              This is a chosen part of the ledger. Each row here is proved to be as it was written. That no "
                     "row is missing between them cannot be shown from a part: ask for an unbroken run for that.")

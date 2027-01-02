@@ -39,6 +39,7 @@ from correl8 import (
 from correl8.accounts import TLP, User
 from correl8.db import Conn, all_rows, one, value
 from correl8.errors import Refused, conflict, invalid, not_found
+from correl8.sandbox.common import UNSEEN
 from correl8.vocab import DIMENSIONS, LABELS, MOTIVATIONS
 
 log = logging.getLogger("correl8.reports")
@@ -52,6 +53,7 @@ _FILES = {"STIX": ("json", "application/stix+json;version=2.1"), "EVIDENCE_PACK"
 
 # -- text that is safe to read --------------------------------------------------------------------------------
 
+_UNSEEN = re.compile(f"[{UNSEEN}]")
 _SCHEME = re.compile(r"(?i)\b(https?|ftps?)(?=://)")
 _OTHER_SCHEME = re.compile(r"(?i)\b(?!hxxps?:|fxps?:)(javascript|data|mailto|tg|file|magnet|tox|xmpp|[a-z][a-z0-9+.-]{1,20}(?=://)):(?=\S)")
 _DOTS = "[.\u3002\uff0e\uff61]"
@@ -61,8 +63,8 @@ _IPV4 = re.compile(r"(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.
 
 def visible(text: str) -> str:
     """Control, direction and invisible characters, written out. A name must not read as something it is not."""
-    return "".join(ch if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp") else f"[U+{ord(ch):04X}]"
-                   for ch in text)
+    return "".join(ch if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp") and not _UNSEEN.match(ch)
+                   else f"[U+{ord(ch):04X}]" for ch in text)
 
 
 def defang(text: str) -> str:
@@ -87,7 +89,11 @@ def _event_day(e: dict) -> str:
     said = {"YEAR": f"{first:%Y}", "MONTH": f"{first:%B %Y}"}.get(e["precision"], _when(e["starts_on"]))
     if e.get("starts_time"):        # a time of day, as it was entered and in UTC
         return when.event_times(e)
-    return f"{said} to {_when(e['ends_on'])}" if e["ends_on"] and e["ends_on"] != e["starts_on"] else said
+    if not e["ends_on"] or e["ends_on"] == e["starts_on"]:
+        return said
+    last = dt.date.fromisoformat(e["ends_on"])
+    until = {"YEAR": f"{last:%Y}", "MONTH": f"{last:%B %Y}"}.get(e["precision"], _when(e["ends_on"]))
+    return said if until == said else f"{said} to {until}"
 
 
 def _word(kind: str, code) -> str:
@@ -383,7 +389,8 @@ _ROW = """SELECT r.*, v.number, greatest(r.classification, (SELECT max(l.classif
 #: higher since it was made.
 _READABLE = f"""{access.VISIBLE} AND r.classification <= %(clearance)s::tlp AND NOT r.sections && %(shut)s::text[]
                 AND NOT EXISTS (SELECT 1 FROM report_holds h JOIN labelled l ON l.id = h.object_id
-                                 WHERE h.report_id = r.id AND l.classification > %(clearance)s::tlp)"""
+                                 WHERE h.report_id = r.id AND l.classification > %(clearance)s::tlp)
+                AND NOT EXISTS (SELECT 1 FROM report_holds h JOIN profile q ON q.id = h.object_id WHERE h.report_id = r.id AND NOT {access.under(access.VISIBLE, "p", "q")})"""
 
 
 def _params(user: User, **more) -> dict:

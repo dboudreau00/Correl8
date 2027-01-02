@@ -222,7 +222,8 @@ def test_csv_cells_cannot_be_formulas(tx):
     bad = ["=1+1", "+1", "-1", "@SUM(A1)", "\tx", "\rx", "  =1", "\uff1d1", "\n=1"]
     r = exports.csv_response("people.csv", ["Handle", "n"], [[b, -1] for b in bad] + [["plain", None], ["Привет", True]])
     rows = list(csv.reader(io.StringIO(r.body.decode("utf-8-sig"), newline="")))
-    assert [x[0] for x in rows[1:10]] == ["'" + b for b in bad] and rows[1][1] == "-1" and rows[10:] == [["plain", ""], ["Привет", "yes"]]
+    # Where a semicolon parts the cells, a line end inside one of ours starts a new cell, so what follows it is marked as well.
+    assert [x[0] for x in rows[1:10]] == ["'" + b for b in bad[:-1]] + ["'\n'=1"] and rows[1][1] == "-1" and rows[10:] == [["plain", ""], ["Привет", "yes"]]
     with tx() as conn:
         assert reports.is_ours(conn, hashlib.sha256(r.body).digest())
 
@@ -362,8 +363,9 @@ def test_hostile_ties_and_events_draw(tx):
                         VALUES (%s, %s, 'en', 6000, 5500, 8, 0.8, 'CONSISTENT', '[]', %s, %s)""", (p["id"], make.profile(conn, u, "typist")["id"], cal, u.id))
         behaviour(conn, p, u)
         conn.execute("""INSERT INTO hypothesis_item (hypothesis_id, item_id, stance, updated_by)
-                        SELECT id, %s, 'INCONSISTENT', %s FROM hypothesis WHERE profile_id = %s""", (sealed["id"], u.id, p["id"]))
+                        SELECT id, %s, 'INCONSISTENT', %s FROM hypothesis WHERE profile_id = %s
+                        ON CONFLICT (hypothesis_id, item_id) DO UPDATE SET stance = EXCLUDED.stance""", (sealed["id"], u.id, p["id"]))
     v = submit(u, p)
     said = text(fetch(u, order(u, v, include=["BEHAVIOUR", "IDEOLOGY"], include_reason="The unit asked for it.")))
-    assert "March 2026 to 1 Apr 2026" in said and "a buyer" in said and "5.0% of pairs, over 12 accounts" in said and "made-up writers" in said
+    assert "March 2026 to April 2026" in said and "a buyer" in said and "5.0% of pairs, over 12 accounts" in said and "made-up writers" in said
     assert "typist" in said and "rival_0" in said and "kept_quiet" not in said and "rival_2" not in said

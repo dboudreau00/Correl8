@@ -225,7 +225,7 @@ def test_a_moved_item_takes_its_identifiers_and_the_grade_they_held(tx, desk):  
     good(b.post(f"/profiles/{p['id']}/accounts", json={"type": "TOX_PK", "value": tox, "item_id": i["id"]}))
     with tx() as conn:
         for s in ("One person runs both.", "Two people share."):
-            conn.execute("INSERT INTO hypothesis (profile_id, statement, created_by) VALUES (%s, %s, %s)", (p["id"], s, u.id))
+            make.hypothesis(conn, p, u, s)
         c = make.claim(conn, p, u, make.item(conn, p, u, "SEALED"), make.item(conn, p, u), section="IDENTITY", label="Name")
         make.grade(conn, u, c, "MODERATE")
         claims.second_review(conn, make.user(conn, "REVIEWER"), c["id"])

@@ -15,6 +15,7 @@ SORTS = {"starts_on": "e.starts_on", "updated": "e.updated_at", "title": "lower(
 VISIBLE = f"""(e.removed_at IS NULL AND e.classification <= %(clearance)s::tlp AND (
     NOT EXISTS (SELECT 1 FROM event_participant ep WHERE ep.event_id = e.id AND ep.profile_id IS NOT NULL)
     OR EXISTS (SELECT 1 FROM event_participant ep JOIN profile p ON p.id = ep.profile_id WHERE ep.event_id = e.id AND {access.VISIBLE})))"""
+_ONE = "Keep at least one profile you can open in this event, or remove the event."
 _EVENT = "SELECT e.*, u.name AS created_by_name FROM event e JOIN app_user u ON u.id = e.created_by"
 #: Changing one of these changes what the grade was given to.
 _MEANING = ("title", "kind", "starts_on", "ends_on", "precision", "summary", "location", "starts_time", "ends_time", "utc_offset")
@@ -34,7 +35,8 @@ def _shape(conn: Conn, user: User, rows: list[dict]) -> list[dict]:
                                  ORDER BY lower(ep.name)""", access.params(user, ids=ids)):
         people[r["event_id"]].append({"profile": views.profile_ref(r) if r["id"] else None, "name": r["name"], "part": r["part"]})
     counts = {r["event_id"]: r["n"] for r in all_rows(
-        conn, "SELECT event_id, count(*) AS n FROM event_item WHERE event_id = ANY(%s) GROUP BY event_id", (ids,))}
+        conn, f"""SELECT x.event_id, count(*) AS n FROM event_item x JOIN item i ON i.id = x.item_id JOIN profile p ON p.id = i.profile_id
+                   WHERE x.event_id = ANY(%(ids)s) AND i.classification <= %(clearance)s::tlp AND {access.VISIBLE} GROUP BY x.event_id""", access.params(user, ids=ids))}
     return [{**{k: r[k] for k in ("id", "title", "kind", "starts_on", "ends_on", "precision", "summary", "location", "classification",
                                   "confidence", "updated_at", "starts_time", "ends_time", "utc_offset")},
              "when": when.event_times(r),          # the time of day as entered and in UTC, "" when only the day is known
@@ -263,7 +265,7 @@ def change(conn: Conn, user: User, event_id, fields: dict) -> dict:
             changed.add("participants")
             had = {str(i) for i in _profiles(conn, event_id)}
             if had and had <= seen and not any(r["profile_id"] for r in people):
-                raise conflict("Keep at least one profile in this event, or remove the event. With no profile, everybody could read and change it.")
+                raise conflict(_ONE)
     if changed:         # before anything below turns a finished profile into work in progress
         claims.supersede(conn, user, event_ids=[event_id], why="an event was changed")
     if people is not None:
@@ -274,13 +276,14 @@ def change(conn: Conn, user: User, event_id, fields: dict) -> dict:
             access.touched(conn, i)
             ledger.record(conn, user, "EVENT_LEFT_PROFILE", "event", event_id, i)
         if one(conn, f"SELECT 1 FROM event e WHERE e.id = %(id)s AND {VISIBLE}", access.params(user, id=event_id)) is None:
-            raise conflict("Keep at least one profile you can open in this event. Without one you could not open it again.")
+            raise conflict(_ONE)
     if item_ids is not None:
         _items(conn, user, item_ids)
-        conn.execute(f"""DELETE FROM event_item x USING item i JOIN profile p ON p.id = i.profile_id
-                          WHERE x.event_id = %(id)s AND i.id = x.item_id AND i.id <> ALL(%(keep)s::uuid[])
-                            AND i.classification <= %(clearance)s::tlp AND {access.VISIBLE}""",
-                     access.params(user, id=event_id, keep=list(item_ids)))
+        if all_rows(conn, f"""DELETE FROM event_item x USING item i JOIN profile p ON p.id = i.profile_id
+                               WHERE x.event_id = %(id)s AND i.id = x.item_id AND i.id <> ALL(%(keep)s::uuid[])
+                                 AND i.classification <= %(clearance)s::tlp AND {access.VISIBLE} RETURNING x.item_id""",
+                    access.params(user, id=event_id, keep=list(item_ids))) and not changed:
+            claims.supersede(conn, user, event_ids=[event_id], why="an event was changed")
         _add_items(conn, event_id, item_ids)
     # Never below what it is made of, the parts this person cannot see included.
     floor = value(conn, """SELECT max(c) FROM (SELECT p.classification AS c FROM event_participant ep JOIN profile p ON p.id = ep.profile_id
@@ -298,7 +301,8 @@ def change(conn: Conn, user: User, event_id, fields: dict) -> dict:
         _hold(conn, user, [event_id])
     told = [k for k in columns if columns[k] != old[k]]
     _record(conn, user, "EVENT_CHANGED", event_id, fields=sorted(changed | set(told) | ({"items"} if item_ids is not None else set())),
-            was={k: old[k] for k in told}, now={k: columns[k] for k in told})
+            was={k: old[k] for k in told}, now={k: columns[k] for k in told},
+            then={"classification": access.strictest(old["classification"], columns["classification"]), "closed": False})
     return detail(conn, user, event_id, record=False)
 
 
