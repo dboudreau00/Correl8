@@ -12,8 +12,11 @@ import {
   Empty,
   failure,
   filled,
+  Flag,
   Form,
   Heading,
+  Icon,
+  num,
   Panel,
   PersonSelect,
   Popup,
@@ -132,6 +135,7 @@ function UserDrawer({ u, close }: { u?: T.UserRow; close: () => void }) {
           {u && (
             <Confirm
               label="Reset credentials"
+              final
               title={'Reset ' + u.name}
               doIt={async () => set(await request<T.NewCredentials>('/users/' + u.id + '/reset', {}))}
             >
@@ -193,6 +197,7 @@ export function Users() {
           <Heading
             actions={
               <button className="primary" data-step="add_user" onClick={() => set('new')}>
+                <Icon name="plus" />
                 Add user
               </button>
             }
@@ -204,11 +209,10 @@ export function Users() {
               {rows.length ? (
                 <Table
                   look="users"
-                  cols={['Name', 'Email', 'Role', 'Clearance', 'Status', 'Last sign-in', 'Action']}
+                  cols={['Name', 'Email', 'Role', 'Clearance', 'Status', 'Last sign-in', 'Actions']}
                   rows={rows.map((u) => [
                     <>
-                      {u.name}
-                      {u.is_master && <span className="chip">Master</span>}
+                      {u.name} {u.is_master && <span className="chip">Master</span>}
                     </>,
                     <code>{u.email}</code>,
                     label('role', u.role),
@@ -216,8 +220,8 @@ export function Users() {
                     <>
                       {u.is_active ? 'Active' : 'Inactive'}
                       {u.locked_until && (
-                        <span className="due">
-                          Sign-in locked until {u.locked_until.slice(11, 16)} UTC{' '}
+                        <span className="row">
+                          <Flag tone="warn">Sign-in locked until {stamp(u.locked_until)}</Flag>
                           <Action doIt={() => request('/users/' + u.id + '/unlock', {})}>Unlock</Action>
                         </span>
                       )}
@@ -253,19 +257,25 @@ const FILTERS = ['view', 'action', 'actor', 'profile_id', 'object_id', 'address'
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 function Protection({ state }: { state: T.LedgerState }) {
   const n = state.unanchored
+  // Where the ledger stands, as facts. What an unprotected row means is said by the check, and in Help.
   return (
-    <p className={n ? 'protection open' : 'protection'}>
-      {state.rows.toLocaleString('en-US')} rows.{' '}
-      {n
-        ? n.toLocaleString('en-US') +
-          (n === 1 ? ' row' : ' rows') +
-          ' since the last locked copy ' +
-          (n === 1 ? 'is' : 'are') +
-          ' not yet protected' +
-          (state.unanchored_since ? ', the oldest from ' + stamp(state.unanchored_since) : '') +
-          '. Cut or rewritten, those would pass the check.'
-        : 'Every row is under a locked copy.'}
-      {state.anchored_at && ' Last locked copy: row ' + state.anchor + ', ' + stamp(state.anchored_at) + '.'}
+    <p className="row protection">
+      <span>
+        {num(state.rows)} {state.rows === 1 ? 'row' : 'rows'}
+      </span>
+      {n ? (
+        <Flag tone="warn">
+          {num(n)} not yet under a locked copy
+          {state.unanchored_since && ', since ' + stamp(state.unanchored_since)}
+        </Flag>
+      ) : (
+        <Flag tone="ok">Every row is under a locked copy</Flag>
+      )}
+      {state.anchored_at && (
+        <small>
+          Last locked copy: row {state.anchor}, {stamp(state.anchored_at)}
+        </small>
+      )}
     </p>
   )
 }
@@ -281,7 +291,7 @@ function Exports() {
                   <code>{x.filename}</code>
                   <div>
                     <small>
-                      {x.rows.toLocaleString('en-US')} rows, {x.first_seq} to {x.last_seq},{' '}
+                      {num(x.rows)} rows, {x.first_seq} to {x.last_seq},{' '}
                       {x.complete ? 'an unbroken run' : 'a chosen part'}. {x.by.name}, {stamp(x.at)}
                     </small>
                   </div>
@@ -363,12 +373,12 @@ export function Activity() {
           <div role="status" className={verdict.intact ? 'success' : 'problem'}>
             <strong>{verdict.intact ? 'The ledger is intact' : 'The ledger was changed'}</strong>
             <p>
-              {verdict.rows.toLocaleString('en-US')} rows checked against {verdict.anchors} locked{' '}
+              {num(verdict.rows)} rows checked against {verdict.anchors} locked{' '}
               {verdict.anchors === 1 ? 'copy' : 'copies'}, {stamp(verdict.checked_at)}
             </p>
             {verdict.intact && verdict.unanchored > 0 && (
               <p>
-                {verdict.unanchored.toLocaleString('en-US')} {verdict.unanchored === 1 ? 'row' : 'rows'} since the last
+                {num(verdict.unanchored)} {verdict.unanchored === 1 ? 'row' : 'rows'} since the last
                 locked copy {verdict.unanchored === 1 ? 'is' : 'are'} not yet protected. Cut or rewritten, those would pass
                 this check.
               </p>
@@ -440,7 +450,7 @@ export function Activity() {
             />
           </label>
           <label>
-            Object id
+            Object ID
             <input name="object_id" defaultValue={params.object_id ?? ''} pattern="[0-9a-fA-F-]{36}" title="The id of an item, a report or an account" />
           </label>
           <label>
@@ -509,9 +519,11 @@ function Account({ s }: { s: T.Settings }) {
         </Panel>
       </div>
       <div className="stack">
-        <div className="panel pad">
-          <Theme />
-        </div>
+        <Panel title="Theme">
+          <div className="pad">
+            <Theme bare />
+          </div>
+        </Panel>
         <Panel title="Sessions">
           {s.sessions.map((x) => (
             <div className="line" key={x.id}>
@@ -525,9 +537,14 @@ function Account({ s }: { s: T.Settings }) {
               {x.current ? (
                 <strong>This one</strong>
               ) : (
-                <Action doIt={() => request('/auth/sessions/' + x.id, undefined, 'DELETE')}>
-                  End session
-                </Action>
+                <Confirm
+                  label="End session"
+                  title="End session"
+                  look="danger"
+                  doIt={() => request('/auth/sessions/' + x.id, undefined, 'DELETE')}
+                >
+                  That browser is signed out at its next request.
+                </Confirm>
               )}
             </div>
           ))}
@@ -599,30 +616,30 @@ export function Settings() {
                 {s.health.map((h) => (
                   <div key={h.key} className="line" data-step={h.key} tabIndex={-1}>
                     <strong>{h.label}</strong>
-                    <span className={h.ok ? '' : 'due'}>{h.ok ? 'Working' : 'Problem'}</span>
+                    <Flag tone={h.ok ? 'ok' : 'bad'}>{h.ok ? 'Working' : 'Problem'}</Flag>
                     <span>{h.detail}</span>
                   </div>
                 ))}
               </Panel>
               <Panel title="Signing key">
                 {s.signing_keys.map((k) => (
-                  <div key={k.fingerprint} className="line export-row">
-                    <div className="grow">
-                      {k.retired_at ? 'Retired ' + date(k.retired_at) : 'In use'}
-                      <div>
-                        <small>
-                          Made {date(k.created_at)}.{' '}
-                          {k.retired_at
-                            ? 'Packs and exports made before then still verify with it.'
-                            : 'Every evidence pack and ledger export is signed with it, and it is printed on the cover of every report.'}
-                        </small>
-                      </div>
+                  <div key={k.fingerprint} className="line filed">
+                    <div className="row">
+                      <Flag tone={k.retired_at ? undefined : 'ok'}>
+                        {k.retired_at ? 'Retired ' + date(k.retired_at) : 'In use'}
+                      </Flag>
+                      <small>Made {date(k.created_at)}</small>
                     </div>
                     <div className="hash">
                       <small>Fingerprint</small>
                       <code>{k.fingerprint}</code>
                       <Copy text={k.fingerprint} />
                     </div>
+                    <small>
+                      {k.retired_at
+                        ? 'Packs and exports made before then still verify with it.'
+                        : 'Every evidence pack and ledger export is signed with it, and it is printed on the cover of every report.'}
+                    </small>
                   </div>
                 ))}
                 {!s.signing_keys.length && <Empty>Made with the first pack or export</Empty>}
@@ -662,7 +679,11 @@ export function Settings() {
                         {c.same_pairs}
                       </p>
                     ))}
-                    {c.synthetic && <p className="due">Not measured on real accounts yet</p>}
+                    {c.synthetic && (
+                      <p>
+                        <Flag tone="warn">Not measured on real accounts yet</Flag>
+                      </p>
+                    )}
                   </div>
                   <small>{date(c.created_at)}</small>
                 </div>

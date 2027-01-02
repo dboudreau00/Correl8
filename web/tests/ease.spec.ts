@@ -87,7 +87,7 @@ test('a mixed drop anywhere is sorted by kind, changed where wrong, and added in
   expect(items.find((i) => i.title === 'header.png')!.branding).toBe('BANNER')
   expect(items.every((i) => i.source_url === 'https://board.example.test/thread/7')).toBe(true)
   // The address is offered again, and never filled in.
-  await btn(p, '+ Add evidence').click()
+  await btn(p, 'Add evidence').click()
   await btn(intake(p), 'Text').click()
   await expect(intake(p).getByLabel('Where it was found')).toHaveValue('')
   await btn(intake(p), 'https://board.example.test/thread/7').click()
@@ -332,9 +332,10 @@ test('queue keys in quick succession never touch the item just judged', async ({
     await route.continue()
   })
   await p.goto('/evidence?profile_id=' + id)
-  await expect(p.locator('.keys')).toContainText('rule out')
   const first = p.locator('.queue.selected')
   await expect(first).toContainText('Queue post 1')
+  // The keys are named on what they do.
+  await expect(btn(first, 'Rule out')).toHaveAttribute('aria-keyshortcuts', 'R')
   const ask = p.getByRole('dialog')
   await p.keyboard.press('l')
   await expect(ask).toContainText('Queue post 1')

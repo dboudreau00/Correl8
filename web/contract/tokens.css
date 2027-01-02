@@ -31,3 +31,30 @@
   --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 8px 24px rgb(0 0 0 / .5);
 }
 @media (prefers-reduced-motion: reduce) { :root { --quick: 0ms; --move: 0ms; } }
+
+/* One set for type, rhythm and depth. Every size, weight, line height, gap, padding and layer in the style sheets is one of these. */
+:root {
+  --w-regular: 400; --w-medium: 500; --w-bold: 600;
+  --t-name: 24px; --t-glyph: 18px;
+  --lh-xs: 16px; --lh-sm: 18px; --lh-md: 20px; --lh-lg: 24px; --lh-xl: 32px;
+  --s-0: 2px;
+  --pad: 16px; --pad-row: 12px; --pad-row-dense: 8px; --gutter: 16px; --indent: 20px;
+  --pad-control: 6px 10px; --pad-control-sm: 3px 8px; --pad-chip: 6px;
+  --control-sm: 28px; --bar-room: 80px;
+  --dialog: 510px; --dialog-wide: 760px;
+  --scrim: rgb(5 14 28 / .35);
+  --accent-hover: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  --danger-hover: color-mix(in srgb, var(--danger) 88%, var(--ink));
+  --accent-tint: color-mix(in srgb, var(--accent-soft) 35%, var(--surface));
+  --row-hover: color-mix(in srgb, var(--ground), transparent 45%);
+  --head: color-mix(in srgb, var(--ground) 60%, var(--surface));
+  --lift: 0 -1px 0 var(--line), 0 -6px 16px rgb(20 25 31 / .06);
+  --drop: 0 6px 16px rgb(20 25 31 / .06);
+  --z-cell: 1; --z-head: 2; --z-card: 6; --z-stick: 7; --z-bar: 8; --z-scrim: 11; --z-frame: 12; --z-drop: 30; --z-toast: 40; --z-skip: 99;
+}
+:root[data-theme="dark"] {
+  --scrim: rgb(0 0 0 / .6);
+  --lift: 0 -1px 0 var(--line), 0 -6px 16px rgb(0 0 0 / .35);
+  --drop: 0 6px 16px rgb(0 0 0 / .35);
+}
+@media (max-width: 767px) { :root { --pad: 12px; --gutter: 12px; } }

@@ -69,7 +69,7 @@ test('what is going soon can be kept longer from the evidence page', async ({ pa
   const before = await soon.locator('.line').count()
   await btn(soon, 'Keep 90 days longer').first().click()
   await p.getByLabel('Why?').fill('The trial is in March')
-  await btn(p, 'Keep it').click()
+  await p.getByRole('dialog').getByRole('button', { name: 'Keep 90 days longer' }).click()
   if (before > 1) await expect(soon.locator('.line')).toHaveCount(before - 1)
   else await expect(soon).toHaveCount(0)
   await p.goto('/')

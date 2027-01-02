@@ -1,32 +1,21 @@
-.panelhead > .button {
-  min-height: 28px;
-  padding: 3px 8px;
-  font-size: var(--t-sm);
-}
 .panelhead:has(+ .empty:last-child) > .button {
   order: 1;
   margin-left: auto;
 }
 .under {
   margin: -12px 0 16px;
-  gap: 4px 12px;
+  gap: var(--s-1) var(--s-3);
 }
 .builder {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 24px;
+  gap: var(--s-5);
   align-items: start;
 }
 .stepno {
   display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  margin-right: 4px;
-  border-radius: 50%;
-  background: var(--ink);
-  color: var(--surface);
-  font-size: var(--t-sm);
+  margin-right: var(--s-1);
+  vertical-align: text-bottom;
 }
 .applied {
   color: var(--ink-2);
@@ -34,18 +23,7 @@
 .templates > .row > span {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-}
-.templates > .row button:has(> .hidden) {
-  min-width: 28px;
-  min-height: 28px;
-  padding: 4px;
-  border-color: transparent;
-  background: none;
-  color: var(--ink-2);
-}
-.templates > .row button > svg {
-  width: 14px;
+  gap: var(--s-1);
 }
 .templates > button {
   margin-left: auto;
@@ -60,7 +38,7 @@
   font-size: var(--t-sm);
 }
 .kept dd {
-  margin: 0 0 8px;
+  margin: 0 0 var(--s-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -69,21 +47,21 @@
 .parts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px 32px;
+  gap: var(--s-4) var(--s-6);
 }
 .parts legend {
-  font-weight: 600;
+  font-weight: var(--w-bold);
 }
 .part {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0 12px;
-  padding: 5px 0;
+  gap: 0 var(--s-3);
+  padding: var(--s-1) 0;
   border-top: 1px solid var(--line);
 }
 .part label {
-  font-weight: 400;
+  font-weight: var(--w-regular);
 }
 .part.off {
   grid-template-columns: minmax(0, 1fr);
@@ -92,34 +70,34 @@
   color: var(--ink-3);
 }
 .part.off small {
-  padding-left: 32px;
+  padding-left: var(--s-6);
 }
 .part .why {
   grid-column: 1/-1;
-  padding: 4px 0 8px 32px;
-  font-weight: 500;
+  padding: var(--s-1) 0 var(--s-2) var(--s-6);
+  font-weight: var(--w-medium);
 }
 
 /* What can be added. It scrolls by itself, so that adding something never moves the next one away. */
 .shelf {
   display: grid;
-  gap: 20px;
+  gap: var(--s-4);
   max-height: min(62dvh, 640px);
   overflow: auto;
-  padding: 14px;
+  padding: var(--s-3);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--ground);
   overscroll-behavior: auto;
 }
 .shelf h3 {
-  margin-bottom: 8px;
+  margin-bottom: var(--s-2);
 }
 .choices {
   --column: 250px;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--column)), 1fr));
-  gap: 12px;
+  gap: var(--s-3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -152,8 +130,8 @@
   flex: 1;
   align-content: start;
   justify-content: stretch;
-  gap: 4px;
-  padding: 10px;
+  gap: var(--s-1);
+  padding: var(--s-2);
   border: 0;
   background: none;
   text-align: left;
@@ -168,7 +146,7 @@
 }
 .choice .plate {
   height: 118px;
-  margin-bottom: 4px;
+  margin-bottom: var(--s-1);
 }
 .choice .plate img {
   width: 100%;
@@ -181,7 +159,7 @@
   -webkit-line-clamp: 2;
 }
 .choice.taken strong {
-  padding-right: 24px;
+  padding-right: var(--s-5);
 }
 .choice:has(.plate).taken strong {
   padding-right: 0;
@@ -193,10 +171,10 @@
   -webkit-line-clamp: 2;
   color: var(--ink-2);
   font-size: var(--t-sm);
-  font-weight: 400;
+  font-weight: var(--w-regular);
 }
 .choice .metadata {
-  padding: 0 10px 10px;
+  padding: 0 var(--s-2) var(--s-2);
 }
 .choice small {
   font-size: var(--t-xs);
@@ -206,7 +184,7 @@
   place-items: center;
   min-width: 24px;
   height: 24px;
-  padding: 0 4px;
+  padding: 0 var(--s-1);
   border-radius: var(--r-sm);
   background: var(--accent);
   color: var(--on-accent);
@@ -221,7 +199,7 @@
 /* What was added */
 .chosen {
   display: grid;
-  margin: 8px 0 0;
+  margin: var(--s-2) 0 0;
   padding: 0;
   list-style: none;
 }
@@ -229,8 +207,8 @@
   display: grid;
   grid-template-columns: 20px auto minmax(0, 1fr) minmax(0, 1fr) 212px;
   align-items: center;
-  gap: 10px;
-  padding: 8px 0;
+  gap: var(--s-2);
+  padding: var(--s-2) 0;
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
@@ -241,7 +219,7 @@
   cursor: grab;
   text-align: center;
   color: var(--ink-3);
-  font-size: 18px;
+  font-size: var(--t-glyph);
   user-select: none;
 }
 .what {
@@ -250,36 +228,31 @@
 .chosen .row {
   flex-wrap: nowrap;
   justify-content: end;
-  gap: 4px;
-}
-.chosen button:not(.icon, .text, .item-title) {
-  min-height: 28px;
-  padding: 3px 8px;
-  font-size: var(--t-sm);
+  gap: var(--s-1);
 }
 .chosen + .hidden + .why {
-  margin-top: 12px;
+  margin-top: var(--s-3);
 }
 
 /* A chat */
 .jump {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-2);
   margin-left: auto;
 }
 .jump input {
   width: auto;
 }
 .voices label {
-  gap: 8px;
+  gap: var(--s-2);
 }
 .asked {
-  gap: 8px;
+  gap: var(--s-2);
 }
 .said {
   max-height: 38dvh;
-  margin-top: 6px;
+  margin-top: var(--s-2);
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
@@ -287,8 +260,8 @@
 .said [role='option'] {
   display: grid;
   grid-template-columns: minmax(0, auto) auto 1fr;
-  gap: 0 10px;
-  padding: 7px 12px;
+  gap: 0 var(--s-2);
+  padding: var(--s-2) var(--s-3);
   border-left: 3px solid transparent;
   color: var(--ink-3);
   cursor: pointer;
@@ -310,7 +283,7 @@
   outline-offset: -2px;
 }
 .said code {
-  font-weight: 600;
+  font-weight: var(--w-bold);
 }
 .said b {
   justify-self: end;
@@ -324,7 +297,7 @@
   position: sticky;
   bottom: 0;
   margin: 0 calc(-1 * var(--s-4)) calc(-1 * var(--s-4));
-  padding: 12px var(--s-4);
+  padding: var(--s-3) var(--s-4);
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
@@ -346,31 +319,31 @@
 .sheets {
   flex: 1;
   overflow: auto;
-  padding: 16px;
+  padding: var(--s-4);
 }
 .cover {
   display: grid;
-  gap: 4px;
-  padding: 14px;
+  gap: var(--s-1);
+  padding: var(--s-3);
   border: 1px solid var(--line);
   border-left: 3px solid var(--ink);
   background: var(--ground);
 }
 .cover strong {
-  margin-top: 8px;
+  margin-top: var(--s-2);
   font-size: var(--t-lg);
-  line-height: 22px;
+  line-height: var(--lh-lg);
 }
 .sheets h3 {
-  margin: 16px 0 4px;
+  margin: var(--s-4) 0 var(--s-1);
 }
 .sheets ol,
 .sheets ul {
   margin: 0;
-  padding: 0 0 0 24px;
+  padding: 0 0 0 var(--s-5);
 }
 .sheets li {
-  padding: 2px 0;
+  padding: var(--s-0) 0;
 }
 .sheets li::marker {
   color: var(--ink-3);
@@ -384,12 +357,12 @@
   grid-template-columns: 24px minmax(0, 1fr);
 }
 .make {
-  gap: 8px;
-  padding: 12px 16px;
+  gap: var(--s-2);
+  padding: var(--pad-row) var(--pad);
   border-top: 1px solid var(--line);
 }
 .make .success {
-  gap: 8px;
+  gap: var(--s-2);
 }
 @media (max-width: 1099px) {
   .parts {
@@ -414,7 +387,7 @@
     bottom: 0;
     left: var(--rail);
     right: 0;
-    z-index: 8;
+    z-index: var(--z-bar);
     max-height: 78dvh;
     border-width: 1px 0 0;
     border-radius: 0;
@@ -425,7 +398,7 @@
     justify-content: flex-start;
     width: 100%;
     min-height: 44px;
-    padding: 8px 12px;
+    padding: var(--s-2) var(--s-3);
     border: 0;
     border-radius: 0;
     background: none;
@@ -448,7 +421,7 @@
     flex: none;
     max-height: 50dvh;
     overflow: auto;
-    padding: 8px 12px 12px;
+    padding: var(--s-2) var(--s-3) var(--s-3);
   }
   .outline:not(.unfolded) .make {
     border-top: 0;
@@ -457,7 +430,7 @@
 }
 @media (max-width: 767px) {
   .shelf {
-    padding: 10px;
+    padding: var(--s-2);
     max-height: 66dvh;
   }
   .choices.pictures {

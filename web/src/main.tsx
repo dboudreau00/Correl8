@@ -1,50 +1,51 @@
-import { useEffect, useMemo, useState, useRef } from 'react'
+import { useEffect, useId, useMemo, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Route, Routes, useNavigate, useLocation } from 'react-router'
 import { QueryClientProvider, useQuery } from '@tanstack/react-query'
 import type * as T from '../contract/types'
 import {
   Action,
+  Age,
   cache,
   Context,
   Data,
+  date,
   Dialog,
   Empty,
+  failure,
   Form,
   Heading,
   Icon,
-  Loading,
-  Panel,
-  ProblemNote,
-  request,
-  TlpChip,
+  Identifier,
+  ItemLink,
   ItemTitle,
+  kept,
+  KindIcon,
+  Loading,
+  type Next,
+  num,
+  Panel,
   plain,
+  type Problem,
+  ProblemNote,
+  ProfileLink,
   refresh,
+  request,
+  type Slot,
+  TlpChip,
+  urlFor,
   useData,
   useDebounce,
   useParamsState,
   useSession,
-  urlFor,
-  ProfileLink,
-  ItemLink,
-  date,
-  Identifier,
-  KindIcon,
-  type Slot,
-  failure,
-  kept,
-  type Next,
-  Age,
   useTitle,
-  type Problem,
 } from './core'
 import './style.css'
 import { Registry, CreateProfile } from './Registry'
 import { AddToProfile } from './Money'
 import { Profile } from './Profile'
 import { Intake, useIntake } from './Intake'
-import { excerpt, ItemDrawer, Line, typing, uncounted, Undoing } from './Items'
+import { excerpt, ItemDrawer, Line, typing, Undoing } from './Items'
 import { ExpiringSoon } from './Kept'
 import { Events, EventPage, NewEvent, Evidence } from './Queues'
 import { Reports, Review } from './Reports'
@@ -84,7 +85,8 @@ function Logo() {
   )
 }
 function Credentials({ recover, email }: { recover: boolean; email?: string }) {
-  const [shown, show] = useState(false)
+  const [shown, show] = useState(false),
+    id = useId()
   return (
     <>
       <label>
@@ -98,18 +100,22 @@ function Credentials({ recover, email }: { recover: boolean; email?: string }) {
           defaultValue={email}
         />
       </label>
-      <label>
-        Password
+      {/* Showing it is beside the name of the field, so the three fields stand evenly apart. */}
+      <div className="field">
+        <div className="between">
+          <label htmlFor={id}>Password</label>
+          <button type="button" className="text" onClick={() => show(!shown)}>
+            {shown ? 'Hide password' : 'Show password'}
+          </button>
+        </div>
         <input
+          id={id}
           type={shown ? 'text' : 'password'}
           name="password"
           autoComplete="current-password"
           required
         />
-      </label>
-      <button type="button" className="text" onClick={() => show(!shown)}>
-        {shown ? 'Hide password' : 'Show password'}
-      </button>
+      </div>
       <label>
         {recover ? 'Recovery code' : 'Code'}
         <input
@@ -216,7 +222,7 @@ function ConfirmCode() {
   return (
     asked && (
       <Dialog title="Confirm with a code" close={asked.close}>
-        <Form label="Confirm" quiet save={(v) => request('/auth/confirm', v)} done={asked.answered}>
+        <Form label="Confirm" quiet cancel={false} save={(v) => request('/auth/confirm', v)} done={asked.answered}>
           <label>
             Six-digit code
             <input
@@ -240,7 +246,13 @@ function SignInAgain() {
   return (
     asked && (
       <Dialog title="Your session ended" close={asked.close}>
-        <Form label="Sign in" quiet save={(v) => request('/auth/sign-in', v)} done={asked.answered}>
+        <Form
+          label="Sign in"
+          quiet
+          cancel={false}
+          save={(v) => request('/auth/sign-in', v)}
+          done={asked.answered}
+        >
           <Credentials recover={recover} email={user.email} />
         </Form>
         <button className="text" onClick={() => toggle(!recover)}>
@@ -264,7 +276,7 @@ function Results({
   q: string
   active?: number
   full?: boolean
-  close?: () => void
+  close?: (keep?: boolean) => void
 }) {
   const r = useHits(q),
     { write } = useSession(),
@@ -295,7 +307,7 @@ function Results({
         className: 'hit',
       }
     return to ? (
-      <Link key={i} {...shared} to={to} onClick={(e) => plain(e) && close?.()}>
+      <Link key={i} {...shared} to={to} onClick={(e) => plain(e) && close?.(to.startsWith('/search'))}>
         {content}
       </Link>
     ) : (
@@ -318,7 +330,7 @@ function Results({
         {rows}
         {href &&
           total > rows.length &&
-          option('See all ' + total.toLocaleString('en-US'), full ? href : all)}
+          option(<span className="more">See all {num(total)}</span>, full ? href : all)}
       </div>
     ) : null
   }
@@ -609,8 +621,8 @@ function Search() {
             <Results
               q={s}
               active={active}
-              close={() => {
-                set('')
+              close={(keep) => {
+                if (!keep) set('')
                 toggle(false)
               }}
             />
@@ -632,6 +644,35 @@ function Closed() {
     </div>
   )
 }
+// A menu under a button of the top bar. It opens on its first entry, the arrows move through it, and leaving it puts
+// the focus back on the button.
+function Menu({ children }: { children: Slot }) {
+  const ref = useRef<HTMLDivElement>(null),
+    entries = () => [...(ref.current?.querySelectorAll<HTMLElement>('a, button') ?? [])]
+  useEffect(() => {
+    const el = ref.current,
+      from = document.activeElement as HTMLElement | null
+    entries()[0]?.focus()
+    return () => {
+      if (el?.contains(document.activeElement) || document.activeElement === document.body) from?.focus()
+    }
+  }, [])
+  return (
+    <div
+      ref={ref}
+      className="float stack menu"
+      onKeyDown={(e) => {
+        if (!['ArrowDown', 'ArrowUp'].includes(e.key) || (e.target as Element).matches('select')) return
+        e.preventDefault()
+        const all = entries(),
+          at = all.indexOf(document.activeElement as HTMLElement)
+        all[(at + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus()
+      }}
+    >
+      {children}
+    </div>
+  )
+}
 function Home() {
   const { me, write, meta } = useSession(),
     intake = useIntake(),
@@ -642,6 +683,7 @@ function Home() {
         actions={
           write && (
             <button className="primary" onClick={() => intake({})}>
+              <Icon name="plus" />
               Add evidence
             </button>
           )
@@ -649,7 +691,8 @@ function Home() {
       >
         Home
       </Heading>
-      {!meta.files_accepted && write && <Closed />}
+      {/* The first of the first steps says the same, with the link, so it is not said twice. */}
+      {!meta.files_accepted && write && !(steps && !steps[0]?.done) && <Closed />}
       <LedgerNotice />
       {steps && (
         <div className="before">
@@ -664,12 +707,11 @@ function Home() {
               <Panel
                 title={title}
                 action={
-                  <Link className="button primary" to={path}>
-                    See all {total}
+                  <Link className="button" to={path}>
+                    See all {num(total)}
                   </Link>
                 }
               >
-                {path === '/evidence' && <p className="sub">{uncounted}</p>}
                 {rows.map((i) => (
                   <div className="line inbox" key={i.id}>
                     <div>
@@ -677,8 +719,8 @@ function Home() {
                       <div className="row">
                         <KindIcon kind={i.kind} />
                         {known.has(i.profile_id) && <code>{known.get(i.profile_id)?.display_name}</code>}
-                        <small className={path === '/evidence' ? '' : 'due'}>
-                          {path === '/evidence' ? <Age at={i.created_at} /> : date(i.retention_until)}
+                        <small>
+                          <Age at={i.created_at} />
                         </small>
                       </div>
                     </div>
@@ -687,19 +729,22 @@ function Home() {
                 ))}
               </Panel>
             )
+          // The same four things in the same four places, in every list of profiles on this page.
           const profiles = (title: string, rows: T.ProfileCard[]) =>
             rows.length > 0 && (
               <Panel title={title}>
                 {rows.map((p) => (
-                  <div className="line" key={p.id}>
+                  <div className="line cols" key={p.id}>
                     <ProfileLink p={p} />
-                    {p.possibles > 0 && (
+                    {p.possibles > 0 ? (
                       <Link to={urlFor(p) + '?tab=evidence&tray=open'}>Possibles {p.possibles}</Link>
+                    ) : (
+                      <span />
                     )}
-                    <TlpChip value={p.classification} />
                     <small className="end">
                       <Age at={p.updated_at} />
                     </small>
+                    <TlpChip value={p.classification} />
                   </div>
                 ))}
               </Panel>
@@ -707,6 +752,40 @@ function Home() {
           return (
             <div className="home">
               <div className="stack">
+                {profiles('Reopened profiles', h.reopened)}
+                {!!h.reviews.length && (
+                  <Panel title="Reviews waiting for me">
+                    {h.reviews.map((v) => (
+                      <div className="line cols" key={v.id}>
+                        <ProfileLink p={v.profile} />
+                        <Link to={'/versions/' + v.id}>Version {v.number}</Link>
+                        <small className="end">{v.author.name}</small>
+                        <TlpChip value={v.classification} />
+                      </div>
+                    ))}
+                  </Panel>
+                )}
+                {!!h.tasks.length && (
+                  <Panel title="My tasks">
+                    {h.tasks.map((t) => (
+                      <div key={t.id} className="line">
+                        <span className="grow">{t.title}</span>
+                        <ProfileLink p={t.profile} />
+                        <small>{t.due && 'Due ' + date(t.due)}</small>
+                        <TlpChip value={t.profile.classification} />
+                        {write && (
+                          <span className="last">
+                            <Action doIt={() => request('/tasks/' + t.id, { done: true }, 'PATCH')}>
+                              Done
+                            </Action>
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </Panel>
+                )}
+                {queue('Possibles', { rows: h.possibles.oldest, total: h.possibles.total }, '/evidence')}
+                <ExpiringSoon more />
                 {me.sharing && me.counts.sharing > 0 && (
                   <Panel title="Sharing">
                     <div className="line">
@@ -717,40 +796,6 @@ function Home() {
                     </div>
                   </Panel>
                 )}
-                {profiles('Reopened profiles', h.reopened)}
-                {!!h.reviews.length && (
-                  <Panel title="Reviews waiting for me">
-                    {h.reviews.map((v) => (
-                      <div className="line" key={v.id}>
-                        <Link className="mono" to={'/versions/' + v.id}>
-                          {v.profile.display_name} · v{v.number}
-                        </Link>
-                        <TlpChip value={v.classification} />
-                        <small className="end">{v.author.name}</small>
-                      </div>
-                    ))}
-                  </Panel>
-                )}
-                {!!h.tasks.length && (
-                  <Panel title="My tasks">
-                    {h.tasks.map((t) => (
-                      <div key={t.id} className="line">
-                        {write && (
-                          <Action doIt={() => request('/tasks/' + t.id, { done: true }, 'PATCH')}>
-                            Done
-                          </Action>
-                        )}
-                        <span className="grow">{t.title}</span>
-                        <ProfileLink p={t.profile} />
-                        <TlpChip value={t.profile.classification} />
-                        <small className="end">{t.due && 'Due ' + date(t.due)}</small>
-                      </div>
-                    ))}
-                  </Panel>
-                )}
-                {queue('Possibles', { rows: h.possibles.oldest, total: h.possibles.total }, '/evidence')}
-                {queue('Due for deletion within 14 days', h.expiring, '/evidence?expiring=true')}
-                <ExpiringSoon />
               </div>
               <div className="stack updates">
                 {!!h.events.length && (
@@ -776,7 +821,7 @@ function Home() {
                 h.expiring.rows,
               ].some((r) => r.length) && (
                 <Empty>
-                  Nothing is waiting for you. <Link to="/actors">Open the actors</Link>
+                  Nothing waits for you <Link to="/actors">Open the actors</Link>
                 </Empty>
               )}
             </div>
@@ -866,8 +911,15 @@ function Frame() {
     window.addEventListener('keydown', help)
     return () => window.removeEventListener('keydown', help)
   }, [nav])
+  const arrived = useRef(false)
   useEffect(() => {
     window.scrollTo(0, 0)
+    // On another page the keyboard goes on from its start, and not from the menu that led there. Somebody typing a
+    // search stays in it.
+    const typing = document.activeElement?.matches('input, textarea')
+    if (arrived.current && !document.querySelector('dialog[open]') && !(typing && loc.pathname === '/search'))
+      document.getElementById('main')?.focus({ preventScroll: true })
+    arrived.current = true
   }, [loc.pathname])
   function navlink(n: string, count?: number) {
     return (
@@ -928,13 +980,13 @@ function Frame() {
               <Icon name="down" />
             </button>
             {panel === 'new' && (
-              <div className="float stack">
-                {['Evidence', 'Actor', 'Group', 'Event'].map((s) => (
-                  <button key={s} onClick={() => change({ new: s.toLowerCase() })}>
+              <Menu>
+                {['Actor', 'Group', 'Event', 'Evidence'].map((s) => (
+                  <button key={s} className="hit" onClick={() => change({ new: s.toLowerCase() })}>
                     {s}
                   </button>
                 ))}
-              </div>
+              </Menu>
             )}
           </div>
         )}
@@ -952,16 +1004,25 @@ function Frame() {
             <Icon name="down" />
           </button>
           {panel === 'account' && (
-            <div className="float stack">
-              <strong>{user.name}</strong>
-              <div className="row">
-                {label('role', user.role)}
-                <TlpChip value={user.clearance} />
+            <Menu>
+              <div className="who">
+                <strong>{user.name}</strong>
+                <div className="row">
+                  {label('role', user.role)}
+                  <TlpChip value={user.clearance} />
+                </div>
               </div>
               <Theme />
-              <Link to="/help">Help and shortcuts</Link>
-              <Link to="/settings?tab=account">Change password</Link>
+              <hr />
+              <Link className="hit" to="/help">
+                Help and shortcuts
+              </Link>
+              <Link className="hit" to="/settings?tab=account">
+                Change password
+              </Link>
+              <hr />
               <Action
+                look="hit"
                 doIt={async () => {
                   await request('/auth/sign-out', {}).catch((e: Problem) => {
                     if (e.code !== 'unauthenticated') throw e
@@ -982,7 +1043,7 @@ function Frame() {
                   Licences
                 </a>
               </small>
-            </div>
+            </Menu>
           )}
         </div>
       </header>
@@ -1047,7 +1108,7 @@ function Frame() {
           <Route path="/help" element={<Help />} />
           <Route
             path="*"
-            element={<ProblemNote error={failure('There is nothing here, or it is not yours to open')} />}
+            element={<ProblemNote error={failure('That page does not exist, or you cannot open it.')} />}
           />
         </Routes>
       </main>
@@ -1085,19 +1146,32 @@ function Portal() {
     </Data>
   )
 }
-type Notice = { id: number; text: string; next?: Next }
+type Notice = { id: number; text: string; next?: Next; at: number }
 function App() {
   const [notices, set] = useState<Notice[]>([]),
     nav = useNavigate(),
+    { pathname } = useLocation(),
     drop = (id: number) => set((now) => now.filter((n) => n.id !== id))
+  // A way back belongs to the page it was offered on. One that was said as the page changed stays.
+  useEffect(() => {
+    set((now) => now.filter((n) => !n.next || n.at > Date.now() - 1000))
+  }, [pathname])
+  useEffect(() => {
+    // Escape puts a notice away, when there is nothing else open for it to close.
+    function away(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) set([])
+    }
+    window.addEventListener('keydown', away)
+    return () => window.removeEventListener('keydown', away)
+  }, [])
   useEffect(() => {
     let last = 0
     const timers = new Set<number>()
     function listen(e: Event) {
       const id = ++last,
-        detail: Omit<Notice, 'id'> = (e as CustomEvent).detail
+        detail: Omit<Notice, 'id' | 'at'> = (e as CustomEvent).detail
       // The same item can be waited for in two places on a page. It is said once.
-      set((now) => [...now.filter((n) => n.text !== detail.text), { ...detail, id }].slice(-3))
+      set((now) => [...now.filter((n) => n.text !== detail.text), { ...detail, id, at: Date.now() }].slice(-3))
       // One that offers a way back stays long enough to take it.
       const t = window.setTimeout(
         () => {
@@ -1123,7 +1197,7 @@ function App() {
       <div aria-live="polite" className="notices">
         {notices.map((n) => (
           <div key={n.id} className="notice">
-            <span>{n.text}</span>
+            <span onClick={() => drop(n.id)}>{n.text}</span>
             {n.next && (
               <button
                 onClick={() => {

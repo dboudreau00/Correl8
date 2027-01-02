@@ -3,12 +3,13 @@ import { Link, useNavigate, useParams } from 'react-router'
 import type * as T from '../contract/types'
 import {
   Action,
-  Download,
   Data,
   date,
+  Download,
   Empty,
   failure,
   filled,
+  Flag,
   Form,
   Heading,
   Paged,
@@ -44,19 +45,22 @@ export function Gates({
   children,
   skipped = [],
   name = (g) => <strong>{g.label}</strong>,
+  must = () => false,
 }: {
   gates: T.Gate[]
   children?: (g: T.Gate) => Slot
   skipped?: string[]
   name?: (g: T.Gate) => Slot
+  must?: (g: T.Gate) => boolean // what nobody can sign past stands first
 }) {
   const done = gates.filter((g) => g.ok)
   return (
     <div className="gates">
       {gates
         .filter((g) => !g.ok)
+        .sort((a, b) => Number(must(b)) - Number(must(a)))
         .map((g) => (
-          <div className="gate" key={g.key}>
+          <div className={must(g) ? 'gate must' : 'gate'} key={g.key}>
             <div>
               {name(g)} <span>{g.detail}</span>
             </div>
@@ -127,11 +131,14 @@ export function Submit({
               {(gates) => {
                 const asked = gates.some(later),
                   // What was not assessed may well have one reason. A requirement that is not met never shares it.
-                  open = gates.filter((g) => !g.ok && g.can_override && g.requirement === 'or_reason')
+                  open = gates.filter((g) => !g.ok && g.can_override && g.requirement === 'or_reason'),
+                  // What has to be done before anything is submitted. No reason signs past it.
+                  first = (g: T.Gate) => !g.ok && !g.can_override && !later(g),
+                  held = gates.filter(first)
                 return (
                 <Form
                   label={asked || review ? 'Submit for review' : 'Submit version'}
-                  disabled={gates.some((g) => !g.ok && !g.can_override && !later(g))}
+                  disabled={!!held.length}
                   done={close}
                   save={async (v) => {
                     const version = await request<T.Version>(root + '/versions', {
@@ -146,6 +153,7 @@ export function Submit({
                   <Gates
                     gates={gates}
                     skipped={notAssessed(a)}
+                    must={first}
                     name={(g) => (
                       <button
                         type="button"
@@ -167,6 +175,9 @@ export function Submit({
                     )}
                   >
                     {(g) =>
+                      first(g) ? (
+                        <Flag tone="warn">Has to be done first</Flag>
+                      ) : (
                       g.can_override &&
                       (!open.includes(g) ? (
                         <details>
@@ -204,6 +215,7 @@ export function Submit({
                           )}
                         </div>
                       ))
+                      )
                     }
                   </Gates>
                   {!asked && (
@@ -221,6 +233,11 @@ export function Submit({
                   )}
                   {gates.some((g) => !g.ok && g.can_override) && (
                     <small>Override reasons are printed in the report.</small>
+                  )}
+                  {!!held.length && (
+                    <p role="status" className="warning">
+                      Cannot be submitted yet: {held.map((g) => g.label).join(', ')}.
+                    </p>
                   )}
                 </Form>
                 )
@@ -263,7 +280,7 @@ function Generate({ v, close }: { v: T.VersionDetail; close: () => void }) {
           throw all && left.length === 1
             ? left[0].why
             : {
-                ...failure(left.length + ' of ' + wanted.length + ' could not be made'),
+                ...failure(left.length + ' of ' + wanted.length + ' could not be made.'),
                 reasons: left.map(
                   (x) => label('report', x.type) + ': ' + [x.why.message, ...x.why.reasons].join(' '),
                 ),
@@ -321,18 +338,28 @@ function Generate({ v, close }: { v: T.VersionDetail; close: () => void }) {
   )
 }
 export function ReportActions({ a }: { a: T.ProfilePage }) {
+  return (
+    a.profile.can_write && (
+      <>
+        <Submit a={a} />
+        <Report a={a} />
+      </>
+    )
+  )
+}
+/** What leaves a profile: the reports of its finished version, or a working copy. */
+export function Report({ a, primary }: { a: T.ProfilePage; primary?: boolean }) {
   const version = a.versions.find((v) => v.state === 'COMPLETE'),
     nav = useNavigate()
   return (
     a.profile.can_write && (
       <>
-        <Submit a={a} />
         {bad(a) ? (
           <button disabled title="Exports are off while a file does not match its hash">
             Report
           </button>
         ) : (
-          <Popup title="Report" label="Report">
+          <Popup title="Report" label="Report" primary={primary}>
             {(close) => (
               <>
                 {version ? (
@@ -389,28 +416,37 @@ function Versions({ rows, none }: { rows: T.Version[]; none: string }) {
 function Files({ rows, off = false }: { rows: T.ReportRow[]; off?: boolean }) {
   const { label } = useSession()
   return rows.map((r) => (
-    <div key={r.id} className="line report-row">
-      <ProfileLink p={r.profile} />
-      <TlpChip value={r.classification} />
-      {label('report', r.type)}
-      {r.superseded_at ? <s className="mono">{r.filename}</s> : <code>{r.filename}</code>}
-      {r.superseded_at && (
-        <span className="due">
-          Superseded {date(r.superseded_at)}. {r.superseded_reason}
+    // Whose it is, what it is and its label on the first line. Under it what became of it, then the small print and the
+    // one thing to do with it.
+    <div key={r.id} className="line report-row filed">
+      <div className="between nowrap">
+        <span className="row">
+          <ProfileLink p={r.profile} />
+          <span>{label('report', r.type)}</span>
+          {r.superseded_at ? <s className="mono">{r.filename}</s> : <code>{r.filename}</code>}
         </span>
+        <TlpChip value={r.classification} />
+      </div>
+      {r.superseded_at && (
+        <div className="row">
+          <Flag tone="warn">Superseded {date(r.superseded_at)}</Flag>
+          <span className="note">{r.superseded_reason}</span>
+        </div>
       )}
-      <span className="end row">
-        <small>
-          Version {r.version}, {date(r.created_at)}
-        </small>
-        <FileHash value={r.sha256} />
-        <ActivityLink id={r.id} />
+      <div className="between">
+        <span className="row">
+          <small>
+            Version {r.version}, {date(r.created_at)}
+          </small>
+          <FileHash value={r.sha256} />
+          <ActivityLink id={r.id} />
+        </span>
         {!off && (
-          <Download path={'/reports/' + r.id + '/download'} filename={r.filename}>
+          <Download look="small" path={'/reports/' + r.id + '/download'} filename={r.filename}>
             Download
           </Download>
         )}
-      </span>
+      </div>
     </div>
   ))
 }
@@ -429,18 +465,20 @@ export function ProfileReports({ a }: { a: T.ProfilePage }) {
 export function Reports() {
   const { params, change } = useParamsState(),
     { reviewer, me } = useSession(),
-    queue = reviewer || me.counts.reviews > 0
+    queue = reviewer || me.counts.reviews > 0,
+    // Somebody with versions waiting opens on them.
+    tab = queue && (params.tab ? params.tab === 'review' : me.counts.reviews > 0) ? 'review' : 'all'
   return (
     <>
       <Heading>Reports</Heading>
       {queue && (
         <Tabs
           items={{ all: 'All', review: 'To review' + (me.counts.reviews ? ' ' + me.counts.reviews : '') }}
-          current={params.tab || 'all'}
+          current={tab}
           on={(tab) => change({ tab, q: '' })}
         />
       )}
-      {params.tab === 'review' && queue ? (
+      {tab === 'review' ? (
         <section className="panel">
           <Data<T.Home> path="/home">
             {(h) => <Versions rows={h.reviews} none="No versions waiting for you" />}
@@ -525,21 +563,26 @@ export function Review() {
       {(v) => (
         <>
           <Heading
-            actions={
+            beside={
               <>
-                <StateChip group="version_state" value={v.state} />
                 <TlpChip value={v.classification} />
+                <StateChip group="version_state" value={v.state} />
               </>
             }
           >
             Version {v.number}
           </Heading>
-          <div className="stack">
+          <div className="stack underbar">
             <div className="row">
               <ProfileLink p={v.profile} />
-              {label('report', v.purpose)} · {v.author.name} · {stamp(v.created_at)} · Policy{' '}
-              {v.policy_version}
+              <span>{label('report', v.purpose)}</span>
+              <small>
+                {v.author.name}, {stamp(v.created_at)}
+              </small>
+              <small>Policy {v.policy_version}</small>
             </div>
+            {/* Where it stands, and why nothing can be done about it here, is said where a status belongs. */}
+            {v.state === 'IN_REVIEW' && v.review.why && <p className="warning">{v.review.why}</p>}
             {v.names_person && <p className="warning">This version names a person.</p>}
             {!!v.withheld.length && <p className="warning">Not shown to you: {v.withheld.join(', ')}</p>}
             <Panel title="Claims">
@@ -553,7 +596,12 @@ export function Review() {
             <Panel title="Requirements">
               <div className="pad">
                 {/* What was signed past is listed once, with the reason for it. */}
-                <Gates gates={v.gates.filter((g) => g.ok || !v.overrides.some((o) => o.gate === g.key))} />
+                {/* That somebody else has to approve it is what this page is for, so it is not listed as missing. */}
+                <Gates
+                  gates={v.gates.filter(
+                    (g) => g.ok || !(v.overrides.some((o) => o.gate === g.key) || later(g)),
+                  )}
+                />
               </div>
             </Panel>
             {!!v.overrides.length && (
@@ -579,11 +627,13 @@ export function Review() {
                 ))}
               </Panel>
             )}
-            {v.state === 'IN_REVIEW' && (
-              <>
-                {v.review.why && <p className="warning">{v.review.why}</p>}
-                {v.review.allowed && (
-                  <div className="row">
+          </div>
+          {/* The decision, and what leaves a finished version, stay in sight however long the version is. */}
+          {((v.state === 'IN_REVIEW' && v.review.allowed) || (write && !!v.can_report.length)) && (
+            <footer className="complete">
+              <div className="row">
+                {v.state === 'IN_REVIEW' && v.review.allowed && (
+                  <>
                     {['APPROVED', 'RETURNED'].map((decision, i) => (
                       <Popup
                         key={decision}
@@ -624,22 +674,22 @@ export function Review() {
                         )}
                       </Popup>
                     ))}
-                  </div>
+                  </>
                 )}
-              </>
-            )}
-            {write && !!v.can_report.length && (
-              <div className="row">
-                <SealCited version={v.id} />
-                <Popup label="Report" title="Report" primary>
-                  {(close) => <Generate v={v} close={close} />}
-                </Popup>
-                <Link className="button" to={'/versions/' + v.id + '/report'}>
-                  Custom report
-                </Link>
+                {write && !!v.can_report.length && (
+                  <>
+                    <Popup label="Report" title="Report" primary={v.state !== 'IN_REVIEW'}>
+                      {(close) => <Generate v={v} close={close} />}
+                    </Popup>
+                    <Link className="button" to={'/versions/' + v.id + '/report'}>
+                      Custom report
+                    </Link>
+                    <SealCited version={v.id} />
+                  </>
+                )}
               </div>
-            )}
-          </div>
+            </footer>
+          )}
         </>
       )}
     </Data>

@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type FormEvent } from 'react'
+import { useRef, useState, type DragEvent, type FormEvent } from 'react'
 import type * as T from '../contract/types'
 import {
   Action,
@@ -9,6 +9,7 @@ import {
   date,
   Dialog,
   Empty,
+  Flag,
   Form,
   ItemLink,
   ItemTitle,
@@ -25,7 +26,9 @@ import {
   refresh,
   request,
   short,
+  type Slot,
   split,
+  StateChip,
   TlpChip,
   useSession,
   Why,
@@ -43,12 +46,14 @@ export function GradeForm({
   path,
   done,
   about = path,
+  aside,
 }: {
   now: Grade
   cap?: Pick<T.Claim, 'cap' | 'cap_reasons' | 'to_raise'>
   path: string
   done: () => void
   about?: string
+  aside?: Slot
 }) {
   const { label } = useSession(),
     top = cap ? levels.indexOf(cap.cap || '') : 2,
@@ -67,6 +72,7 @@ export function GradeForm({
       }}
       disabled={top < 0}
       done={done}
+      aside={aside}
     >
       <label>
         Is this true?
@@ -219,8 +225,7 @@ function Attach({
   first?: string
   close: () => void
 }) {
-  const { label } = useSession(),
-    intake = useIntake(),
+  const intake = useIntake(),
     free = items
       .filter((i) => (usable(i) || possible(i)) && !c.items.some((x) => x.id === i.id))
       .sort((x, y) => y.created_at.localeCompare(x.created_at)),
@@ -302,7 +307,7 @@ function Attach({
             <span className="row metadata">
               <KindIcon kind={i.kind} branding={i.branding} />
               <small>{date(i.occurred_at ?? i.created_at)}</small>
-              {i.state === 'SEALED' && <small>{label('state', i.state)}</small>}
+              {i.state === 'SEALED' && <StateChip value={i.state} />}
               {i.processing === 'PENDING' && <small>Reading...</small>}
             </span>
             {i.excerpt && <span className={on ? 'pre' : 'one'}>{excerpt(i)}</span>}
@@ -460,10 +465,8 @@ export function ClaimGrade({
                 {rows.map((i) => (
                   <div className="between support" key={i.id}>
                     <span>
-                      <ItemLink i={i} />{' '}
-                      <small>
-                        {[label('state', i.state), i.original_deleted && 'Original deleted', i.note].filter(Boolean).join(' · ')}
-                      </small>
+                      <ItemLink i={i} /> <StateChip value={i.state} />{' '}
+                      <small>{[i.original_deleted && 'Original deleted', i.note].filter(Boolean).join(' · ')}</small>
                     </span>
                     {write && (
                       <Action doIt={() => request(root + '/items/' + i.id, undefined, 'DELETE')}>
@@ -473,11 +476,11 @@ export function ClaimGrade({
                   </div>
                 ))}
                 {!rows.length && <p>Nothing supports this yet</p>}
+                {role === 'SUPPORTS' && !!c.hidden_items && <p>and {c.hidden_items} items you cannot open</p>}
                 {role === 'SUPPORTS' && write && p && items && <Support c={c} p={p} items={items} />}
               </div>
             ) : null
           })}
-          {!!c.hidden_items && <p>and {c.hidden_items} items you cannot open</p>}
           {c.contradiction_note && (
             <div>
               <h3>How the contradiction was dealt with</h3>
@@ -500,20 +503,29 @@ export function ClaimGrade({
               ))}
             </div>
           )}
-          {write && <GradeForm path={root + '/grade'} now={c} cap={c} done={close} about={p?.id} />}
           {write && (
-            <div className="row foot">
-              <Edit c={c} />
-              <Confirm
-                label="Withdraw"
-                title={'Withdraw ' + c.label}
-                reason="Why?"
-                doIt={(reason) => request(root + '/withdraw', { reason })}
-              >
-                The claim leaves the profile for good, and a report that used it is marked superseded. The
-                history keeps it.
-              </Confirm>
-            </div>
+            <GradeForm
+              path={root + '/grade'}
+              now={c}
+              cap={c}
+              done={close}
+              about={p?.id}
+              aside={
+                <>
+                  <Edit c={c} />
+                  <Confirm
+                    label="Withdraw"
+                    title={'Withdraw ' + c.label}
+                    reason="Why?"
+                    look="danger"
+                    doIt={(reason) => request(root + '/withdraw', { reason })}
+                  >
+                    The claim leaves the profile for good, and a report that used it is marked superseded. The
+                    history keeps it.
+                  </Confirm>
+                </>
+              }
+            />
           )}
         </>
       )}
@@ -580,7 +592,7 @@ export function ClaimRow({
               {role === 'SUPPORTS' ? 'Rests on' : 'Contradicted by'}{' '}
               {rows.slice(0, 3).map((i) => (
                 <span key={i.id}>
-                  <ItemLink i={i} /> ({label('state', i.state)})
+                  <ItemLink i={i} /> <StateChip value={i.state} />
                 </span>
               ))}
               {rows.length > 3 && <span>and {rows.length - 3} more</span>}
@@ -601,10 +613,10 @@ export function ClaimRow({
         ))}
         {a.classification !== c.classification && <TlpChip value={c.classification} />}
         {c.stance && <span className="chip">{label('stance', c.stance)}</span>}
-        {!supported && !c.hidden_items && <small>Nothing supports this yet</small>}
-        {c.has_open_contradiction && <small className="due">Contradicted</small>}
-        {c.stale && <small className="due">Stale</small>}
-        {c.may_raise && <small>Could be raised</small>}
+        {!supported && !c.hidden_items && <Flag>Nothing supports this yet</Flag>}
+        {c.has_open_contradiction && <Flag tone="bad">Contradicted</Flag>}
+        {c.stale && <Flag tone="warn">Stale</Flag>}
+        {c.may_raise && <Flag>Could be raised</Flag>}
         {!!c.hidden_items && (
           <small>
             {c.items.length} visible and {c.hidden_items} items you cannot open
@@ -628,19 +640,36 @@ export function ClaimRow({
                 )}
               </Popup>
             )}
+            <Edit c={c} />
           </>
         )}
       </div>
     </article>
   )
 }
-function AddClaim({ p, items }: { p: T.ProfileCard; items: T.ItemCard[] }) {
+function AddClaim({
+  p,
+  items,
+  start,
+  done,
+}: {
+  p: T.ProfileCard
+  items: T.ItemCard[]
+  start: boolean
+  done: () => void
+}) {
   const { user, meta } = useSession(),
     [section, set] = useState('OVERVIEW'),
+    first = useRef<HTMLInputElement>(null),
     accepted = items.filter(usable).sort((x, y) => y.created_at.localeCompare(x.created_at))
   return (
     <Form
       label="Add claim"
+      // Evidence comes before claims, so while nothing is accepted the one solid button on the page is Add evidence.
+      secondary={!accepted.length}
+      // The next claim is typed straight on, once the form is no longer saving.
+      done={done}
+      settled={() => first.current?.focus()}
       save={({ rests_on, ...v }) =>
         request('/profiles/' + p.id + '/claims', {
           ...v,
@@ -653,7 +682,15 @@ function AddClaim({ p, items }: { p: T.ProfileCard; items: T.ItemCard[] }) {
       <div className="grid">
         <label>
           Label
-          <input required name="label" maxLength={120} placeholder="Role" data-step="first_claim" />
+          <input
+            ref={first}
+            required
+            name="label"
+            maxLength={120}
+            placeholder="Role"
+            data-step="first_claim"
+            autoFocus={start}
+          />
         </label>
         <label>
           Value
@@ -714,10 +751,10 @@ export function Claims({ a }: { a: T.ProfilePage }) {
         ) : (
           <Panel
             title="Add claim"
-            action={a.claims.length > 0 && <button onClick={() => add(false)}>Close</button>}
+            action={a.claims.length > 0 && <button onClick={() => add(false)}>Cancel</button>}
           >
             <div className="pad">
-              <AddClaim p={p} items={a.items} />
+              <AddClaim p={p} items={a.items} start={adding} done={() => add(true)} />
             </div>
           </Panel>
         )

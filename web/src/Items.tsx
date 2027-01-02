@@ -20,10 +20,12 @@ import {
   Icon,
   Identifier,
   ItemLink,
-  KindIcon,
+  ItemTitle,
   keep,
+  KindIcon,
   learned,
   Loading,
+  num,
   Options,
   Panel,
   Popup,
@@ -38,14 +40,14 @@ import {
   short,
   stamp,
   StateChip,
+  Suggested,
   Table,
   TlpChip,
-  ItemTitle,
+  urlFor,
   useAction,
   useData,
   useParamsState,
   useSession,
-  urlFor,
   Why,
 } from './core'
 import { StillThere } from './Forums'
@@ -60,6 +62,13 @@ export const usable = (i: T.ItemCard) =>
 export const bad = (a: T.ProfilePage) =>
   a.items.some((i) => i.integrity_failed && !i.purged_at && i.state !== 'RULED_OUT')
 export const excerpt = (i: T.ItemCard) => (i.kind === 'LINK' ? defang(i.excerpt) : i.excerpt)
+// A text without a title is called by its first words, and printing both says the same thing twice.
+const echoes = (i: T.ItemCard) => !!i.excerpt && i.excerpt.startsWith(i.title.replace(/…$/, ''))
+// What the excerpt says beyond the title.
+function beyond(i: T.ItemCard) {
+  const more = echoes(i) ? i.excerpt.slice(i.title.replace(/…$/, '').length).trim() : ''
+  return echoes(i) ? more && '…' + more : excerpt(i)
+}
 export const hashError = (
   <div className="problem" role="alert">
     <strong>A file no longer matches its hash</strong>
@@ -159,9 +168,11 @@ export function Decide({
     )
   return (
     <Dialog title={action === 'Link' && who ? 'Link to ' + short(who.display_name) : action} close={close}>
-      <strong>
-        <ItemTitle title={i.title} />
-      </strong>
+      {!echoes(i) && (
+        <strong>
+          <ItemTitle title={i.title} />
+        </strong>
+      )}
       <Material
         i={i}
         open={
@@ -239,13 +250,13 @@ export function Decide({
           </>
         )}
         {action === 'Rule out' && (
-          <p>
+          <div className="warning">
             {i.state === 'SEALED'
               ? 'The locked copy stays until its lock ends. Claims lose its support.'
               : i.state === 'LINKED'
                 ? 'Claims lose its support, and it becomes due for deletion.'
                 : 'It stays on the list for deletion.'}
-          </p>
+          </div>
         )}
       </Form>
     </Dialog>
@@ -267,6 +278,7 @@ export const Line = createContext<{ ids: string[]; set: (ids: string[]) => void 
   set: () => {},
 })
 export const judgingKeys: Record<string, Decision> = { l: 'Link', s: 'Seal', r: 'Rule out' }
+const keyOf = (k: Decision) => Object.keys(judgingKeys).find((x) => judgingKeys[x] === k)?.toUpperCase()
 export const typing = (e: KeyboardEvent) =>
   e.ctrlKey ||
   e.altKey ||
@@ -278,13 +290,15 @@ function Controls({
   p,
   drawer = false,
   keys = false,
+  hints = keys,
   done,
   step,
 }: {
   i: T.ItemCard
   p?: T.ProfileRef
   drawer?: boolean
-  keys?: boolean
+  keys?: boolean // the keys are listened for here
+  hints?: boolean // the keys are listened for by the list this stands in
   done?: () => void
   step?: boolean
 }) {
@@ -311,6 +325,9 @@ function Controls({
             className={k === 'Link' ? 'lead' : ''}
             data-step={step && k === 'Seal' ? 'sealed_exhibit' : undefined}
             disabled={!allowed(i, k)}
+            // The key that does the same, where the keys are listening.
+            title={hints && keyOf(k) ? 'Key ' + keyOf(k) : undefined}
+            aria-keyshortcuts={hints ? keyOf(k) : undefined}
             onClick={() => set(k)}
           >
             {k}
@@ -349,12 +366,14 @@ export function ItemRow({
   write,
   compact = false,
   step,
+  keys = false,
 }: {
   i: T.ItemCard & { profile?: T.ProfileRef }
   p?: T.ProfileRef
   write: boolean
   compact?: boolean
   step?: boolean
+  keys?: boolean // the list it stands in listens for L, S and R
 }) {
   const days = i.retention_until ? Math.ceil((Date.parse(i.retention_until) - Date.now()) / 86400000) : 99
   return (
@@ -385,25 +404,25 @@ export function ItemRow({
           ) : i.processing === 'FAILED' ? (
             <div className="problem">{i.processing_note || 'This file could not be read'}</div>
           ) : (
-            i.excerpt && <p>{excerpt(i)}</p>
+            beyond(i) && <p>{beyond(i)}</p>
           )}
           {i.original_deleted && <small className="due">The original was deleted. What matched stays.</small>}
           {i.kind === 'LINK' && i.processing_note && <small className="due">{i.processing_note}</small>}
           {days <= 14 && !i.original_deleted && (
-            <small className="due" title={date(i.retention_until)}>
+            <span className="chip warn" title={date(i.retention_until)}>
               {days > 1
                 ? days + ' days until deletion'
                 : days === 1
                   ? '1 day until deletion'
                   : 'Due for deletion'}
-            </small>
+            </span>
           )}
           {i.relevance && (
             <div>
               Is this about {named(i, p)}? <Confidence value={i.relevance} />
             </div>
           )}
-          {write && <Controls i={i} p={p ?? i.profile} step={step} />}
+          {write && <Controls i={i} p={p ?? i.profile} step={step} hints={keys} />}
         </>
       )}
     </article>
@@ -480,7 +499,7 @@ function Alike({ x, here }: { x: T.BrandAsset['looks_like'][number]; here: strin
           )}
         </p>
         <div className="row">
-          <small>Suggested</small>
+          <Suggested />
           {!own && <Link to={'/compare?a=' + here + '&b=' + x.profile.id}>Compare</Link>}
         </div>
       </div>
@@ -503,7 +522,6 @@ export function Alikes({ found, here }: { found: T.BrandAsset['looks_like']; her
     </>
   )
 }
-export const uncounted = 'Not judged yet. They count for nothing until somebody links or seals them.'
 export function Tray({ a }: { a: T.ProfilePage }) {
   const p = a.profile,
     { meta } = useSession(),
@@ -517,12 +535,11 @@ export function Tray({ a }: { a: T.ProfilePage }) {
         </h2>
         {p.can_write && items.length > 1 && <Link to={'/evidence?profile_id=' + p.id}>Judge together</Link>}
         {p.can_write && (
-          <button aria-label="Add evidence" onClick={() => intake({})}>
-            +
+          <button className="icon" aria-label="Add a possible" title="Add a possible" onClick={() => intake({})}>
+            <Icon name="plus" />
           </button>
         )}
       </div>
-      <small>{uncounted}</small>
       {p.can_write &&
         (meta.files_accepted ? (
           <Browse take={(files) => intake({ files })}>Drop or paste files, text or links</Browse>
@@ -544,8 +561,8 @@ export function Tray({ a }: { a: T.ProfilePage }) {
 export function BrandFilter() {
   return (
     <>
-      <option value="">With or without branding</option>
-      <option value="any">All branding</option>
+      <option value="">All</option>
+      <option value="any">Any branding</option>
       <Options group="branding" values={brandKinds} />
     </>
   )
@@ -553,6 +570,7 @@ export function BrandFilter() {
 const wide = matchMedia('(min-width: 1100px)')
 export function EvidenceTab({ a }: { a: T.ProfilePage }) {
   const { params, change } = useParamsState(),
+    intake = useIntake(),
     { meta, label } = useSession(),
     { kind, branding: brand, q = '' } = params,
     count = (s: string) => a.items.filter((i) => inState(i, s)).length,
@@ -586,25 +604,16 @@ export function EvidenceTab({ a }: { a: T.ProfilePage }) {
   return (
     <div className="stack">
       <GoingSoon items={a.items} />
-      <div className="row">
+      <div className="row filters">
         <SearchBox label="Search this evidence" value={q} on={(q) => change({ q })} />
-        <Download path={'/profiles/' + a.profile.id + '/disclosure.pdf'} filename={a.profile.display_name + '-disclosure-schedule.pdf'}>
-          Disclosure schedule PDF
-        </Download>
-        <Download path={'/profiles/' + a.profile.id + '/disclosure.csv'} filename={a.profile.display_name + '-disclosure-schedule.csv'}>
-          Disclosure schedule CSV
-        </Download>
-        <button onClick={() => change({ trash: '1' })}>Trash</button>
-      </div>
-      <div className="grid thirds">
         <label>
           State
           <select value={state} onChange={(e) => change({ state: e.target.value })}>
-            <option value="ALL">All states {a.items.length}</option>
-            <option value="ACCEPTED">Linked or sealed {count('ACCEPTED')}</option>
+            <option value="ALL">All</option>
+            <option value="ACCEPTED">Linked or sealed</option>
             {Object.keys(meta.labels.state).map((s) => (
               <option key={s} value={s}>
-                {label('state', s)} {count(s)}
+                {label('state', s)}
               </option>
             ))}
           </select>
@@ -612,7 +621,7 @@ export function EvidenceTab({ a }: { a: T.ProfilePage }) {
         <label>
           Kind
           <select value={kind ?? ''} onChange={(e) => change({ kind: e.target.value })}>
-            <option value="">All kinds</option>
+            <option value="">All</option>
             <Options group="kind" />
           </select>
         </label>
@@ -622,6 +631,38 @@ export function EvidenceTab({ a }: { a: T.ProfilePage }) {
             <BrandFilter />
           </select>
         </label>
+      </div>
+      {/* How many are listed, and what leaves the list: quiet, at the end of the bar. */}
+      <div className="between listfoot">
+        <p className="count">
+          {list.length === a.items.length
+            ? many(a.items.length, 'item')
+            : list.length + ' of ' + many(a.items.length, 'item')}
+        </p>
+        <button className="quiet small last" onClick={() => change({ trash: '1' })}>
+          Trash
+        </button>
+        <span className="row">
+          {/* A schedule lists what there is, or answers for a case. With neither there is nothing to print. */}
+          {(a.items.length > 0 || !!a.profile.case_reference) && (
+            <>
+              <Download
+                look="quiet small"
+                path={'/profiles/' + a.profile.id + '/disclosure.pdf'}
+                filename={a.profile.display_name + '-disclosure-schedule.pdf'}
+              >
+                Disclosure schedule PDF
+              </Download>
+              <Download
+                look="quiet small"
+                path={'/profiles/' + a.profile.id + '/disclosure.csv'}
+                filename={a.profile.display_name + '-disclosure-schedule.csv'}
+              >
+                Disclosure schedule CSV
+              </Download>
+            </>
+          )}
+        </span>
       </div>
       {list.length ? (
         under.get('')?.map((i) => (
@@ -633,11 +674,15 @@ export function EvidenceTab({ a }: { a: T.ProfilePage }) {
       ) : a.items.length ? (
         <Empty clear={() => change({ state: 'ALL', kind: '', branding: '', q: '' })}>No results</Empty>
       ) : (
-        <Empty>No evidence yet</Empty>
+        <Empty>
+          No evidence yet
+          {a.profile.can_write && <button onClick={() => intake({})}>Add evidence</button>}
+        </Empty>
       )}
     </div>
   )
 }
+const many = (n: number, one: string) => num(n) + ' ' + one + (n === 1 ? '' : 's')
 const inState = (i: T.ItemCard, state: string) =>
   state === 'ALL' || (state === 'ACCEPTED' ? ['LINKED', 'SEALED'].includes(i.state) : i.state === state)
 // One line for each speaker. The control shows what has been said so far, and choosing saves.
@@ -691,7 +736,7 @@ function SpeakerRow({ s, d }: { s: T.Speaker; d: T.ItemDetail }) {
         <SpeakerBadge speaker={s.name} subject={s.profile?.id === d.profile_id} />
         <code title={s.name}>{s.name}</code>
       </span>
-      <small>{s.messages.toLocaleString('en-US')}</small>
+      <small>{num(s.messages)}</small>
       {d.can_write ? (
         <select
           aria-label={'Who is ' + s.name}
@@ -831,17 +876,16 @@ function Messages({ d }: { d: T.ItemDetail }) {
           />
         </label>
       </div>
-      <form
-        className="row nowrap"
-        onSubmit={(e) => {
-          e.preventDefault()
-          find(String(new FormData(e.currentTarget).get('q')).trim())
-          go(0)
-        }}
-      >
-        <input name="q" type="search" aria-label="Search messages" placeholder="Search messages" />
-        <button>Search</button>
-      </form>
+      <div className="row nowrap">
+        <SearchBox
+          label="Search messages"
+          value={words}
+          on={(q) => {
+            find(q.trim())
+            go(0)
+          }}
+        />
+      </div>
       {act.note}
       {r.isPending && <Loading />}
       <ProblemNote error={r.error} retry={() => void r.refetch()} />
@@ -868,7 +912,7 @@ function Messages({ d }: { d: T.ItemDetail }) {
           <button disabled={!at} onClick={() => go(Math.max(0, at - page))}>
             Earlier
           </button>
-          {at + 1} to {Math.min(at + page, total)} of {total.toLocaleString('en-US')}
+          {at + 1} to {Math.min(at + page, total)} of {num(total)}
           <button disabled={at + page >= total} onClick={() => go(at + page)}>
             Later
           </button>
@@ -979,7 +1023,7 @@ function Dump({ d }: { d: T.ItemDetail }) {
       {x && (
         <>
           <strong>
-            {x.lines.toLocaleString('en-US')} rows read, {x.matched.toLocaleString('en-US')} kept
+            {num(x.lines)} rows read, {num(x.matched)} kept
           </strong>
           {x.truncated && <p>The listing is cut short</p>}
           {x.original_deleted && <p>The original was deleted. The matches stay.</p>}
@@ -1421,10 +1465,10 @@ function Details({ d }: { d: T.ItemDetail }) {
     d.original_deleted && ['Original', 'Deleted when its time was up. The hash, the listing and what matched stay.'],
   ].filter((r) => !!r)
   return (
-    <>
-      <div className="between">
-        <h2>Details</h2>
-        <div className="row">
+    <Panel
+      title="Details"
+      action={
+        <div className="row controls">
           {d.can_write && d.state !== 'SEALED' && <Edit key={d.kind} d={d} />}
           {d.can_write && d.state === 'SEALED' && <ExhibitRef d={d} />}
           {d.can_write && d.retention_until && !d.original_deleted && <Keep d={d} />}
@@ -1443,14 +1487,15 @@ function Details({ d }: { d: T.ItemDetail }) {
           )}
           <Receipt d={d} />
         </div>
-      </div>
+      }
+    >
       {matches !== undefined && (
         <p role="status" className={matches ? 'success' : 'problem'}>
           {matches ? 'The file matches its hash' : 'The file does not match its hash'}
         </p>
       )}
       <Table look="fields" cols={['Field', 'Value']} rows={rows} />
-    </>
+    </Panel>
   )
 }
 function Content({
@@ -1503,11 +1548,15 @@ function Content({
           {d.can_write && (
             <div className="row">
               <Controls i={d} p={d.profile} drawer keys={keys} done={judged} />
-              <Action doIt={() => request(path, { pinned: !d.pinned }, 'PATCH')}>
-                {d.pinned ? 'Unpin' : 'Pin'}
-              </Action>
-              {d.state !== 'SEALED' && !d.parent_id && <Move d={d} />}
-              {['POSSIBLE', 'RULED_OUT'].includes(d.state) && d.processing !== 'PENDING' && <DeleteItem i={d} done={gone} />}
+              <span className="row controls end">
+                <Action doIt={() => request(path, { pinned: !d.pinned }, 'PATCH')}>
+                  {d.pinned ? 'Unpin' : 'Pin'}
+                </Action>
+                {d.state !== 'SEALED' && !d.parent_id && <Move d={d} />}
+                {['POSSIBLE', 'RULED_OUT'].includes(d.state) && d.processing !== 'PENDING' && (
+                  <DeleteItem i={d} done={gone} />
+                )}
+              </span>
             </div>
           )}
           <div>

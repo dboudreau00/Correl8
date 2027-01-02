@@ -1,6 +1,6 @@
 import { Link } from 'react-router'
 import type * as T from '../contract/types'
-import { Copy, defang, Empty, Paged, ProfileLink, Table, urlFor, useSession } from './core'
+import { Copy, defang, Empty, num, Paged, ProfileLink, Table, urlFor, useSession } from './core'
 import './audit.css'
 type Detail = Record<string, unknown>
 type Label = (group: string, value: string) => string
@@ -207,8 +207,8 @@ export function ActivityLog({
       {(rows, total) =>
         rows.length ? (
           <>
-            <p className="pad count">
-              {total.toLocaleString('en-US')} {total === 1 ? 'row' : 'rows'}
+            <p className="count above">
+              {num(total)} {total === 1 ? 'row' : 'rows'}
             </p>
             <Table
               look="audit"

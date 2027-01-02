@@ -278,7 +278,7 @@ function RenewOne({ p, again }: { p: T.Partner; again: () => void }) {
 }
 function Edit({ p }: { p: T.Partner }) {
   return (
-    <Popup label="Edit" title={p.name} roomy>
+    <Popup label="Edit" title={'Edit ' + p.name} roomy>
       {(close) => <EditForm p={p} close={close} />}
     </Popup>
   )
@@ -400,6 +400,7 @@ function Buttons({ p, on, self, rows }: { p: T.Partner; on: boolean; self: T.Par
       {p.state !== 'ENDED' && (
         <Confirm
           label="End"
+          final
           title={'End the connection with ' + p.name}
           reason="Why does it end?"
           doIt={(reason) => request(at + '/end', { reason })}
@@ -491,14 +492,14 @@ function Ours({ self, some }: { self: T.PartnerSelf; some: boolean }) {
               On <small>{self.sharing_by + ', ' + stamp(self.sharing_at!)}</small>
             </>
           ) : (
-            <>Off {!user.master && <small>A master administrator can allow it</small>}</>
+            <>Off {!user.master && <small>A master administrator can allow it.</small>}</>
           )}
         </dd>
         <dt>Name</dt>
         <dd className="row">
           {self.name || 'None'}
           {!!self.name && (
-            <Popup label="Edit" title="What other firms call you">
+            <Popup label="Edit" title="Edit this firm’s name">
               {(close) => (
                 <Form
                   label="Save"

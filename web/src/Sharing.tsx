@@ -86,7 +86,7 @@ const More = ({ of }: { of: { name: string; text: string }[] | undefined }) =>
 
 function Send({ t, start }: { t: Thread; start?: boolean }) {
   return (
-    <Popup label="Review and send" title={'To ' + t.partner.name} primary roomy start={start} step="send">
+    <Popup label="Review and send" title={'Send to ' + t.partner.name} primary roomy start={start} step="send">
       {(close) => (
         <Data<T.SharePreview> path={at(t) + '/preview'}>
           {(p) => (
@@ -203,7 +203,7 @@ function Graded({ e }: { e: { type?: string; confidence?: T.Confidence | null; s
 }
 function Word({ t }: { t: Thread }) {
   return (
-    <Popup label="Our verdict" title={'To ' + t.partner.name}>
+    <Popup label="Our verdict" title={'Our verdict for ' + t.partner.name}>
       {(close) => <WordForm t={t} close={close} />}
     </Popup>
   )
@@ -277,7 +277,9 @@ function Keep({ t, k, name }: { t: Thread; k: string; name: string }) {
         >
           <p className="words">{name}</p>
           <label>
-            Why, if you want to say
+            <span>
+              Why <small>Optional</small>
+            </span>
             <input name="reason" maxLength={2000} />
           </label>
         </Form>
@@ -477,6 +479,7 @@ function Firm({ t, here, write }: { t: Thread; here?: string; write: boolean }) 
               <Confirm
                 label="Withdraw"
                 title="Withdraw what we shared"
+                look="danger"
                 reason="Why? They read this"
                 doIt={(reason) => request(at(t) + '/withdraw', { reason })}
               >
@@ -504,11 +507,12 @@ function Close({ t }: { t: Thread }) {
         nav('/sharing')
       }}
     >
-      Remove draft
+      Discard draft
     </Action>
   ) : (
     <Confirm
       label={t.profile ? 'Close sharing' : 'Decline'}
+      look={t.profile ? 'danger' : ''}
       title={t.profile ? 'Close sharing with ' + t.partner.name : 'Decline this'}
       reason="Why? They read this"
       doIt={async (reason) => {
@@ -790,7 +794,7 @@ function Board({ a, here }: { a: T.SharePage; here?: string }) {
         ))}
       </div>
       {!!a.rows.length && (
-        <div className="between">
+        <div className="between strip">
           <Tabs
             items={{ todo: 'To decide ' + decide, differ: 'Differs ' + differ.length, all: 'All ' + a.rows.length }}
             current={show}
@@ -837,7 +841,7 @@ function Share({ a }: { a: T.SharePage }) {
     ),
     mine = a.rows.filter((r) => r.ours)
   return (
-    <Popup label="Share with a firm" title={'Share ' + a.profile!.display_name} primary roomy step="share">
+    <Popup label="Share with a firm" title={'Share ' + a.profile!.display_name} roomy step="share">
       {() => <Chosen mine={mine} a={a} firm={firm} pick={pick} go={(id) => nav('/sharing/' + id, { state: { send: id } })} />}
     </Popup>
   )
@@ -970,9 +974,12 @@ export function SharedPage() {
         const t = a.threads[0]
         return (
           <>
-            <Heading actions={a.profile && <ProfileLink p={a.profile} />}>
+            <Heading
+              mono
+              beside={<TlpChip value={t.classification} />}
+              actions={a.profile && <ProfileLink p={a.profile} />}
+            >
               {t.title}
-              <TlpChip value={t.classification} />
             </Heading>
             {!a.allowed && <div className="warning">Sharing with other firms is off.</div>}
             <Board key={id} a={a} here={t.id} />
@@ -1032,8 +1039,8 @@ export function Sharing() {
   return (
     <>
       <Heading>Sharing</Heading>
+      {Object.keys(tabs).length > 1 && <Tabs items={tabs} current={tab} on={(k) => change({ tab: k })} />}
       <div className="stack">
-        {Object.keys(tabs).length > 1 && <Tabs items={tabs} current={tab} on={(k) => change({ tab: k })} />}
         {tab === 'access' && admin ? (
           <Console />
         ) : me.sharing ? (

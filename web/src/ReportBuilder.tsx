@@ -5,6 +5,7 @@ import type * as T from '../contract/types'
 import {
   Action,
   announce,
+  Confirm,
   Data,
   date,
   defang,
@@ -19,6 +20,7 @@ import {
   ItemTitle,
   KindIcon,
   Loading,
+  num,
   Panel,
   Popup,
   ProblemNote,
@@ -39,7 +41,7 @@ const mostAppendices = 40,
   pageOf = 100
 const levels: T.Tlp[] = ['CLEAR', 'GREEN', 'AMBER', 'AMBER_STRICT', 'RED']
 const many = (n: number, one: string, more = one + 's') =>
-  n.toLocaleString('en-GB') + ' ' + (n === 1 ? one : more)
+  num(n) + ' ' + (n === 1 ? one : more)
 // A to Z, then AA. There are never more than forty.
 const letterOf = (n: number) => (n < 26 ? '' : 'A') + String.fromCharCode(65 + (n % 26))
 const listed = (words: string[]) =>
@@ -247,7 +249,7 @@ function ChatReader({ c, was, reason, reasoned, close, save }: Reading) {
   const text =
     count === undefined
       ? 'Counting...'
-      : (stopped ? 'More than ' + mostMessages : count.toLocaleString('en-GB')) +
+      : (stopped ? 'More than ' + mostMessages : num(count)) +
         ' of ' +
         many(chat.messages, 'message') +
         ' chosen. At most ' +
@@ -295,7 +297,7 @@ function ChatReader({ c, was, reason, reasoned, close, save }: Reading) {
               />
               <code>{(!names && s.mask) || s.name}</code>
               {s.mask && <small>Not a subject</small>}
-              <small className="end">{s.messages.toLocaleString('en-GB')}</small>
+              <small className="end">{num(s.messages)}</small>
             </label>
           ))}
         </div>
@@ -368,7 +370,7 @@ function ChatReader({ c, was, reason, reasoned, close, save }: Reading) {
             <button disabled={!offset} onClick={() => show(offset - pageOf)}>
               Previous
             </button>
-            {offset + 1} to {Math.min(total, offset + pageOf)} of {total.toLocaleString('en-GB')}
+            {offset + 1} to {Math.min(total, offset + pageOf)} of {num(total)}
             <button disabled={offset + pageOf >= total} onClick={() => show(offset + pageOf)}>
               Next
             </button>
@@ -516,8 +518,8 @@ function Picker({
         <input
           type="search"
           className="grow"
-          aria-label="Search the evidence"
-          placeholder="Search the evidence"
+          aria-label="Search evidence"
+          placeholder="Search evidence"
           value={words}
           onChange={(e) => find(e.target.value)}
         />
@@ -589,7 +591,7 @@ type Row = Chosen & { c: T.AppendixChoice }
 const told = (x: Row) =>
   x.chat
     ? many(x.count, 'message') +
-      (x.count < x.c.chat!.messages ? ' of ' + x.c.chat!.messages.toLocaleString('en-GB') : '') +
+      (x.count < x.c.chat!.messages ? ' of ' + num(x.c.chat!.messages) : '') +
       (x.chat.show_incidental ? ', all names shown' : '')
     : ''
 function ChosenList({
@@ -829,29 +831,20 @@ function Templates({
             <button onClick={() => apply(t)}>{t.name}</button>
             {t.shared && <small>Shared</small>}
             {t.mine && (
-              <Popup
+              <Confirm
                 title={'Delete ' + t.name}
                 label={
                   <>
-                    <Icon name="close" />
-                    <span className="hidden">Delete {t.name}</span>
+                    Delete<span className="hidden"> {t.name}</span>
                   </>
                 }
+                go="Delete"
+                final
+                look="quiet danger small"
+                doIt={() => request('/report-templates/' + t.id, undefined, 'DELETE')}
               >
-                {(close) => (
-                  <Form
-                    label="Delete"
-                    done={close}
-                    save={() => request('/report-templates/' + t.id, undefined, 'DELETE')}
-                  >
-                    <p>
-                      {t.shared
-                        ? 'Nobody can use this template after that.'
-                        : 'This template cannot be brought back.'}
-                    </p>
-                  </Form>
-                )}
-              </Popup>
+                {t.shared ? 'Nobody can use this template after that.' : 'This template cannot be brought back.'}
+              </Confirm>
             )}
           </span>
         ))}
@@ -913,7 +906,7 @@ function Parts({
       </label>
       <small id={id + p.key}>
         {[
-          p.count?.toLocaleString('en-GB'),
+          p.count?.toLocaleString('en-US'),
           p.available ? p.needs_reason && 'Needs a reason' : p.why || 'Not available',
         ]
           .filter(Boolean)
@@ -1178,7 +1171,7 @@ function Builder({ v, o }: { v: T.VersionDetail; o: T.ReportOptions }) {
               )}
               {parts.map((p) => (
                 <li key={p.key}>
-                  {p.label} {p.count !== null && <small>{p.count.toLocaleString('en-GB')}</small>}
+                  {p.label} {p.count !== null && <small>{num(p.count)}</small>}
                 </li>
               ))}
             </ol>
@@ -1325,7 +1318,7 @@ export function CustomReport({ a }: { a: T.ProfilePage }) {
 export function ReportBuilder() {
   const { id } = useParams(),
     { write } = useSession()
-  if (!write) return <ProblemNote error={failure('There is nothing here, or it is not yours to open')} />
+  if (!write) return <ProblemNote error={failure('That page does not exist, or you cannot open it.')} />
   return (
     <Data<T.VersionDetail> path={'/versions/' + id}>
       {(v) => (

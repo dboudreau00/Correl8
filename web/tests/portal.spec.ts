@@ -175,7 +175,7 @@ test('editing a profile keeps its owner and its hidden characters', async ({ pag
   await p.keyboard.press('Escape')
   await p.goto(await find(p, 'left\u202eright\u0001'))
   await btn(p, 'Edit profile').click()
-  await expect(p.getByLabel('Name', { exact: true })).toHaveValue('left⟦U+202E⟧right⟦U+0001⟧')
+  await expect(p.getByLabel('Name', { exact: true })).toHaveValue('left⟦\u2060U+202E⟧right⟦\u2060U+0001⟧')
   await p.getByLabel('Roles').fill('Courier, Driver')
   await btn(p, 'Save profile').click()
   await expect(p.getByRole('dialog')).toHaveCount(0)

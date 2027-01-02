@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { keepPreviousData, QueryClient, useQuery } from '@tanstack/react-query'
 import type * as T from '../contract/types'
@@ -19,6 +20,8 @@ export const cache = new QueryClient({
 })
 export const base = '/api/v1'
 // Control and direction-changing characters are shown as a mark. A joiner inside an emoji is part of the picture.
+// The mark carries a word joiner, which nobody types and which draws nothing. A word joiner of the text's own is a
+// hidden character and is marked like the others, so no text from outside can pass for a mark of ours.
 const hidden =
   /(?<!\p{Extended_Pictographic}\uFE0F?)\u200D|\u200D(?!\p{Extended_Pictographic})|(?!\u200D)[\p{Cc}\p{Cf}]/gu
 export const clean = (text: string) =>
@@ -27,11 +30,12 @@ export const clean = (text: string) =>
     .replace(hidden, (c) =>
       c === '\n' || c === '\t'
         ? c
-        : '⟦U+' + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0') + '⟧',
+        : '⟦\u2060U+' + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0') + '⟧',
     )
-// The marks turned back into what they stand for, so that editing or copying a text does not change it.
+// Our marks turned back into what they stand for, so that editing or copying a text does not change it. Only ours:
+// what somebody wrote that merely looks like a mark stays as they wrote it.
 export const restore = (text: string) =>
-  text.replace(/⟦U\+(10[0-9A-F]{4}|[0-9A-F]{4,5})⟧/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+  text.replace(/⟦\u2060U\+(10[0-9A-F]{4}|[0-9A-F]{4,5})⟧/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
 export const defang = (text: string) =>
   text.replace(/\bhttps?:\/\/[^\s<>"]+/gi, (url) => url.replace(/^http/i, 'hxxp').replaceAll('.', '[.]'))
 // Copied out of a report, an address is often made harmless first.
@@ -87,10 +91,10 @@ export async function request<X = unknown>(
   try {
     data = raw ? JSON.parse(raw, safe) : undefined
   } catch {
-    throw failure('Unexpected response.')
+    throw failure('The server’s answer could not be read. Try again.')
   }
   if (r.ok) return data
-  const error: Problem = data?.error ?? failure('Request failed.')
+  const error: Problem = data?.error ?? failure('The request failed. Try again.')
   const leave = () => {
     sessionStorage.returnTo = location.pathname + location.search
     location.assign('/sign-in')
@@ -113,8 +117,8 @@ export async function request<X = unknown>(
 }
 export const problemOf = (e: unknown): Problem =>
   e && typeof e === 'object' && 'message' in e
-    ? { ...failure('Try again.'), ...e, message: String(e.message) }
-    : failure('Try again.')
+    ? { ...failure('That did not work. Try again.'), ...e, message: String(e.message) }
+    : failure('That did not work. Try again.')
 export const refresh = () => cache.invalidateQueries()
 export type Next = { label: string; to?: string; run?: () => void }
 export const announce = (text: string, next?: Next) =>
@@ -181,9 +185,10 @@ export function ProblemNote({ error, retry }: { error?: Problem | null; retry?: 
   ) : null
 }
 function Existing({ state }: { state: T.ItemState }) {
-  const { label } = useSession()
-  return <small>{label('state', state)}</small>
+  return <StateChip value={state} />
 }
+// A dialog says how it is left, so that the form in it can offer the same beside its button.
+const Over = createContext<(() => void) | null>(null)
 export function Form({
   children,
   save,
@@ -194,6 +199,10 @@ export function Form({
   after,
   quiet,
   pinned,
+  cancel = true,
+  aside,
+  final,
+  settled,
 }: {
   children?: Slot
   save: (v: Values, f: FormData) => Promise<unknown>
@@ -203,10 +212,22 @@ export function Form({
   secondary?: boolean
   after?: (e: Problem) => Slot
   quiet?: boolean
-  pinned?: boolean // a long form keeps its button, and why it was refused, in view
+  pinned?: boolean // on a page, a long form keeps its button, and why it was refused, in view
+  cancel?: boolean // in a dialog, whether leaving is offered beside the button. Not where closing is itself the refusal
+  aside?: Slot // what else can be done here, at the far end of the row
+  final?: boolean // nobody can undo it
+  settled?: () => void // after a save, once the form can be typed in again
 }) {
   const act = useAction(),
-    here = useRef<HTMLFormElement>(null)
+    here = useRef<HTMLFormElement>(null),
+    leave = useContext(Over),
+    saved = useRef(false)
+  // While it saves, its fields are off and cannot take the focus. What wants to go on typing waits for that to end.
+  useEffect(() => {
+    if (act.busy || !saved.current) return
+    saved.current = false
+    settled?.()
+  }, [act.busy, settled])
   // Why it was refused is said where the person is looking, however long the form. What holds it up gets the focus, and the
   // button gets back what it lost while the form was being saved.
   useEffect(() => {
@@ -227,22 +248,33 @@ export function Form({
       await save(Object.fromEntries(f) as Values, f)
       el.reset()
       done?.()
+      saved.current = true
     }, !quiet)
   }
-  const end = (
-    <>
-      {act.note}
-      {act.error && after?.(act.error)}
-      <button className={secondary ? '' : 'primary'} disabled={disabled} aria-busy={act.busy}>
-        {label}
-      </button>
-    </>
-  )
+  // The end of a form is one row. In a dialog it stays in sight however long the form, with why it was refused above it.
   return (
     <form onSubmit={submit} className="stack" ref={here}>
       <fieldset disabled={act.busy} className="stack">
         {children}
-        {pinned ? <div className="stack finish">{end}</div> : end}
+        <div className={pinned ? 'stack formend finish' : 'stack formend'}>
+          {act.note}
+          {act.error && after?.(act.error)}
+          <div className="row">
+            <button
+              className={secondary ? '' : final ? 'primary final' : 'primary'}
+              disabled={disabled}
+              aria-busy={act.busy}
+            >
+              {label}
+            </button>
+            {leave && cancel && (
+              <button type="button" className="cancel" onClick={leave}>
+                Cancel
+              </button>
+            )}
+            {aside && <span className="row end">{aside}</span>}
+          </div>
+        </div>
       </fieldset>
     </form>
   )
@@ -253,19 +285,21 @@ export function Action({
   disabled,
   primary = false,
   step,
+  look = '',
 }: {
   children: Slot
   doIt: () => Promise<unknown>
   disabled?: boolean
   primary?: boolean
   step?: string
+  look?: string
 }) {
   const a = useAction()
   return (
     <>
       <button
         type="button"
-        className={primary ? 'primary' : ''}
+        className={primary ? 'primary' : look}
         data-step={step}
         disabled={disabled || a.busy}
         onClick={() => a.run(doIt)}
@@ -453,9 +487,47 @@ export function date(s?: string | null, none = 'Unknown') {
 }
 export const month = (s: string) => show(s, { month: 'long', year: 'numeric' })
 export const stamp = (s: string) => date(s) + ', ' + s.slice(11, 16) + ' UTC'
+// Days are counted for two months. After that the date says more.
 export function age(s: string) {
   const d = Math.floor((Date.now() - Date.parse(s)) / 86400000)
-  return d > 0 ? d + 'd ago' : 'Today'
+  return d > 60 ? date(s) : d > 0 ? d + 'd ago' : 'Today'
+}
+// Every count on a screen is written one way.
+export const num = (n: number) => n.toLocaleString('en-US')
+// A link from the bar or from the first steps leads to one control. A click leaves no ring on it, so where it landed
+// is shown for a moment.
+export function arrive(at: HTMLElement) {
+  at.scrollIntoView({ block: 'center' })
+  at.focus({ preventScroll: true })
+  at.classList.add('arrived')
+  setTimeout(() => at.classList.remove('arrived'), 1600)
+}
+const reachable = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)'
+// When what had the focus leaves the page, the keyboard goes on from the nearest thing that is still there, and not
+// from the top of the document.
+function keepFocus(from: HTMLElement | null, around: HTMLElement[]) {
+  if (!from) return
+  if (from.isConnected) from.focus({ preventScroll: true })
+  // Whether there is still something to wait for.
+  const waiting = () => {
+    const now = document.activeElement
+    if (from.isConnected) return now === from
+    if (now && now !== document.body) return false
+    const near = around.find((x) => x.isConnected),
+      next =
+        [...(near?.querySelectorAll<HTMLElement>(reachable) ?? [])].find((x) => x.offsetParent) ??
+        document.querySelector<HTMLElement>('main h1[tabindex]') ??
+        document.querySelector<HTMLElement>('main')
+    next?.focus({ preventScroll: true })
+    return false
+  }
+  if (!waiting()) return
+  // The page is asked for again after a save, and only then is the button gone.
+  const watch = new MutationObserver(() => {
+    if (!waiting()) watch.disconnect()
+  })
+  watch.observe(document.body, { childList: true, subtree: true })
+  setTimeout(() => watch.disconnect(), 4000)
 }
 export const Age = ({ at }: { at: string }) => <span title={stamp(at)}>{age(at)}</span>
 export function Dialog({
@@ -475,22 +547,43 @@ export function Dialog({
     open = useRef(false)
   useEffect(() => {
     const el = ref.current!,
-      from = document.activeElement as HTMLElement | null
+      from = document.activeElement as HTMLElement | null,
+      around: HTMLElement[] = []
+    for (let x = from?.parentElement; x && x !== document.body; x = x.parentElement)
+      if (x.matches('.item, .queue, .line, .claim, .tray, article, section, .panel, .stack')) around.push(x)
     el.showModal()
     open.current = true
-    // A dialog that opens on a form starts in its first field.
-    const first = el.querySelector<HTMLElement>(
-      '.pad > form :is(input:not([type=checkbox], [readonly]), select, textarea)',
-    )
-    if (first && first.offsetTop < 300) first.focus({ preventScroll: true })
+    // A dialog that opens on a form starts in its first field when that is in sight, and one that is a list to tick in
+    // its first box.
+    const field = ':is(input:not([type=checkbox], [type=radio], [type=file], [type=hidden], [readonly]), select, textarea)',
+      first =
+        el.querySelector<HTMLElement>('.pad form ' + field + ':not(:disabled)') ??
+        el.querySelector<HTMLElement>('.pad form input[type=checkbox]:not(:disabled)')
+    if (first && first.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom)
+      first.focus({ preventScroll: true })
+    // What has the focus is kept clear of the foot, whatever the foot has grown to since.
+    const clear = () => {
+      const foot = el.querySelector<HTMLElement>('.pad > form:last-child > fieldset > .formend')
+      el.style.setProperty('--foot', (foot?.offsetHeight ?? 0) + 'px')
+      const at = document.activeElement
+      if (foot && at instanceof HTMLElement && el.contains(at) && !at.closest('.formend, .dialoghead'))
+        at.scrollIntoView({ block: 'nearest' })
+    }
+    const grown = new ResizeObserver(clear)
+    grown.observe(el.querySelector('.pad')!)
+    el.addEventListener('focusin', clear)
     return () => {
+      grown.disconnect()
+      el.removeEventListener('focusin', clear)
       open.current = false
       el.close()
       // Back to what opened it, so that the next Tab goes on from there.
-      if (from?.isConnected) from.focus({ preventScroll: true })
+      keepFocus(from, around)
     }
   }, [])
-  return (
+  // A dialog stands at the end of the document and not inside what opened it. Opened from a form, it would otherwise be
+  // a form inside a form, and a browser sends such a form itself, past the portal, with what was typed in the address.
+  return createPortal(
     <dialog
       aria-label={title}
       className={drawer ? 'drawer' : roomy ? 'roomy' : ''}
@@ -500,7 +593,8 @@ export function Dialog({
       }}
       onCancel={(e) => {
         e.preventDefault()
-        close()
+        // Escape closes the dialog it was pressed in. One opened from this one hands its event up to it.
+        if (e.target === ref.current) close()
       }}
     >
       <div className="between dialoghead">
@@ -509,8 +603,11 @@ export function Dialog({
           <Icon name="close" />
         </button>
       </div>
-      <div className="stack pad">{children}</div>
-    </dialog>
+      <Over.Provider value={close}>
+        <div className="stack pad">{children}</div>
+      </Over.Provider>
+    </dialog>,
+    document.body,
   )
 }
 export function Popup({
@@ -522,6 +619,8 @@ export function Popup({
   roomy = false,
   start = false,
   step,
+  look = '',
+  hint,
 }: {
   label: Slot
   title: string
@@ -531,11 +630,19 @@ export function Popup({
   roomy?: boolean
   start?: boolean
   step?: string
+  look?: string // quiet, danger, small: what the button that opens it looks like
+  hint?: string
 }) {
   const [open, set] = useState(start)
   return (
     <>
-      <button type="button" className={primary ? 'primary' : ''} data-step={step} onClick={() => set(true)}>
+      <button
+        type="button"
+        className={primary ? 'primary' : look}
+        data-step={step}
+        title={hint}
+        onClick={() => set(true)}
+      >
         {label}
       </button>
       {open && (
@@ -576,7 +683,17 @@ export function Panel({
   )
 }
 // The browser tab carries the words of the heading, without the controls that stand in it.
-export function Heading({ children, actions }: { children: Slot; actions?: Slot }) {
+export function Heading({
+  children,
+  actions,
+  beside,
+  mono = false,
+}: {
+  children: Slot
+  actions?: Slot
+  beside?: Slot // its label and state, which stand beside a title and are no part of it
+  mono?: boolean // the title is a handle
+}) {
   const ref = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     const words = [...ref.current!.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE)
@@ -588,7 +705,12 @@ export function Heading({ children, actions }: { children: Slot; actions?: Slot 
   })
   return (
     <div className="between heading">
-      <h1 ref={ref}>{children}</h1>
+      <div className="row">
+        <h1 ref={ref} tabIndex={-1} className={mono ? 'mono' : undefined}>
+          {children}
+        </h1>
+        {beside}
+      </div>
       <div className="row">{actions}</div>
     </div>
   )
@@ -609,6 +731,12 @@ export function StateChip({ value, group = 'state' }: { value: string; group?: s
   const { label } = useSession()
   return <span className="chip">{label(group, value)}</span>
 }
+// A flag on a row: amber asks for a look, red says something is wrong, green that it holds.
+export function Flag({ tone, children }: { tone?: 'warn' | 'bad' | 'ok'; children: Slot }) {
+  return <span className={tone ? 'chip ' + tone : 'chip'}>{children}</span>
+}
+// Found by a machine, and nobody has accepted it yet.
+export const Suggested = () => <span className="chip suggested">Suggested</span>
 export function Confidence({ value, none = 'Ungraded' }: { value: T.Confidence | null; none?: string }) {
   const { label } = useSession(),
     n = value ? ['LOW', 'MODERATE', 'HIGH'].indexOf(value) + 1 : 0
@@ -674,12 +802,22 @@ export function ProfileLink({ p }: { p: T.ProfileRef }) {
     </span>
   )
 }
-export function Download({ path, filename, children }: { path: string; filename: string; children: Slot }) {
+export function Download({
+  path,
+  filename,
+  children,
+  look = '',
+}: {
+  path: string
+  filename: string
+  children: Slot
+  look?: string
+}) {
   const a = useAction()
   return (
     <>
       <a
-        className="button"
+        className={('button ' + look).trim()}
         aria-disabled={a.busy}
         href={base + path}
         download={filename}
@@ -920,28 +1058,74 @@ export function Table({
     </table>
   )
 }
+// A row that is cut where it does not fit says so: its cut edge fades, and scrolling it moves the fade.
+function useMore<E extends HTMLElement>() {
+  const ref = useRef<E>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const see = () => {
+      const more = [
+        el.scrollLeft > 1 && 'start',
+        el.scrollLeft + el.clientWidth < el.scrollWidth - 1 && 'end',
+      ].filter(Boolean)
+      if (more.length) el.dataset.more = more.join(' ')
+      else delete el.dataset.more
+    }
+    see()
+    el.addEventListener('scroll', see, { passive: true })
+    const size = new ResizeObserver(see),
+      content = new MutationObserver(see)
+    size.observe(el)
+    content.observe(el, { childList: true, subtree: true, characterData: true })
+    return () => {
+      el.removeEventListener('scroll', see)
+      size.disconnect()
+      content.disconnect()
+    }
+  }, [])
+  return ref
+}
+export function Cut({ look, children }: { look: string; children: Slot }) {
+  const ref = useMore<HTMLDivElement>()
+  return (
+    <div ref={ref} className={look}>
+      {children}
+    </div>
+  )
+}
 export function Tabs({
   items,
   current,
   on,
+  breaks = [],
 }: {
   items: Record<string, Slot>
   current: string
   on: (k: string) => void
+  breaks?: string[] // the tabs that start a group: a wider gap stands before each
 }) {
-  const row = useRef<HTMLDivElement>(null)
+  const row = useMore<HTMLDivElement>()
   useEffect(() => {
     const el = row.current,
       btn = el?.querySelector('button[aria-pressed=true]') as HTMLButtonElement | null
+    // The edge where a row is cut fades over 40 px, and the current tab does not stand under that.
+    const fade = 40
     if (el && btn) {
       const left = btn.getBoundingClientRect().left - el.getBoundingClientRect().left
-      if (left < 0 || left + btn.offsetWidth > el.clientWidth) el.scrollLeft += left - 12
+      if (left < fade || left + btn.offsetWidth > el.clientWidth - fade)
+        el.scrollLeft += left - Math.max(fade, (el.clientWidth - btn.offsetWidth) / 2)
     }
-  }, [current])
+  }, [current, row])
   return (
     <div ref={row} className="tabs">
       {Object.entries(items).map(([k, v]) => (
-        <button key={k} aria-pressed={k === current} onClick={() => on(k)}>
+        <button
+          key={k}
+          aria-pressed={k === current}
+          data-break={breaks.includes(k) || undefined}
+          onClick={() => on(k)}
+        >
           {v}
         </button>
       ))}
@@ -1073,24 +1257,54 @@ export function Confirm({
   children,
   doIt,
   reason,
+  go,
+  before,
+  final,
+  look,
+  disabled,
+  from,
+  done,
+  after,
 }: {
-  label: string
+  label: Slot
   title: string
   children: Slot
   doIt: (reason: string) => Promise<unknown>
   reason?: string
+  go?: string // the words of the button inside, where they name what really happens
+  before?: Slot // what it concerns, above the warning
+  final?: boolean // nobody can undo it: the button inside is red
+  look?: string
+  disabled?: boolean
+  from?: string // reasons given before are offered again
+  done?: () => void
+  after?: (e: Problem) => Slot
 }) {
   return (
-    <Popup label={label} title={title}>
+    <Popup label={label} title={title} look={look ?? (final ? 'danger' : '')}>
       {(close) => (
-        <Form label={label} done={close} save={(v) => doIt(v.reason)}>
+        <Form
+          label={go ?? (typeof label === 'string' ? label : title)}
+          final={final}
+          disabled={disabled}
+          after={after}
+          done={() => {
+            close()
+            done?.()
+          }}
+          save={(v) => doIt(v.reason)}
+        >
+          {before}
           <div className="warning">{children}</div>
-          {reason && (
-            <label>
-              {reason}
-              <input name="reason" required pattern=".*\S.*" />
-            </label>
-          )}
+          {reason &&
+            (from ? (
+              <Why label={reason} from={from} />
+            ) : (
+              <label>
+                {reason}
+                <input name="reason" required pattern=".*\S.*" />
+              </label>
+            ))}
         </Form>
       )}
     </Popup>

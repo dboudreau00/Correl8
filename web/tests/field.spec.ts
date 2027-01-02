@@ -203,6 +203,10 @@ test('material dated to a day shows no time of day, and a time can be given when
   await p.goto(url + '?new=evidence')
   await btn(box, 'Text').click()
   await box.getByLabel('Text', { exact: true }).fill('Seen on a board, day only')
+  // When the material is from is asked for on request.
+  await expect(box.getByLabel('Date of the material')).toHaveCount(0)
+  await btn(box, 'Add a date').click()
+  await expect(box.getByLabel('Date of the material')).toBeFocused()
   await box.getByLabel('Date of the material').fill('2026-03-04')
   await btn(box, 'Add possible').click()
   await expect(box).toHaveCount(0)
@@ -210,6 +214,7 @@ test('material dated to a day shows no time of day, and a time can be given when
   await btn(box, 'Text').click()
   await box.getByLabel('Text', { exact: true }).fill('Seen on a board, to the minute')
   // A time of day belongs to a day.
+  await btn(box, 'Add a date').click()
   await box.getByLabel('Time of day').fill('01:30')
   await btn(box, 'Add possible').click()
   expect(await box.getByLabel('Date of the material').evaluate((e: HTMLInputElement) => e.validity.valueMissing)).toBe(true)
@@ -229,6 +234,7 @@ test('material dated to a day shows no time of day, and a time can be given when
     return d
   })
   await p.locator('.tray').dispatchEvent('drop', { dataTransfer: file })
+  await btn(box, 'Add a date').click()
   await box.getByLabel('Date of the material').fill('2026-03-06')
   await box.getByLabel('Time of day').fill('09:15')
   await box.getByLabel('UTC offset').fill('-03:30')
@@ -244,7 +250,7 @@ test('material dated to a day shows no time of day, and a time can be given when
   await p.goto(url + '?tab=timeline')
   const entry = (title: string) => p.locator('article.entry', { hasText: title }).locator('time')
   await expect(entry('Seen on a board, day only')).toHaveText('4 Mar 2026')
-  await expect(entry('Seen on a board, to the minute')).toHaveText('4 Mar 2026 23:30')
+  await expect(entry('Seen on a board, to the minute')).toHaveText('4 Mar 2026, 23:30 UTC')
   await p.locator('article.entry').getByRole('link', { name: 'Seen on a board, to the minute' }).click()
   await expect(p.locator('dialog.drawer').getByRole('table')).toContainText(
     'Date of the material5 Mar 2026, 01:30 UTC+02:00 (4 Mar 2026, 23:30 UTC)',
@@ -263,6 +269,7 @@ test('Add evidence with its time of day holds at phone width, in both themes', a
   await p.goto(url + '?new=evidence')
   const box = p.getByRole('dialog', { name: 'Add evidence' })
   await btn(box, 'Text').click()
+  await btn(box, 'Add a date').click()
   await expect(box.getByLabel('UTC offset')).toBeVisible()
   expect(await box.evaluate((d) => d.scrollWidth - d.clientWidth)).toBe(0)
   for (const theme of ['light', 'dark']) {

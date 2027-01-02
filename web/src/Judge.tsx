@@ -103,7 +103,7 @@ export function JudgeMany({
           if (lowered.length) announce('Confidence lowered for ' + [...new Set(lowered)].join(', '))
           if (wrong.length)
             throw {
-              ...failure(wrong.length + ' of ' + rows.length + ' stayed as they were'),
+              ...failure(wrong.length + ' of ' + rows.length + ' stayed as they were.'),
               reasons: wrong.map((x) => x.i.title + ': ' + x.why.message),
             }
         }}

@@ -235,7 +235,7 @@ test('sealing stays one at a time, whatever is ticked', async ({ page: p }) => {
 test('many addresses go in through one box', async ({ page: p }) => {
   await login(p)
   const id = await fresh(p, 'many_links')
-  await btn(p, '+ Add evidence').click()
+  await btn(p, 'Add evidence').click()
   const intake = p.getByRole('dialog', { name: 'Add evidence' })
   await btn(intake, 'Link').click()
   const box = intake.getByLabel('Addresses, one per line')
@@ -352,10 +352,10 @@ test('one reason serves what was not assessed, and the reviewer sees what approv
   for (const one of await why.all()) await expect(one).toHaveValue('Not in scope for the first version')
   await btn(ask, 'Submit for review').click()
   await expect(p.locator('h1')).toHaveText('Version 1')
-  // What was signed past stands under Overrides and not among the open requirements as well.
-  await expect(p.locator('.panel', { hasText: 'Requirements' }).locator('.gate')).toHaveText([
-    /Second reviewer/i,
-  ])
+  // What was signed past stands under Overrides and not among the open requirements as well. That somebody else has to
+  // approve it is what this page is for, so that is not listed as missing either.
+  await expect(p.locator('.panel', { hasText: 'Requirements' }).locator('.gatesdone')).toBeVisible()
+  await expect(p.locator('.panel', { hasText: 'Requirements' }).locator('.gate')).toHaveCount(0)
   const open = p.locator('.panel', { hasText: 'Not covered by approval' })
   await expect(open).toContainText('A claim is reviewed by somebody who did not grade it.')
   const r = await browser.newPage()
